@@ -246,11 +246,23 @@ def main() -> int:
     p_bump.add_argument("title", nargs="?", default="", help="CHANGELOG 小节标题（可选）")
     p_pub = sub.add_parser("publish", help="校验后 npm publish 并等 staged 可见")
     p_pub.add_argument("--wait", type=int, default=20, help="staged 可见轮询最长分钟数（默认20）")
+    # §4：bench --quick --check 接进发布流程（219s，只做可选深检，不默认跑）
+    p_pub.add_argument("--deep", action="store_true",
+                       help="发布前额外跑 bench --quick --check（约 3-4 分钟的性能基线比对）")
     sub.add_parser("status", help="查看本地/线上版本")
     args = ap.parse_args()
     if args.action == "bump":
         return do_bump(args.version, args.title)
     if args.action == "publish":
+        # §4：可选的性能深检（bench --quick --check 约 3-4 分钟），失败即中止发布。
+        # 不默认跑：219s 对每次发版太重，只在你想确认"没有性能回退"时加 --deep。
+        if getattr(args, "deep", False):
+            print("[release] --deep：先跑 bench --quick --check（性能基线比对）…")
+            rc, _ = _run(["scripts/bench.py", "--quick", "--check"])
+            if rc != 0:
+                print("[release] bench --quick --check 未通过，已中止发布", file=sys.stderr)
+                return 1
+            print("[release] 性能基线 OK")
         return do_publish(getattr(args, "wait", 20))
     return do_status()
 

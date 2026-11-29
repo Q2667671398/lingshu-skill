@@ -108,6 +108,11 @@ def _count_coverage(tracer: trace.Trace) -> dict:
     # 每个文件的可执行行数：用 ast 之外最省事的办法——非空、非纯注释行
     out = {}
     for py in sorted(SCRIPTS.glob("*.py")):
+        # 跳过运维/探针脚本（下划线开头，如 _tmp_*、_smoke_*、_sync_*）：
+        # 它们按设计就不会被 import，永远 0% 覆盖，混进榜单只会把"最低覆盖"刷满噪音
+        #（实测一份报告里 10 个最低项有 7 个是 _tmp_*）。
+        if py.name.startswith("_"):
+            continue
         try:
             lines = py.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
