@@ -882,6 +882,9 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         // ⚠ 必须带 --yes：非交互环境下 `backup` 会打印"已取消"并 exit 0，
         // 什么都不建却算成功 —— 按小时备份会永远空转（实测踩过）。
         { id: 'backup', hours: cfg.backupIntervalHours ?? 6, argv: ['backup', '--yes'] },
+        // APP 上下文的自动压缩（v5.34）：水位过阈值时把可折叠的整轮压成摘要并记账。
+        // 只写账本；真正替换 decision.messages 由 startup 插件的 contextFold 开关控制。
+        { id: 'autofold', hours: 1, argv: ['context', 'autofold', '--min-pct', '60'] },
         // 自动更新：默认关（config.auto_update=false 时 auto-update 自己会跳过）
         { id: 'autoupdate', hours: cfg.autoUpdateIntervalHours ?? 24, argv: ['auto-update'] },
         { id: 'conflicts', days: 1, argv: ['detect-conflicts'] },
