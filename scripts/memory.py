@@ -2478,6 +2478,15 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         rec = retention(m, now)
         imp = _num(m.get("importance"), 0.5)
         score = w["relevance"] * rel + w["recency"] * rec + w["importance"] * imp
+        # §2 do-later（ACT-R 基础激活）：让**频次**参与决策，但权重刻意很小——
+        # 它的作用是"同样相关、同样新鲜时，想过 5 次的比想过 1 次的略靠前"，
+        # 不是让高频记忆霸榜（那会把注入包塞满老生常谈）。
+        try:
+            _act = actr_base_level(m, now)
+            if _act:
+                score += min(0.08, 0.05 * _act)
+        except Exception:
+            pass
         # 首因：最早创建的那批（年龄接近最大）给一点额外权重
         age = now - _num(m.get("created"), now)
         if oldest > 0 and age >= oldest * 0.85:
