@@ -1044,11 +1044,20 @@ def apply_dream(result: dict) -> dict:
                         rec["links"].append(old["id"])
                     applied.setdefault("superseded", []).append(old["id"])
                     # #19 留一组"合并前 → 合并后"对照，供事后抽检 AI 有没有改坏原意
-                    _verify_pairs.append({
+                    _vp = {
                         "new_id": rec["id"],
                         "after": text,
                         "before": [{"id": old["id"], "text": str(old.get("text", ""))}],
-                    })
+                    }
+                    # §2 do-now #1：顺手算硬锚保留率（数字/版本/路径/日期/否定词/引号实体），
+                    # 让"压缩后丢了什么"从"只能人工看3组"变成可量化、可告警的数字。
+                    try:
+                        import anchor_retention as _ar
+                        _vp["anchor_retention"] = _ar.compare(
+                            str(old.get("text", "")), text)
+                    except Exception:
+                        pass
+                    _verify_pairs.append(_vp)
             records.append(rec)
             applied["memories"] += 1
             for sid in rec["links"]:

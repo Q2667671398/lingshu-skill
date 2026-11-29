@@ -2643,10 +2643,26 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             # 首次提取巩固更强：头一回想起来的事，印记打得比反复想起更深
             # （首因效应 + 首次测试效应：第一次回忆本身就是一次强巩固）
             # linked 项是"顺带想起"，巩固倍率低一档（1.2 / 1.1）
+            #
+            # §2 do-now #2：倍率不再固定，按 **retrievability** 缩放（FSRS 式）。
+            # 原来固定 ×2.6/×1.8，连刷 10 次和隔 30 天想起一次奖励相同——间隔效应被抹平，
+            # Ebbinghaus 曲线只用了后半条：编码期反复触碰的过度加固（挤占注入），
+            # 久别重逢的得不到强化。改成 mult = base × (1 + g·(1-R))：
+            #   R→1（刚见过）只按基础倍率；R→0（快忘了）加成最大。
+            _R = 0.0
+            try:
+                _R = float(retention(m, now))
+            except Exception:
+                _R = 0.0
+            _R = min(1.0, max(0.0, _R))
             if m.get("linked"):
-                mult = 1.2 if first else 1.1
+                _base = 1.2 if first else 1.1
+                _g = STRENGTHEN_GAIN_LINKED
             else:
-                mult = 2.6 if first else 1.8
+                _base = 2.6 if first else 1.8
+                _g = STRENGTHEN_GAIN_FIRST if first else STRENGTHEN_GAIN_REPEAT
+            mult = _base * (1.0 + _g * (1.0 - _R))
+            mult = min(STRENGTHEN_MULT_MAX, max(1.0, mult))
             m["stability"] = min(MAX_STABILITY, _num(m.get("stability"), DEFAULT_STABILITY) * mult + 4 * HOUR)
             m["last_access"] = now
             # detail 的落盘交给 _strengthen_write 在锁内以盘上现值重算巩固

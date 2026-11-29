@@ -428,7 +428,7 @@ python scripts/brain.py skill borrow 质检评审 --as my-qa --note "改成适�
 3. **中文技能名**：`质检评审`、`灵枢` 这类名字直接可用，不需要拼音转写。
 4. **解析健壮**：frontmatter 支持引号、多行块标量（`|`/`>`），各家写的 SKILL.md 都能读对。
 
-把灵枢本体装成全局技能（一次性）：`skill install lingshu --from "E:\丁厚同\文档\程序\灵枢-skill" --force`。
+把灵枢本体装成全局技能（一次性）：`skill install lingshu --from "E:\丁厚同\文档\程序\灵枢-skill" --force --yes`。
 
 **DSH（DeepSeek）插件 · 只读可见**：DSH 桌面上安装的插件（如 `whale-girl-plus`）也能看到，但它们不是灵枢技能格式，只看不改：
 
@@ -545,7 +545,7 @@ python scripts/brain.py evolve list --limit 20
 ```bash
 python scripts/brain.py backup                      # 默认跨卷：别的盘 brain-memory-backups，兜底 <记忆库>/backups（v3.45 起；更早版本写 D:/ 或 ~/Documents）
 python scripts/brain.py backup --out "D:\我的备份"  # 指定位置
-python scripts/brain.py backup --keep 10            # 只留最近 10 份，旧的自动删
+python scripts/brain.py backup --keep 10            # 只留最近 10 份，更旧的移入 .pruned/（不删，可捞回）
 ```
 
 恢复（会先自动给现状留一份备份，再覆盖）：

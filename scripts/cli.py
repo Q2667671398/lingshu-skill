@@ -1953,6 +1953,12 @@ def _main(argv=None) -> int:
     p_style.add_argument("--save", action="store_true", help="把当前指标存成基线")
     p_style.add_argument("--limit", type=int, default=200, help="统计最近 N 条回复（默认 200）")
 
+    # §2 do#1：信息保留率（硬锚）
+    p_ret = sub.add_parser("retention", help="信息保留率：源文本的硬锚有多少留在新文本里")
+    p_ret.add_argument("src", help="源文本（压缩前）")
+    p_ret.add_argument("dst", help="新文本（压缩后）")
+    p_ret.add_argument("--json", action="store_true")
+
     # B5：宿主看门狗（插件写心跳，这里判活；只告警不自启）
     p_wd = sub.add_parser("watchdog", help="宿主看门狗：心跳是否新鲜（B5，只告警不自启）")
     p_wd.add_argument("--check", action="store_true", help="给外部调度器用：不新鲜返回非零")
@@ -3178,6 +3184,16 @@ def _main(argv=None) -> int:
         if res["source"] == "fallback":
             print(f"\n（来源：离线抽取式；{ '；'.join(res['warnings']) or '未配置模型或未启用' }）",
                   file=sys.stderr)
+        return 0
+
+    if args.cmd == "retention":
+        import anchor_retention
+        d = anchor_retention.compare(args.src, args.dst)
+        if getattr(args, "json", False):
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        else:
+            for line in anchor_retention.render(d):
+                print(line)
         return 0
 
     if args.cmd == "watchdog":
@@ -5093,6 +5109,42 @@ def _main(argv=None) -> int:
                         "确认没用后可手动清空 `.safety/.pruned` 与备份目录的 `.pruned`")
             return ("disk-usage", "PASS", detail)
 
+        def _doctor_inject_budget() -> tuple:
+            """§7 #37：注入包是否还在预算内。
+
+            为什么单列：`log-anomalies` 排除了 `kind=inject` 之后，"注入超预算"就没人
+            盯着了（`context-stats` 只是命令，doctor 不跑）。这一项补回来：真跑一次
+            装配，用**账单口径**的 token 与预算比。
+
+            同时看两个预算：插件 startup 默认传 1400（实际运行时最常见的值），
+            以及 config 的 `budget_tokens`（CLI/其他入口的默认）。
+            """
+            try:
+                from memory import build_injection, load_config
+                budgets = [1400]
+                try:
+                    cfg_b = int((load_config() or {}).get("budget_tokens") or 0)
+                    if cfg_b > 0 and cfg_b != 1400:
+                        budgets.append(cfg_b)
+                except Exception:
+                    pass
+                worst = None
+                for b in budgets:
+                    rep: dict = {}
+                    out = build_injection("", b, rep)
+                    tok = int(rep.get("total_tokens") or 0) or int(len(out) / 2)
+                    over = tok - b
+                    if worst is None or over > worst[1]:
+                        worst = (b, over, tok, len(out))
+                b, over, tok, chars = worst
+                if over > 0:
+                    return ("inject-budget", "WARN",
+                            f"注入包 {tok} token / 预算 {b}，超 {over}（{chars} 字符）；"
+                            "`context-stats` 看分段，`brain.py inject` 看正文")
+                return ("inject-budget", "PASS", f"注入包 {tok} token / 预算 {b}（{chars} 字符）")
+            except Exception as e:  # noqa: BLE001
+                return ("inject-budget", "WARN", f"自检失败：{e}")
+
         # 12c. B2：副本是否真的被加载（改完没重载 = 改了没生效）
         try:
             checks.append(_doctor_plugin_loaded())
@@ -5116,6 +5168,12 @@ def _main(argv=None) -> int:
             checks.append(_doctor_disk_usage())
         except Exception as e:
             checks.append(("disk-usage", "WARN", f"自检失败：{e}"))
+
+        # 12g. §7 #37：注入包预算（补回被 log-anomalies 排除掉的盲区）
+        try:
+            checks.append(_doctor_inject_budget())
+        except Exception as e:
+            checks.append(("inject-budget", "WARN", f"自检失败：{e}"))
 
         # 13. v3.56：运行时活跃度——插件"装着但不动"（v3.53 事故：全停 6 小时仍全绿）
         try:
