@@ -287,7 +287,8 @@ python scripts/brain.py persona suggest [list|scan|adopt N|discard N]
 python scripts/brain.py emotion now|feel|events|adjust|cool|check "回复文本"
 python scripts/brain.py topic list|touch|feedback|drop
 python scripts/brain.py memory show|boost|freeze|unfreeze|integrity|shape-audit|diagnose
-python scripts/brain.py archive show|search|restore|run|dust  # dust=淡忘区超量自动归档（dream --auto 也会顺带跑）
+python scripts/brain.py archive show|search|restore|run|dust
+python scripts/brain.py rss ingest --file feed.xml [--url-list urls.txt] [--dry-run]  # §4：RSS/Atom 摄入（窄口径，不自动跑）  # dust=淡忘区超量自动归档（dream --auto 也会顺带跑）
 python scripts/brain.py knowledge add|search|review
 python scripts/brain.py note add|list | skills list | skill new|use|borrow
 python scripts/brain.py growth | stage | evolve | learn ask
