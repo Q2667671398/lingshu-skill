@@ -2421,8 +2421,15 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
 
     # 首因效应：同一片记忆里最早留下的印象占权更高（第一次的印象比后来补的更深）
     oldest = max((now - _num(m.get("created"), now) for m in records), default=0)
+    # §2 do-now #3（BM25）：长度归一要用到平均文档长度——取本次候选集的词数均值。
+    # 拿不到具体数时传 None，relevance 会自动退回按单文档长度归一（不报错）。
+    try:
+        _lens = [len(t) for t in all_terms.values() if t]
+        _avgdl = (sum(_lens) / len(_lens)) if _lens else None
+    except Exception:
+        _avgdl = None
     for m in records:
-        rel = relevance(q_terms, all_terms[m["id"]], idf) if q_terms else 0.0
+        rel = relevance(q_terms, all_terms[m["id"]], idf, _avgdl) if q_terms else 0.0
         # Dense 语义分托底：向量说"像"但词面没重叠（rel=0）时用语义分当 relevance；
         # 词面已命中时取两者较大值，语义只增不减。
         _ds = dense_scores.get(m["id"]) if dense_scores else None
@@ -5882,6 +5889,17 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                            + "；".join(_parts) + "。语气与判断与它保持一致，别越聊越走样。")
     except Exception:
         pass
+    # B4（借鉴 QQ「大肥鱼」）：周期性语气提示——从**近期对话**提炼，每 6 小时一次。
+    # 默认关闭：它往注入包加内容，属于主链路改动，需 config `style_hint: true` 才生效。
+    if cfg.get("style_hint"):
+        try:
+            import style_check
+            _hint = style_check.hint()
+            if _hint:
+                _bill["sec"] = "rules"
+                out.append("\n" + _hint)
+        except Exception:
+            pass
     # 五-A：稳定前缀在前、实时状态在后。分界线本身也是常量，便于 inject-drift 自检定位。
     _bill["sec"] = "other"
     out.append("\n" + INJECT_DYN_MARKER)

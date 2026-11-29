@@ -29,17 +29,62 @@ _WORD = re.compile(r"[a-z0-9]+")
 _PUNCT = re.compile(r"[^\w\u4e00-\u9fff]+")
 
 
-def terms(text: str) -> set:
+class TermSet(set):
+    """词集，但**带着词频与长度**。
+
+    为什么做成 set 子类：`terms()` 的返回值被大量代码当集合用（`&`、`|`、`jaccard`、
+    去重、`len()`），直接改成 dict 会击穿一大片。这里保持 set 语义，额外挂 `counts`
+    与 `length`，`relevance()` 有词频时就能走 BM25，没有时退回原来的集合余弦。
+    """
+
+    def __init__(self, items=(), counts=None, length=0):
+        super().__init__(items)
+        self.counts = dict(counts or {})
+        self.length = int(length or len(self))
+
+
+def terms(text: str) -> "TermSet":
     """中文用字符二元组，英文/数字用词。构成模糊匹配的最小单元。"""
     t = (text or "").lower()
-    out = set()
+    counts: dict = {}
+
+    def _hit(term: str) -> None:
+        counts[term] = counts.get(term, 0) + 1
+
     for seg in _CJK.findall(t):
         if len(seg) == 1:
-            out.add(seg)
+            _hit(seg)
         for i in range(len(seg) - 1):
-            out.add(seg[i:i + 2])
-    out.update(_WORD.findall(t))
-    return out
+            _hit(seg[i:i + 2])
+    for w in _WORD.findall(t):
+        _hit(w)
+    return TermSet(counts.keys(), counts, sum(counts.values()))
+
+
+def bm25(q_counts: dict, d_counts: dict, idf: dict, avgdl: float | None = None,
+         k1: float = 1.2, b: float = 0.75) -> float:
+    """BM25（k1=1.2, b=0.75），归一化到 0~1。
+
+    为什么换掉集合余弦：relevance 占五元权重 **0.55**，而余弦看不见词频与长度——
+    同一条记忆提"部署"1 次和 5 次同分；长文本天然产生更多二元组，分子被"偶然重合"
+    抬高，于是长而啰嗦的记忆挤掉短而精准的。
+    """
+    if not q_counts or not d_counts:
+        return 0.0
+    dl = sum(d_counts.values()) or 1
+    avg = float(avgdl or dl)
+    score = 0.0
+    for term in q_counts:
+        f = d_counts.get(term)
+        if not f:
+            continue
+        idf_t = idf.get(term, 0.5)
+        denom = f + k1 * (1.0 - b + b * dl / avg)
+        if denom > 0:
+            score += idf_t * (f * (k1 + 1.0)) / denom
+    # 归一：分母取"每个查询词都以最大贡献命中"的上限，保证落在 0~1
+    cap = (k1 + 1.0) * sum(idf.get(t, 0.5) for t in q_counts) or 1.0
+    return max(0.0, min(1.0, score / cap))
 
 
 def jaccard(a: set, b: set) -> float:
@@ -57,7 +102,11 @@ def build_idf(docs: list) -> dict:
     return {t: math.log((n + 1) / (c + 0.5)) + 0.5 for t, c in df.items()}
 
 
-def relevance(q_terms: set, d_terms: set, idf: dict) -> float:
+def relevance(q_terms, d_terms, idf: dict, avgdl: float | None = None) -> float:
+    """相关性。有词频（TermSet）走 BM25；否则退回原来的 idf 集合余弦。"""
+    if isinstance(q_terms, TermSet) and isinstance(d_terms, TermSet) \
+            and q_terms.counts and d_terms.counts:
+        return bm25(q_terms.counts, d_terms.counts, idf, avgdl)
     shared = q_terms & d_terms
     if not shared:
         return 0.0

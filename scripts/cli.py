@@ -1953,6 +1953,16 @@ def _main(argv=None) -> int:
     p_style.add_argument("--save", action="store_true", help="把当前指标存成基线")
     p_style.add_argument("--limit", type=int, default=200, help="统计最近 N 条回复（默认 200）")
 
+    # §4 P2-1：RSS/Atom 摄入（窄口径：本地文件或显式 URL 列表，默认不自动跑）
+    p_rss = sub.add_parser("rss", help="RSS/Atom 摄入：本地 feed 文件或显式 URL 列表")
+    rss_sub = p_rss.add_subparsers(dest="rss_cmd", parser_class=_BrainParser)
+    p_rss_in = rss_sub.add_parser("ingest", help="摄入 RSS/Atom 条目（按 link 去重，幂等）")
+    p_rss_in.add_argument("--file", action="append", default=None, help="本地 feed 文件（可多次）")
+    p_rss_in.add_argument("--url-list", default=None, help="每行一个 URL 的文本文件")
+    p_rss_in.add_argument("--limit", type=int, default=20, help="本次最多写入多少条（默认 20）")
+    p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
+    p_rss_in.add_argument("--json", action="store_true")
+
     # §2 do#1：信息保留率（硬锚）
     p_ret = sub.add_parser("retention", help="信息保留率：源文本的硬锚有多少留在新文本里")
     p_ret.add_argument("src", help="源文本（压缩前）")
@@ -3184,6 +3194,32 @@ def _main(argv=None) -> int:
         if res["source"] == "fallback":
             print(f"\n（来源：离线抽取式；{ '；'.join(res['warnings']) or '未配置模型或未启用' }）",
                   file=sys.stderr)
+        return 0
+
+    if args.cmd == "rss":
+        if getattr(args, "rss_cmd", None) != "ingest":
+            print("用法：brain.py rss ingest --file <feed.xml> [--url-list urls.txt] "
+                  "[--limit 20] [--dry-run]", file=sys.stderr)
+            return 1
+        import rss_ingest
+        urls = []
+        if getattr(args, "url_list", None):
+            try:
+                for ln in Path(args.url_list).read_text(encoding="utf-8").splitlines():
+                    ln = ln.strip()
+                    if ln and not ln.startswith("#"):
+                        urls.append(ln)
+            except OSError as e:
+                print(f"[错误] 读不了 URL 列表：{e}", file=sys.stderr)
+                return 1
+        st = rss_ingest.ingest(args.file or [], urls,
+                               limit=int(getattr(args, "limit", 20) or 20),
+                               dry_run=bool(getattr(args, "dry_run", False)))
+        if getattr(args, "json", False):
+            print(json.dumps(st, ensure_ascii=False, indent=2))
+        else:
+            for line in rss_ingest.render(st):
+                print(line)
         return 0
 
     if args.cmd == "retention":

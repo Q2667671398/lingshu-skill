@@ -153,6 +153,51 @@ def check(limit: int = 200) -> dict:
             "note": "" if ok else "风格与基线偏离较大（见 deviations）"}
 
 
+HINT_TTL_SEC = 6 * 3600   # 提示缓存 6 小时（B4：周期性，不是每轮重算）
+
+
+def hint(ttl: int = HINT_TTL_SEC) -> str:
+    """生成一句紧凑的"语气提示"，默认 6 小时缓存（B4）。
+
+    ⚠ 它会被塞进注入包，所以：**默认关闭**（config `style_hint` 为真才用），
+    内容压到一行、只讲"该注意什么"，不复述指标全表。
+    """
+    try:
+        cfg = core.load_config() or {}
+        cache = cfg.get("style_hint_cache") or {}
+        if isinstance(cache, dict) and cache.get("text") and \
+                (time.time() - float(cache.get("ts") or 0)) < ttl:
+            return str(cache["text"])
+    except Exception:
+        cfg = {}
+
+    d = check()
+    m = d.get("metrics") or {}
+    n = m.get("n") or 0
+    if n < MIN_SAMPLES:
+        return ""
+    notes = []
+    if (m.get("avg_sent_len") or 0) > 60:
+        notes.append("句子偏长，能断就断")
+    if (m.get("bullet_ratio") or 0) > 0.45:
+        notes.append("清单占比偏高，多写整句少堆条目")
+    if (m.get("exclam") or 0) < 0.2 and (m.get("question") or 0) < 0.3:
+        notes.append("语气偏平，该有起伏时别怕用问句")
+    if not notes:
+        notes.append("保持现在的节奏")
+    text = (f"【语气】最近 {n} 条回复：平均句长 {m.get('avg_sent_len', 0)} 字、"
+            f"列表行 {round((m.get('bullet_ratio') or 0) * 100)}%——" + "；".join(notes) + "。")
+    try:
+        if not getattr(core, "READONLY", False):
+            with core._locked(core.HOME / "config.json"):
+                c2 = core.load_config() or {}
+                c2["style_hint_cache"] = {"ts": int(time.time()), "text": text}
+                core.atomic_json(core.HOME / "config.json", c2)
+    except Exception:
+        pass
+    return text
+
+
 def render(d: dict) -> list[str]:
     m = d.get("metrics") or {}
     lines = [f"样本：{m.get('n', 0)} 条回复 / {m.get('chars', 0)} 字符"
