@@ -532,8 +532,19 @@ def diagnose() -> dict:
         layer_counts[lc if lc in layer_counts else "hippo"] += 1
     layer_counts["archive"] = len(arch)
     bloat_warn = []
-    if layer_counts["dust"] > layer_counts["hippo"] + layer_counts["cortex"] and layer_counts["dust"] > 200:
-        bloat_warn.append(f"淡忘区 {layer_counts['dust']} 条已超过活跃层总和——考虑 fold 折叠或 archive 归档")
+    # ⚠ 口径：淡忘区里大量是 **verbatim 封存原文**（用户明确要保真），它们本来就不该被
+    # 折叠或归档。按原始 dust 数报警会把"设计如此"当成"膨胀"（实测 283 条里有 255 条
+    # 是 verbatim，真正可回收只有 28 条，doctor 却天天喊超量）。所以只看**可回收量**。
+    _dust_rows = [m for m in records if m.get("layer") == "dust"]
+    _dust_locked = sum(1 for m in _dust_rows
+                       if m.get("verbatim") or m.get("pinned")
+                       or m.get("kind") == "identity" or m.get("review") == "pending")
+    dust_reclaimable = max(0, len(_dust_rows) - _dust_locked)
+    active_total = layer_counts["hippo"] + layer_counts["cortex"]
+    if dust_reclaimable > active_total and dust_reclaimable > 200:
+        bloat_warn.append(
+            f"淡忘区可回收 {dust_reclaimable} 条已超过活跃层总和——考虑 fold 折叠或 archive 归档"
+            f"（另有 {_dust_locked} 条封存原文/受保护，不计入）")
     if total_bytes > 50 * 1024 * 1024:
         bloat_warn.append(f"数据总体积 {total_bytes // 1024 // 1024}MB 偏大，检查是否有超长记忆条")
     if long_rows:
@@ -868,6 +879,68 @@ def _append_archive(new_rows: list) -> None:
         add = [m for m in new_rows if m.get("id") not in have]
         if add:
             write_jsonl(HOME / "archive.jsonl", existing + add)
+
+
+DUST_ARCHIVE_KEEP_DEFAULT = 200
+
+
+def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
+    """淡忘区超量自动归档（用户要求：做梦时把淡忘区自动归档）。
+
+    为什么要单独一条：`_is_archivable` 只认 hippo/cortex，**淡忘区永远不会被常规归档
+    选中**，于是 dust 只增不减（实测 283 条，长期超过活跃层总和，doctor 天天 WARN）。
+
+    策略保守、可逆：
+      · 只把**超出 keep 的最旧那部分**移进 archive 层（原文保真，`archive restore` 可回热）；
+      · 不碰 pinned / verbatim / identity / 待审（pending）；
+      · keep 默认取 config `dust_archive_keep`，缺省 200。
+    """
+    if READONLY and not dry_run:
+        raise PermissionError("记忆库当前只读，无法归档。")
+    if keep is None:
+        try:
+            _cfg = load_config() or {}
+            keep = int(_num(_cfg.get("dust_archive_keep"), DUST_ARCHIVE_KEEP_DEFAULT))
+        except Exception:
+            keep = DUST_ARCHIVE_KEEP_DEFAULT
+    keep = max(0, int(keep))
+
+    now = now_ts()
+    with _locked(HOME / "hippocampus.jsonl"):
+        records = load_all()
+        dust = [m for m in records if m.get("layer") == "dust"]
+        empty = {"count": 0, "kept": len(dust), "keep": keep,
+                 "dry_run": dry_run, "archived": []}
+        if len(dust) <= keep:
+            return empty
+        pool = [m for m in dust
+                if m.get("id") and not m.get("pinned") and not m.get("verbatim")
+                and m.get("kind") != "identity" and m.get("review") != "pending"]
+        excess = len(dust) - keep
+        if not pool or excess <= 0:
+            return empty
+        # 最旧、最不重要的先走（重要度相同按创建时间由远及近）
+        pool.sort(key=lambda m: (_num(m.get("importance"), 0.5),
+                                 _num(m.get("created"), 0)))
+        cand = pool[:min(excess, len(pool))]
+        arch = [{"id": m["id"],
+                 "gist": m.get("gist") or heuristic_gist(m.get("text", ""))}
+                for m in cand]
+        if not dry_run:
+            for m in cand:
+                m["layer"] = ARCHIVE_LAYER
+                m["archived_at"] = now
+                m["archived_reason"] = "dust_auto_over_keep"
+            keep_ids = {m["id"] for m in cand}
+            _append_archive(cand)          # 先写归档层，再从热层摘（顺序上防丢）
+            save_all([m for m in records if m.get("id") not in keep_ids])
+            try:
+                audit_log("dream", "dust_archive", f"{len(cand)}条",
+                          f"淡忘区超量自动归档（keep={keep}）")
+            except Exception:
+                pass
+        return {"count": len(arch), "kept": len(dust) - len(cand), "keep": keep,
+                "dry_run": dry_run, "archived": arch}
 
 
 def archive_run(dry_run: bool = False) -> dict:
