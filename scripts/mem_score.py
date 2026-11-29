@@ -87,6 +87,42 @@ def bm25(q_counts: dict, d_counts: dict, idf: dict, avgdl: float | None = None,
     return max(0.0, min(1.0, score / cap))
 
 
+def actr_base_level(m: dict, now: int, d: float = 0.5) -> float:
+    """ACT-R 基础激活（§2 do-later：让频次真正参与决策）。
+
+    问题：`access_count` 只被用来展示/防抖，**不参与任何打分**——于是"上周想过 5 次的"
+    输给"昨天想过 1 次的"。
+
+    ACT-R：`B = ln(Σ t_j^-d)`，t_j 是第 j 次访问距今的天数。库里只存了 access_count /
+    last_access / created，所以假设 n 次访问在 [created, last_access] 上近似均匀。
+    返回 0~1（sigmoid 压平，便于当加成项用）。
+
+    回归/防漂移：n 越大、最近一次越近 → 越大；从没访问过 → 0。
+    """
+    try:
+        n = int(_num(m.get("access_count"), 0))
+    except Exception:
+        return 0.0
+    if n <= 0:
+        return 0.0
+    day = 86400.0
+    last = _num(m.get("last_access"), _num(m.get("created"), now))
+    first = _num(m.get("created"), last)
+    span = max(1.0, last - first)
+    step = span / (n - 1) if n > 1 else 0.0
+    total = 0.0
+    for j in range(n):
+        t_days = max(1e-3, (now - (last - j * step)) / day)
+        total += t_days ** (-d)
+    if total <= 0:
+        return 0.0
+    b = math.log(total)
+    try:
+        return 1.0 / (1.0 + math.exp(-b))
+    except OverflowError:
+        return 1.0 if b > 0 else 0.0
+
+
 def jaccard(a: set, b: set) -> float:
     if not a or not b:
         return 0.0

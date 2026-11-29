@@ -254,16 +254,16 @@
       "size": 7454
     },
     "scripts/mem_score.py": {
-      "sha256": "b425f7b1f7c6ccac0a446cb83c586e682b7854ac6b7954c742707003bfb5ea5f",
-      "size": 11330
+      "sha256": "91148eb50058c47a6094a6cd5e0eb9c3e3331cb0dc0ecb05a82d00905d2e9d90",
+      "size": 12638
     },
     "scripts/mem_topic.py": {
       "sha256": "c22f75c128cdd3b26ff845f1a71608401bc0dc8955f9f0e1988d7f0cd663d0d5",
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "d65f86f1850e316e3acf618c6b278cf4ee919b3313b80a4684cf57524a012ba1",
-      "size": 316577
+      "sha256": "31c05d9c26dea5e4fe816ada56f64ac997f207d203f0d8207e0040ea72ba88ce",
+      "size": 317039
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",
