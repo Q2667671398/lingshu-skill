@@ -117,7 +117,36 @@ def replay_recent(limit: int = _REPLAY_MAX) -> list:
     except Exception:
         pass
     items.sort(key=lambda x: x["ts"], reverse=True)
-    return items[:max(1, int(limit))]
+    # §2 do-later（优先级重放）：原来纯按时间截断——"昨晚 2 小时全调同一个 bug"时，
+    # 重放集被同质噪音占满，做梦等于对着一堆碎碎念做聚类。
+    # 这里做两道**只读**裁剪（不改库、不丢数据，只是选哪几条进梦）：
+    #   ① 与已选条目 jaccard ≥ 0.75 的跳过（同一件事换个说法）；
+    #   ② 同一 kind 最多占一半，避免单一类型霸榜；
+    #   ③ 裁完不够 limit 时按原顺序回填，保证"条数不缩水"。
+    _lim = max(1, int(limit))
+    try:
+        from mem_score import jaccard as _jac, terms as _terms
+        _cap = max(1, _lim // 2 + 1)
+        _picked, _kept_terms, _kind_n, _rest = [], [], {}, []
+        for it in items:
+            if len(_picked) >= _lim:
+                _rest.append(it)
+                continue
+            _t = _terms(it.get("text") or "")
+            _dup = any(_jac(_t, kt) >= 0.75 for kt in _kept_terms)
+            if _dup or _kind_n.get(it.get("kind"), 0) >= _cap:
+                _rest.append(it)
+                continue
+            _picked.append(it)
+            _kept_terms.append(_t)
+            _kind_n[it.get("kind")] = _kind_n.get(it.get("kind"), 0) + 1
+        for it in _rest:
+            if len(_picked) >= _lim:
+                break
+            _picked.append(it)
+        return _picked[:_lim]
+    except Exception:
+        return items[:_lim]
 
 
 def build_handoff(items: list, mode: str = "") -> dict:
