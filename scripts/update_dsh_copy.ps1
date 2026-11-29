@@ -1,4 +1,4 @@
-﻿# 灵枢 → DSH 插件目录热同步（按发布清单精确复制，不重启 DSH）
+# 灵枢 → DSH 插件目录热同步（按发布清单精确复制，不重启 DSH）
 #
 # 用法（从哪个目录跑都行，脚本自己定位仓库根）：
 #   powershell -ExecutionPolicy Bypass -File "<仓库>\scripts\update_dsh_copy.ps1"
@@ -104,4 +104,7 @@ foreach ($dst in $targets) {
 if ($hadFailure) { exit 1 }
 
 Write-Host "[完成] 把 lingshu-skill 插件关一次再开一次（或重启 DSH），新版本才会被加载。" -ForegroundColor Green
-Write-Host "       自检：python scripts\brain.py doctor   （看 release-drift 那一项）"
+Write-Host "       验证（B2：别只看复制成功）：python scripts\brain.py doctor" -ForegroundColor Green
+Write-Host "         - plugin-loaded PASS = 副本与源码一致，且之后有过「会话开始」记录" -ForegroundColor Green
+Write-Host "         - 若 WARN『副本比最近一次会话开始新』= 还没重载，重启 APP 再验" -ForegroundColor Green
+Write-Host "         - release-drift 只比版本号，不能证明已加载" -ForegroundColor Green

@@ -125,6 +125,25 @@ def test_cli_json_roundtrip():
         assert summarizer.validate(data["text"])[0]
 
 
+def test_fallback_does_not_reuse_same_line_across_sections():
+    """同一句不能同时出现在未决/约束/原话里（v5.34）。
+
+    实测症状：一段既含"必须"又像引用的长文本，老实现会把它原样塞进三节，
+    摘要等于没压。现在用 used 集合去重。
+    """
+    turns = [
+        {"role": "user", "text": "必须保留原话，不要改写用户原句，只能照抄"},
+        {"role": "assistant", "text": "好的，我记住了，不会改写你的原句。"},
+    ]
+    res = summarizer.summarize(turns, max_chars=1200)
+    text = res["text"]
+    bullets = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("- ")]
+    # 占位行「（未提取到）」允许重复出现（那是"这节没内容"的标记，不是内容重复）
+    content = [b for b in bullets if "未提取到" not in b]
+    assert content, text
+    assert len(content) == len(set(content)), f"跨节重复：{content}"
+
+
 def _ensure_utf8_stdout() -> None:
     """stdout/stderr 切 UTF-8——Windows CI 是 cp1252，print 中文会直接崩。"""
     for _name in ("stdout", "stderr"):

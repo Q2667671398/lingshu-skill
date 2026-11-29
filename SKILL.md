@@ -1,7 +1,7 @@
 ---
 name: lingshu
 title: 灵枢
-version: 5.33
+version: 5.34
 description: 类脑持久记忆/人格/成长。跨会话记住事情、长出人格、上下文将满时做梦整理。用户提记忆/记住/上次/人格/设定/性格/知识库/笔记/日志/成长/自我进化/工作记忆，或新会话需恢复关系上下文时用。纯本地零依赖。
 ---
 
@@ -271,6 +271,11 @@ python scripts/brain.py check-context --handoff --section "状态=…" --section
 python scripts/brain.py status --json --exit-code              # 水位唯一数据源(0/1=60%/2=75%/3=90%)
 python scripts/brain.py dream --auto | dream --verify [--done] # 做梦/合并抽检
 python scripts/brain.py doctor [--json]                        # 17 项体检
+# ↓ APP 实时上下文（只读，直读 ~/.app/sessions/**.v4.jsonl.zstd，不用重载插件）
+python scripts/brain.py context status|messages|tools|errors|plan|sessions [--session ID]
+python scripts/brain.py context preview                    # 折叠预览：算清省多少（只读模拟）
+python scripts/brain.py context fold --turn N [--replace] | unfold <id> | folds | search "词"
+# 折叠默认关闭（改的是每条请求的消息列表）：插件配置 contextFold=true 才生效
 python scripts/brain.py lesson "教训"                          # 三写：memory+knowledge+note
 python scripts/brain.py review | audit                         # 审核闸/自查
 python scripts/brain.py daily [--feel "开心:0.7:原因"]          # 每日例行(情绪主输入源)

@@ -26,6 +26,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { clearContextPressure, sampleContextPressure } from './context-pressure.js'
+import { applyFolds } from './context-fold.js'
 
 // 刻意零外部依赖：不 import @deepseek-ai/schemastery。原因——link: 安装时模块
 // 真实路径留在技能目录，Node 从那里向上找 node_modules 一路到盘符根都找不到
@@ -77,7 +78,12 @@ const DEFAULTS = {
   priorAuto: true,    // 关掉则只在模型主动调 `prior` 时生效
   priorBudget: 1200,  // prior 注入块字符上限（比 startup 小，它是每轮附加）
   priorTimeoutMs: 6000, // prior 子进程超时（在请求关键路径上，宁可放弃也不拖住）
-  priorMinChars: 12,  // 用户消息少于这个长度不查（"继续""好"之类没有检索价值）
+  priorMinChars: 12,  // 用户消息长度少于这个不查（"继续""好"之类没有检索价值）
+  // —— v5.34 上下文折叠（默认关闭）——
+  // 账本由 `brain.py context fold --turn N` 生成；这里只负责把「生效中」的
+  // 整轮替换成摘要。默认关闭：它改的是每条请求的消息列表，先让人确认再开。
+  contextFold: false,
+  contextFoldMaxChars: 1600, // 单条折叠摘要落进上下文的字符上限
 }
 
 /** 合并用户配置与默认值（用户值非空/存在才覆盖） */
@@ -408,6 +414,16 @@ export function apply(ctx, config) {
       } catch { /* 采集失败不影响请求/注入 */ }
       if (!decision || decision.kind !== 'enter') return decision
       const { agent } = payload || {}
+      // v5.34：上下文折叠（默认关闭）。把账本里生效中的整轮换成摘要。
+      // 只按消息 id 匹配、只改 decision.messages；任何异常吞掉，不影响本轮。
+      if (cfg.contextFold) {
+        try {
+          const r = applyFolds(decision, Number(cfg.contextFoldMaxChars) || 1600)
+          if (r && r.changed) {
+            try { ctx.logger?.debug?.(`[lingshu-startup] 折叠 ${r.folded} 轮`) } catch {}
+          }
+        } catch { /* 折叠失败照常发请求 */ }
+      }
       const extra = []
       // ① 启动注入（每次会话一次）
       const text = agent && pending.get(agent)

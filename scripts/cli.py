@@ -237,6 +237,124 @@ def _cleanup_own_tempfile(path: str, enabled: bool) -> None:
         pass
 
 
+# 备份时整目录跳过的内部目录名（出现在路径任意一层即跳过）。
+# .safety  = 写盘护栏的回滚快照，既不是用户数据，又会被 safety_net 并发「移入 .pruned」→
+#            打包时文件凭空消失（2026-11-29 实测导致 cron 备份连续失败的根因）。
+# .pruned / .trash = 只移不删的归档区，同样不属于要备份的正文。
+_EXCLUDE_DIR_PARTS = {".safety", ".pruned", ".trash", "node_modules", ".git", ".venv"}
+
+
+def _file_sig(p) -> str:
+    """文件指纹（换行归一后的长度 + sha1 前 12 位）。
+
+    ⚠ 必须先归一 CRLF：源码在 Windows 检出是 CRLF，而 npm 包里的副本可能是 LF。
+    按字节比对会把"内容其实一样"的两份判成不一致，让 plugin-loaded 天天误报。
+    """
+    try:
+        b = Path(p).read_bytes().replace(b"\r\n", b"\n")
+        return f"{len(b)}:{hashlib.sha1(b).hexdigest()[:12]}"
+    except Exception:
+        return ""
+
+
+# B2：这些文件决定"运行时行为"，副本必须与源码逐字一致，否则就是"改了没生效"。
+_PLUGIN_VERIFY_FILES = (
+    "scripts/cli.py",
+    "scripts/core.py",
+    "scripts/memory.py",
+    "cordis-plugin/lingshu-startup/plugin.js",
+    "cordis-plugin/lingshu-cron/plugin.js",
+    "cordis-plugin/lingshu-guard/plugin.js",
+    "cordis-plugin/lingshu-im/plugin.js",
+)
+
+
+def _newest_startup_ts(home) -> int:
+    """lingshu.log 里最近一条「会话开始，注入完成」的时间戳（0=没有）。
+
+    这是"插件真的跑起来了"的最直接证据：它由 startup 插件在每次会话开头写入。
+    """
+    best = 0
+    try:
+        p = Path(home) / "lingshu.log"
+        if not p.is_file():
+            return 0
+        for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            ln = ln.strip()
+            if not ln or "会话开始" not in ln:
+                continue
+            try:
+                o = json.loads(ln)
+                ts = int(o.get("ts") or 0)
+            except Exception:
+                continue
+            best = max(best, ts)
+    except Exception:
+        return best
+    return best
+
+
+def _ping_panel(ports=(8766, 3429, 6063), timeout: float = 1.0) -> int | None:
+    """探测灵枢面板健康端点，返回响应的端口（None=都没起）。
+
+    `/api/ping` 免鉴权（启动器在拿不到 token 时也用它判断"面板是否已在跑"），
+    所以它可以当健康检查用。
+    """
+    import urllib.request as _u
+    for port in ports:
+        try:
+            with _u.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=timeout) as r:
+                if 200 <= int(getattr(r, "status", r.getcode())) < 300:
+                    return port
+        except Exception:
+            continue
+    return None
+
+
+def _plugin_verify_files() -> tuple:
+    """B2 要核对哪些文件：**从 manifest 自动取**，别硬编码。
+
+    硬编码时新增脚本不在清单里，等于给自己留了个"永远验不到"的盲区（§7 #42）。
+    manifest 只列交付物（scripts/*.py 与 cordis-plugin/**/*.js），正好就是要核对的集合。
+    """
+    try:
+        mf = Path(__file__).resolve().parent.parent / "manifest.json"
+        data = json.loads(mf.read_text(encoding="utf-8-sig"))
+        out = []
+        for rel in data.get("files") or []:
+            r = str(rel).replace("\\", "/")
+            if r.startswith("scripts/") and r.endswith(".py"):
+                out.append(r)
+            elif r.startswith("cordis-plugin/") and r.endswith(".js"):
+                out.append(r)
+        if out:
+            return tuple(out)
+    except Exception:
+        pass
+    return _PLUGIN_VERIFY_FILES
+
+
+def _du(path) -> tuple:
+    """(文件数, 字节数)。目录不存在返回 (0,0)；单个文件也支持。"""
+    p = Path(path)
+    try:
+        if p.is_file():
+            return 1, p.stat().st_size
+        if not p.is_dir():
+            return 0, 0
+    except OSError:
+        return 0, 0
+    n = s = 0
+    for root, _dirs, files in os.walk(p):
+        for f in files:
+            try:
+                s += (Path(root) / f).stat().st_size
+                n += 1
+            except OSError:
+                pass
+    return n, s
+
+
 def cmd_backup(target: str | None = None, keep: int = 20, password: str | None = None,
                assume_yes: bool = False) -> int:
     """把整个记忆库打成 zip。保留最近 keep 份，旧的自动修剪。
@@ -271,19 +389,39 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     except Exception as exc:
         print(f"[错误] 备份目录不可写：{out_dir}（{exc}）", file=sys.stderr)
         return 2
+    # zip 名去重必须**原子**：`while zip_path.exists()` 是典型的 TOCTOU，
+    # 两个备份并发跑会同时算出同一个文件名、互相覆盖（2026-11-29 压测实测：
+    # 6 次备份全 rc=0，却只留下 4 个包）。用 os.open(O_EXCL) 把"检查+创建"合一步。
     zip_path = out_dir / f"brain-memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     k = 1
-    while zip_path.exists():  # 同一秒内多次备份时避免互相覆盖
-        zip_path = out_dir / f"brain-memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{k}.zip"
-        k += 1
+    while True:
+        try:
+            _fd = os.open(zip_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(_fd)
+            break
+        except FileExistsError:
+            k += 1
+            zip_path = (out_dir
+                        / f"brain-memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{k}.zip")
+            continue
+        except OSError as _e:
+            print(f"[错误] 备份目录不可写：{out_dir}（{_e}）", file=sys.stderr)
+            return 2
     n = 0
     skipped = 0
+    vanished = 0
     try:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for f in sorted(HOME.rglob("*")):
                 if f.is_dir() or "__pycache__" in f.parts:
                     continue
+                if _EXCLUDE_DIR_PARTS & set(f.parts):
+                    continue  # 见 _EXCLUDE_DIR_PARTS：回滚快照/归档/垃圾桶等内部目录
                 if f.name.endswith(".tmp") or f.name == ".write-probe":
+                    continue
+                # 崩溃堆栈/诊断残留不属于记忆正文：留在 HOME 里供排查，但不进备份包
+                #（实测备份包里混过 2 条 crash-*.log）。
+                if f.name.startswith("crash-") and f.suffix == ".log":
                     continue
                 if f == zip_path:
                     continue  # 别把正在写的备份包自己打包进去（--out 指向记忆库自身时会踩到）
@@ -293,17 +431,28 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                     skipped += 1
                     continue  # 密钥/凭据不进备份包
                 rel = f.relative_to(HOME).as_posix()
-                if f.name == "config.json":
-                    # config.json 里 panel.cloud 的 token 脱敏后再入包
-                    data = _sanitize_config_json(f.read_bytes())
-                    if not data:
-                        skipped += 1
-                        continue
-                    zf.writestr(rel, data)
+                # 单文件必须在自己的 try 里读：备份遍历 HOME 的同时，别的进程
+                # （safety_net 修剪、dream、面板保存、cron 别的任务）会创建/移动/删除文件。
+                # 实测 2026-11-29 08:23：备份 rglob 已列出 .safety 下某个快照，
+                # 修剪恰好把该目录移进 .pruned → zf.write 抛 WinError 2
+                # → **整个备份失败**（每 6 小时的备份全废）。一个文件消失不该毁掉整包。
+                try:
+                    if f.name == "config.json":
+                        # config.json 里 panel.cloud 的 token 脱敏后再入包
+                        data = _sanitize_config_json(f.read_bytes())
+                        if not data:
+                            skipped += 1
+                            continue
+                        zf.writestr(rel, data)
+                    else:
+                        zf.write(f, rel)
                     n += 1
-                    continue
-                zf.write(f, rel)
-                n += 1
+                except OSError as exc:
+                    vanished += 1
+                    if vanished == 1:  # 只记第一条，避免刷屏
+                        log_event("backup",
+                                  f"跳过 {rel}（并发写入/移动导致读不到）：{exc}",
+                                  level="warn")
             # 包内清单：把"这个包到底装了什么、有多少条"写进去，
             # 事后（以及面板恢复前）不必解包就能判断它是不是空壳。
             try:
@@ -338,10 +487,22 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
             except Exception as exc:  # noqa: BLE001
                 log_event("backup", f"包内清单写入失败（备份本身完好）：{exc}", level="warn")
     except Exception as exc:
+        # 半截包留在原处 = 投毒：它会因为没有 .sha256 sidecar 而被一眼当成
+        # "有效备份"，将来恢复时才发现是坏的。移入 .pruned/（不删除，且 .pruned
+        # 已在 _EXCLUDE_DIR_PARTS 里，下次备份也不会把它打进去）。
+        try:
+            if zip_path.is_file():
+                pruned = out_dir / ".pruned"
+                pruned.mkdir(parents=True, exist_ok=True)
+                zip_path.replace(pruned / f"{zip_path.name}.partial")
+        except Exception:
+            pass
         print(f"[错误] 备份失败：{exc}", file=sys.stderr)
         return 2
     if skipped:
         print(f"跳过 {skipped} 个敏感文件（密钥/凭据不进备份）")
+    if vanished:
+        print(f"跳过 {vanished} 个并发消失的文件（备份仍完整，见 lingshu.log）")
     # —— v3.02 #6：备份完整性自检 + sha256 sidecar ——
     # 写完立刻 testzip：防磁盘满/编码问题产出坏包却当成功；坏了删掉并报错。
     # .sha256 sidecar 让备份文件本身可被第三方对账（sha256sum -c）。
@@ -1729,6 +1890,59 @@ def _main(argv=None) -> int:
                        help="预算 token 数（缺省用 config budget_tokens；窗口级可传 40000）")
     p_cpl.add_argument("--query", default="", help="按指定查询生成注入包（缺省为 startup 注入包）")
 
+    # v5.34：APP 实时上下文视图（只读）。直接读宿主的 session.v4.jsonl.zstd，
+    # 不用插件、不用重载；status/messages/tools/errors/plan/sessions。
+    p_ctx = sub.add_parser(
+        "context",
+        help="APP 实时上下文视图：status/messages/tools/errors/plan/sessions（只读）")
+    ctx_sub = p_ctx.add_subparsers(dest="ctx_cmd", parser_class=_BrainParser)
+    _ctx_parsers = [
+        ("status", "实时水位 + 上下文构成 + 健康（一屏）"),
+        ("messages", "重建出的实时消息列表"),
+        ("tools", "工具调用次数与失败明细"),
+        ("errors", "本次会话的错误 / 模型重试 / 失败工具"),
+        ("plan", "可折叠的轮（只建议，不动手）"),
+        ("preview", "折叠预览：只读模拟，算清压缩收益与保护跳过"),
+        ("fold", "把一整轮压成五段式摘要并记账（等插件应用）"),
+        ("unfold", "还原某个折叠"),
+        ("folds", "看折叠账本"),
+        ("search", "在折叠摘要里搜索（相当于 search_context）"),
+        ("sessions", "列出所有会话（最近的在前）"),
+    ]
+    for _name, _help in _ctx_parsers:
+        _p = ctx_sub.add_parser(_name, help=_help)
+        _p.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+        if _name != "sessions":
+            _p.add_argument("--session", default=None, help="指定会话 id（缺省=当前工作区最新）")
+        if _name == "messages":
+            _p.add_argument("--limit", type=int, default=600, help="显示末 N 条（默认 600）")
+            _p.add_argument("--role", default=None, help="只看某个角色：user/assistant/tool/system")
+        if _name == "fold":
+            _p.add_argument("--turn", type=int, required=True, help="要折叠的轮号")
+            _p.add_argument("--max-chars", type=int, default=1200, help="摘要上限字符（默认 1200）")
+            _p.add_argument("--keep-turns", type=int, default=2, help="最近 N 轮不折（默认 2）")
+            _p.add_argument("--force", action="store_true", help="越过「未结束/保留区」限制")
+            _p.add_argument("--replace", action="store_true", help="顶掉同一会话同一轮的旧折叠")
+        if _name == "preview":
+            _p.add_argument("--max-chars", type=int, default=1600, help="单条折叠摘要字符上限（默认 1600）")
+            _p.add_argument("--limit", type=int, default=0, help="顺便显示折叠后的消息尾部 N 条（默认 0）")
+        if _name == "unfold":
+            _p.add_argument("id", help="折叠 id（f_xxx）")
+        if _name == "search":
+            _p.add_argument("query", nargs="*", help="关键词")
+
+    # B3：回复风格体检（句长/标点/列表占比 vs 基线）
+    p_style = sub.add_parser("style", help="回复风格体检：句长/标点/列表占比 vs 基线（B3）")
+    p_style.add_argument("--json", action="store_true")
+    p_style.add_argument("--save", action="store_true", help="把当前指标存成基线")
+    p_style.add_argument("--limit", type=int, default=200, help="统计最近 N 条回复（默认 200）")
+
+    # B5：宿主看门狗（插件写心跳，这里判活；只告警不自启）
+    p_wd = sub.add_parser("watchdog", help="宿主看门狗：心跳是否新鲜（B5，只告警不自启）")
+    p_wd.add_argument("--check", action="store_true", help="给外部调度器用：不新鲜返回非零")
+    p_wd.add_argument("--json", action="store_true")
+    p_wd.add_argument("--max-age-min", type=int, default=10, help="判定过期的分钟数（默认 10）")
+
     # 候选5：只读回放——对比最早快照与当前人格，只输出偏移与拐点，不写库
     p_rpl = sub.add_parser("replay",
                            help="只读回放：对比最早快照与当前人格，输出偏移量与拐点（运行前后全库不变）")
@@ -2946,6 +3160,42 @@ def _main(argv=None) -> int:
             print(f"\n（来源：离线抽取式；{ '；'.join(res['warnings']) or '未配置模型或未启用' }）",
                   file=sys.stderr)
         return 0
+
+    if args.cmd == "watchdog":
+        import watchdog
+        return watchdog.run(args)
+
+    if args.cmd == "style":
+        # B3：回复风格体检。只读会话 + 读/写 config 里的基线。
+        import style_check
+        d = style_check.check(getattr(args, "limit", 200))
+        if getattr(args, "save", False):
+            try:
+                style_check.save_baseline(d.get("metrics") or {})
+                d["saved"] = True
+                # 保存后按"已有基线"重新呈现，避免刚存完还说"还没有基线"
+                d["baseline"] = d.get("metrics") or {}
+                d["state"] = "ok"
+                d["deviations"] = {}
+                d["note"] = ""
+            except Exception as e:  # noqa: BLE001
+                d["saved"] = False
+                d["save_error"] = str(e)
+        if getattr(args, "json", False):
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        else:
+            for line in style_check.render(d):
+                print(line)
+            if d.get("saved"):
+                print("已保存为基线。")
+            elif d.get("save_error"):
+                print(f"[错误] 基线未保存：{d['save_error']}", file=sys.stderr)
+        return 0
+
+    if args.cmd == "context":
+        # v5.34：APP 上下文视图（只读）。逻辑在 app_context.py，这里只做分发。
+        import app_context
+        return app_context.run(args)
 
     if args.cmd == "context-plan":
         # 五段式装配器：把注入包映射成 stable/summary/retrieved/recent/current，
@@ -4381,6 +4631,65 @@ def _main(argv=None) -> int:
             return ("failures", "WARN" if bad else "PASS",
                     f"最近七天 {total} 条（{brief}）{tip}")
 
+        def _doctor_auth_quota(days: int = 7) -> tuple:
+            """B1（借鉴 QQ「大肥鱼」部署指南）：额度/认证失败的显式体检。
+
+            为什么单独一项：401/402/403/quota/insufficient 这类失败，在界面上往往
+            只表现为"突然不回复"。`swallowed`/`failures` 只统计"吞了几个"，
+            不看"是不是被上游拒了"——于是用户不知道该充钱、换 key，还是修代码。
+            这里把它们单独捞出来报。
+            """
+            import re as _re
+            import time as _time
+            pat = _re.compile(
+                r"\b(401|402|403)\b|quota|insufficient|unauthorized"
+                r"|invalid[ _-]?api[ _-]?key|余额|额度|认证失败|鉴权", _re.I)
+            cutoff = _time.time() - days * 86400
+            hits: list = []
+
+            def _scan(p) -> None:
+                try:
+                    if not p.is_file():
+                        return
+                    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                        ln = ln.strip()
+                        if not ln:
+                            continue
+                        # 尽量按 ts 过滤；没有 ts 的行（如 crash 摘要）也扫，但只取有命中的
+                        ts = 0.0
+                        try:
+                            o = json.loads(ln)
+                            ts = float(o.get("ts") or o.get("time") or 0)
+                            blob = json.dumps(o, ensure_ascii=False)
+                        except Exception:
+                            blob = ln
+                        if ts and ts < cutoff:
+                            continue
+                        m = pat.search(blob)
+                        if m:
+                            hits.append((m.group(0), blob[:140]))
+                except Exception:
+                    pass
+
+            for _n in ("lingshu.log", "failures.jsonl"):
+                _scan(HOME / _n)
+            try:
+                for _c in sorted(HOME.glob("crash-*.log"))[-5:]:
+                    _scan(_c)
+            except Exception:
+                pass
+
+            if not hits:
+                return ("auth-quota", "PASS", f"最近 {days} 天没有额度/认证类失败")
+            uniq = []
+            for k, _b in hits:
+                if k.lower() not in [u.lower() for u in uniq]:
+                    uniq.append(k)
+            sample = hits[0][1][:80]
+            return ("auth-quota", "WARN",
+                    f"最近 {days} 天 {len(hits)} 条额度/认证类失败（{ '、'.join(uniq[:4]) }）；"
+                    f"先确认是余额、key 还是 provider 配置。例：{sample}")
+
         # 1. audit 自查
         try:
             a = audit()
@@ -4476,21 +4785,43 @@ def _main(argv=None) -> int:
                 checks.append(("backup-sha", "PASS", "无备份可对账（python scripts/brain.py backup 生成）"))
         except Exception as e:
             checks.append(("backup-sha", "FAIL", str(e)))
-        # 6. lingshu.log warn/error 计数
+        # 6. lingshu.log **近 7 天** warn/error 计数
+        #    原先统计的是"累计"，于是修好的旧错误会一直把它顶成 WARN（实测攒到 31 warn /
+        #    7 error 还在报）。现在只看窗口内，累计值仅作附注。
         try:
-            wcnt = ecnt = 0
+            import time as _t
+            _cut = _t.time() - 7 * 86400
+            wcnt = ecnt = wcnt_all = ecnt_all = 0
             if LOG_FILE.exists():
                 for ln in LOG_FILE.read_text(encoding="utf-8-sig").splitlines():
                     try:
-                        lv = str(json.loads(ln).get("level", "")).lower()
+                        _o = json.loads(ln)
                     except Exception:
                         continue
-                    if lv in ("warn", "warning"):
-                        wcnt += 1
-                    elif lv == "error":
-                        ecnt += 1
+                    lv = str(_o.get("level", "")).lower()
+                    if lv not in ("warn", "warning", "error"):
+                        continue
+                    # `inject` 是账单/预算类观测（指针替换导致的小差额、按预算整段丢弃等），
+                    # 属于"记账"而不是"异常"：预算该不该缩有 `context-stats` 专门看，
+                    # 不该靠日志条数间接表达。整类排除，否则历史条目会把 log-anomalies 长期顶红。
+                    if _o.get("kind") == "inject":
+                        continue
+                    try:
+                        _ts = float(_o.get("ts") or 0)
+                    except Exception:
+                        _ts = 0.0
+                    _in = (not _ts) or _ts >= _cut   # 没有 ts 的行算窗口内（保守）
+                    if lv == "error":
+                        ecnt_all += 1
+                        if _in:
+                            ecnt += 1
+                    else:
+                        wcnt_all += 1
+                        if _in:
+                            wcnt += 1
             checks.append(("log-anomalies", "PASS" if (wcnt + ecnt) < 10 else "WARN",
-                           f"warn {wcnt} 条 / error {ecnt} 条（累计）"))
+                           f"近 7 天 warn {wcnt} 条 / error {ecnt} 条"
+                           f"（累计 {wcnt_all}/{ecnt_all}）"))
         except Exception as e:
             checks.append(("log-anomalies", "FAIL", str(e)))
         # 7. v3.02 #14：三副本版本矩阵——SKILL.md / 根 package.json / 插件 metadata.yaml
@@ -4594,6 +4925,166 @@ def _main(argv=None) -> int:
         except Exception as e:
             checks.append(("failures", "WARN", f"自检失败：{e}"))
 
+        def _doctor_plugin_loaded() -> tuple:
+            """B2：副本**真的被加载**了吗（不只是"版本号相同"）。
+
+            背景：`scripts/update_app_copy.ps1` 只负责复制，末尾让人"关一次再开一次"；
+            `release-drift` 只比版本号。于是"复制成功但没重载"完全看不见——
+            2026-11-29 就因此让一个备份修复在副本里迟迟没生效。
+
+            能离线验的三步（进程号/journal 需要宿主接口，本项不假装能验）：
+              ① 副本与源码**逐字一致**（不一致 = 改了没同步）；
+              ② 副本更新之后有过「会话开始，注入完成」（没有 = 还没重载）；
+              ③ 面板 `/api/ping` 有响应（有 = 宿主/面板在跑）。
+            """
+            try:
+                import growth as _g
+                copies = _g.installed_copies()
+            except Exception as e:  # noqa: BLE001
+                return ("plugin-loaded", "WARN", f"无法枚举已安装副本：{e}")
+            if not copies:
+                return ("plugin-loaded", "PASS", "这台机器只跑源码，没有副本需要核对")
+
+            src = Path(__file__).resolve().parent.parent
+            verify_files = _plugin_verify_files()
+            diffs, newest = [], 0.0
+            for c in copies:
+                d = Path(c.get("path") or "")
+                if not d.is_dir():
+                    continue
+                for rel in verify_files:
+                    s, cp = src / rel, d / rel
+                    if not (s.is_file() and cp.is_file()):
+                        continue
+                    if _file_sig(s) != _file_sig(cp):
+                        diffs.append(f"{c.get('label')}:{rel}")
+                    try:
+                        newest = max(newest, cp.stat().st_mtime)
+                    except OSError:
+                        pass
+
+            startup_ts = float(_newest_startup_ts(HOME) or 0)
+            parts, status = [], "PASS"
+            if diffs:
+                status = "WARN"
+                parts.append(f"副本与源码不一致 {len(diffs)} 处（改了没同步）："
+                             f"{'、'.join(diffs[:3])}"
+                             + ("…" if len(diffs) > 3 else ""))
+            if newest and startup_ts and newest > startup_ts:
+                status = "WARN"
+                parts.append("副本比最近一次「会话开始」新——插件还没重载，重载插件或重启 APP 后再验")
+            elif newest and not startup_ts:
+                parts.append("⚠ 没有任何启动记录可对照（插件可能从未跑起来）")
+            port = _ping_panel()
+            parts.append(f"面板{'在跑(:%d)' % port if port else '未响应 /api/ping（可能没开）'}")
+            return ("plugin-loaded", status, "；".join(parts))
+
+        # 12b. B1：额度/认证失败显式体检（"突然不回复"的常见真因）
+        try:
+            checks.append(_doctor_auth_quota())
+        except Exception as e:
+            checks.append(("auth-quota", "WARN", f"自检失败：{e}"))
+
+        def _doctor_style() -> tuple:
+            """B3：回复风格体检——"我说话的方式有没有跑偏"。
+
+            `persona check` 只验结构、`persona drift` 只算特征幅度，都答不了这个问题。
+            这里拿会话里真实的 assistant 文本算句长/标点/列表占比，与基线比对。
+            """
+            try:
+                import style_check
+                d = style_check.check()
+            except Exception as e:  # noqa: BLE001
+                return ("style", "WARN", f"自检失败：{e}")
+            m = d.get("metrics") or {}
+            st = d.get("state")
+            if st == "no_samples":
+                return ("style", "PASS", d.get("note") or "无回复样本")
+            if st == "no_baseline":
+                return ("style", "PASS",
+                        f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}；"
+                        "还没有基线（`brain.py style --save` 建立）")
+            devs = d.get("deviations") or {}
+            if devs:
+                brief = "、".join(f"{k}{v[2]:+.0f}%" for k, v in list(devs.items())[:3])
+                return ("style", "WARN",
+                        f"{m.get('n', 0)} 条回复；与基线偏离：{brief}（`style` 看明细）")
+            return ("style", "PASS",
+                    f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}，风格与基线一致")
+
+        def _doctor_heartbeat() -> tuple:
+            """B5：宿主心跳是否新鲜。
+
+            只在**心跳文件存在但过期**时 WARN——"从未收到心跳"多半是插件还没升级到
+            带心跳的版本，交给 `plugin-loaded`/`runtime-liveness` 报，不在这里重复喊。
+            """
+            try:
+                import watchdog
+                d = watchdog.check()
+            except Exception as e:  # noqa: BLE001
+                return ("host-heartbeat", "WARN", f"自检失败：{e}")
+            st = d.get("state")
+            if st == "missing":
+                return ("host-heartbeat", "PASS", "还没有心跳文件（插件未升级到带心跳的版本）")
+            mins = round((d.get("age_sec") or 0) / 60, 1)
+            if st == "fresh":
+                return ("host-heartbeat", "PASS", f"心跳 {mins} 分钟前（pid {d.get('pid')}）")
+            return ("host-heartbeat", "WARN",
+                    f"心跳已 {mins} 分钟未更新（阈值 {d.get('max_age_min')} 分钟）——"
+                    "宿主可能掉线；重启 APP/插件后恢复。`watchdog` 看明细")
+
+        def _doctor_disk_usage() -> tuple:
+            """§7 #35：回滚快照/归档区只增不减，得有个容量视野。
+
+            用户规矩是「只移不删」，所以这里**只告警不清理**——报出占了多少、
+            超没超阈值、该用什么命令自己清。
+            """
+            try:
+                n1, s1 = _du(HOME / ".safety")
+                n2, s2 = _du(HOME / ".safety" / ".pruned")
+                n3, s3 = _du(_default_backup_dir() / ".pruned")
+            except Exception as e:  # noqa: BLE001
+                return ("disk-usage", "WARN", f"自检失败：{e}")
+            mb = lambda b: b / 1024 / 1024
+            detail = (f"快照 {mb(s1):.1f}MB/{n1} 文件（其中 .pruned {mb(s2):.1f}MB/{n2}）、"
+                      f"备份 .pruned {mb(s3):.1f}MB/{n3}")
+            over = []
+            if mb(s1) > 50:
+                over.append("快照 >50MB")
+            if mb(s2) > 30:
+                over.append("快照 .pruned >30MB")
+            if mb(s3) > 100:
+                over.append("备份 .pruned >100MB")
+            if over:
+                return ("disk-usage", "WARN",
+                        f"{detail}；{ '、'.join(over) }。按「只移不删」规矩不会自动清，"
+                        "确认没用后可手动清空 `.safety/.pruned` 与备份目录的 `.pruned`")
+            return ("disk-usage", "PASS", detail)
+
+        # 12c. B2：副本是否真的被加载（改完没重载 = 改了没生效）
+        try:
+            checks.append(_doctor_plugin_loaded())
+        except Exception as e:
+            checks.append(("plugin-loaded", "WARN", f"自检失败：{e}"))
+
+        # 12d. B3：回复风格体检（句长/标点/列表占比 vs 基线）
+        try:
+            checks.append(_doctor_style())
+        except Exception as e:
+            checks.append(("style", "WARN", f"自检失败：{e}"))
+
+        # 12e. B5：宿主心跳（掉线告警）
+        try:
+            checks.append(_doctor_heartbeat())
+        except Exception as e:
+            checks.append(("host-heartbeat", "WARN", f"自检失败：{e}"))
+
+        # 12f. §7 #35：磁盘占用视野（只告警不清理）
+        try:
+            checks.append(_doctor_disk_usage())
+        except Exception as e:
+            checks.append(("disk-usage", "WARN", f"自检失败：{e}"))
+
         # 13. v3.56：运行时活跃度——插件"装着但不动"（v3.53 事故：全停 6 小时仍全绿）
         try:
             checks.append(_doctor_runtime_liveness())
@@ -4633,11 +5124,21 @@ def _main(argv=None) -> int:
                 "fail": sum(1 for _, s, _ in checks if s == "FAIL"),
                 "checks": {n: s for n, s, _ in checks},
             }
-            _dh_path = (globals().get("brain") or sys.modules.get("brain")).HOME / "doctor-history.jsonl"
-            with open(_dh_path, "a", encoding="utf-8") as _fh:
-                _fh.write(json.dumps(_dr, ensure_ascii=False) + "\n")
+            _brain = globals().get("brain") or sys.modules.get("brain")
+            if _brain is not None:
+                _dh_path = _brain.HOME / "doctor-history.jsonl"
+                with open(_dh_path, "a", encoding="utf-8") as _fh:
+                    _fh.write(json.dumps(_dr, ensure_ascii=False) + "\n")
         except Exception as _e:
-            brain.log_event("doctor", f"doctor-history 追加失败：{_e}", level="warn")
+            # 写入失败绝不能反噬体检本身：先拿到模块句柄，取不到就静默。
+            # （v5.34：原先这里裸用 brain.log_event，cli 作用域没有 brain 名字，
+            # 写入失败时抛 NameError，整个 doctor 直接崩。）
+            try:
+                _b = globals().get("brain") or sys.modules.get("brain")
+                if _b is not None:
+                    _b.log_event("doctor", f"doctor-history 追加失败：{_e}", level="warn")
+            except Exception:
+                pass
 
         fails = sum(1 for _, s, _ in checks if s == "FAIL")
         warns = sum(1 for _, s, _ in checks if s == "WARN")
