@@ -6052,7 +6052,10 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 pass
         report.update({"sections": sections, "total_chars": total_chars,
                        "total_tokens": total_tokens, "budget": budget,
-                       "chars_per_token": ratio})
+                       "chars_per_token": ratio,
+                       # §7/§2 I3 澄清：装配用的字符预算（budget×1.8，给中文分词留余量）
+                       # 与账单用的 chars_per_token **故意不同**，别互相换算/对齐。
+                       "char_budget": char_budget})
         # P4 灰度记账接线（本轮只记账、不切换装配）：report 刚汇总完，用它的分段账单
         # 试排一次五段式计划，按采样率落一条 metrics.jsonl。默认 enabled=false 时
         # 只做一次开关判断就返回——连 plan 都不算，零写盘；enabled 才 import/试排，
