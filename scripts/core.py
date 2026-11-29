@@ -206,6 +206,12 @@ def _check_meta() -> None:
 
 DEFAULT_STABILITY = 2 * DAY
 MAX_STABILITY = 240 * DAY
+# §2 do-now #2：巩固倍率按 retrievability 缩放（FSRS 式，取代固定 ×2.6/×1.8）。
+# R 越低（越接近忘掉）加成越大，间隔效应因此被保留；上限防止极端值把 stability 一次性顶穿。
+STRENGTHEN_GAIN_FIRST = 0.60    # 首次回忆：R 从 1→0 时最多再放大 60%
+STRENGTHEN_GAIN_REPEAT = 0.35   # 反复回忆
+STRENGTHEN_GAIN_LINKED = 0.15   # 顺带想起（linked），加成最低
+STRENGTHEN_MULT_MAX = 4.0       # 倍率硬上限
 RETENTION_FLOOR = 0.10
 
 # 人格漂移防线（做梦微调 traits 用）：

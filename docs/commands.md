@@ -84,15 +84,15 @@
 | 主人白名单 | `channel owner add\|remove\|list [qq:10001] [--caller 身份]`（owner add/remove 仅限本机或已有 owner；通道内必须带 `--caller` 且其为 owner） |
 | 体检 / 水位 | `doctor [--json]`（13 项，见下节）/ `status [--used 68] [--json]`（各层条数 + 距上次做梦/交接 + 阈值，唯一水位数据源） |
 | 上下文账单 | `context-stats [--budget 1400]`（注入包按段算字符/token 占预算比例） |
-| 五段式装配 | `context-plan [--budget ...]`（按预算试排 stable/summary/retrieved/recent/current）/ `summarize`（模型优先，失败回退离线抽取）/ `session-summary [status\|make\|show\|rollback]` |
+| 五段式装配 | `context-plan [--budget ...]`（按预算试排 stable/summary/retrieved/recent/current）/ `summarize`（模型优先，失败回退离线抽取）/ `session-summary [--input F] [--pct N] [--turns-since-last N]` |
 | 检索服务（RAG） | `rag init` / `rag ingest <目录或文件>` / `rag search "词"` / `rag stats` / `rag serve`（SQLite + FTS5；`retrieve "词"` 优先走它，失败回退本地召回） |
 | 失败可见化 | `failures [--limit 20] [--json]`（被吞异常按类聚合，每 512KB 自动轮转）/ `ab-stats [--days 7]`（上下文装配 A/B 节省比例） |
 | 注入自检 | `inject-drift`（连渲染几次注入包，看稳定前缀是否稳，prompt 缓存友好度）/ `session-state [--clear]`（会话级注入快照，需 `config session_state_cache=true`） |
 | 解引用 | `deref <记忆id>`（取一条记忆的证据原文；注入时只给要点，全文按需取） |
 | 收尾清点 | `checkpoint [--repo 路径] [--json]`（用 git 证据写一条收尾记忆，幂等）/ `replay`（只读回放人格偏移与拐点）/ `saturation`（traits 距 0/100 余量，≥0.8 告警） |
 | 跨对话摄取 | `ingest-dialogues <文件…> [--dry-run]`（其他会话导出的 JSONL/MD/TXT 增量读成记忆）/ `extract <文件>`（静默即记即存，供调度插件后台调用） |
-| 教训库 | `lesson "教训" [--tags ...]`（一条命令三写：mistake 记忆 + pending 知识 + 笔记）/ `lessons [list\|add\|check]` |
-| 话题栈 | `topic [list\|add "话题"]`（拟人闲聊用，记聊过的话题与权重） |
+| 教训库 | `lesson "教训" [--tags ...]`（一条命令三写：mistake 记忆 + pending 知识 + 笔记）/ `lessons [--bad] [--confidence N] [--evidence N]` |
+| 话题栈 | `topic [list\|touch\|feedback\|drop\|status] [名字]`（拟人闲聊用，记聊过的话题与权重） |
 | 归档 | `archive [run\|list\|restore <id>]`（冷热归档，原文保留可回捞）/ `auto-archive`（pending 记忆按事实/事件沉淀进知识库或日记） |
 | 联想与向量 | `relink [--dry-run]`（按词面相似度补挂 links）/ `rebuild-embeds`（换模型/缓存坏/缺向量时重建）/ `drift [--days N]`（按近期情感倾向静默微调 mood_score） |
 | 记忆操作 | `memory dust fold\|unfold\|revive <id>`（淡忘可逆）/ `memory diagnose` / `memory fix-links` / `memory freeze\|unfreeze <id>` / `memory purge <id>`（物理删除，需 dust 满 7 天 + 手输 id 前 8 位） |
@@ -113,7 +113,7 @@
 | 码 | 含义 |
 |---|---|
 | 0 | 正常 |
-| 2 | 未初始化 / 命令错误（startup 只认 `--query`） |
+| 2 | 未初始化 / 命令错误（startup 用 `--query`，不接位置参数；另有 `--budget/--minimal`） |
 | 3 | 鉴权拒绝（通道上下文执行 owner/forget/dream/backup/restore/sync 等敏感命令，非 owner/admin） |
 | 4 | 隐私拒绝（`recall --asker/--target` 或 `channel user --asker`：目标未 grant；消息不回显目标完整标识） |
 | 10 | 只读降级 |
@@ -211,7 +211,7 @@ python <插件目录>/engine/scripts/panel_server.py --no-browser
 先看输出是不是只读降级（返回码 10 / 提示只读）——数据目录不可写时脚本不会写。再用 `stats` 对总数；正常情况不会丢（原子写 + 跨进程锁 + 损坏行自愈），写不进多半是 `--home` 指错了目录或沙箱拒写。
 
 **Q：`startup` 返回码 64？**
-命令写错了：`startup` 只接受 `--query "..."`，不接位置参数。见返回码表。
+命令写错了：`startup` 用 `--query "..."`（也支持 `--budget/--minimal`），**不接位置参数**。见返回码表。
 
 **Q：回忆后记忆层数变少？**
 不应该。`recall` 的强化只写回被"想起"的那条，不碰其它层（淡忘区被清空的 bug 已修复并有回归验证）。若异常先 `stats` 对比各层数量。
