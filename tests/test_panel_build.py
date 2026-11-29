@@ -29,10 +29,11 @@ def test_panel_build_reproduces_committed_asset():
 def test_sources_are_split_by_concern():
     meta = json.loads((SRC / "blocks.json").read_text(encoding="utf-8"))
     files = {m["file"] for m in meta}
-    assert len(meta) == 9, meta
+    assert len(meta) == 10, meta
     for need in ("styles/base.css", "styles/views.css", "styles/enhance.css",
                  "js/app.js", "js/core.js", "js/panels.js", "js/enhance.js",
-                 "js/virtual-list.js", "js/command-palette.js"):
+                 "js/virtual-list.js", "js/command-palette.js",
+                 "js/dochealth.js"):   # §4：体检历史页签（2026-11-29 新增）
         assert need in files, need
     for f in files:
         assert (SRC / f).is_file(), f

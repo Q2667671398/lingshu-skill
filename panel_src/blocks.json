@@ -43,5 +43,10 @@
     "kind": "script",
     "open": "<script>",
     "file": "js/command-palette.js"
+  },
+  {
+    "kind": "script",
+    "open": "<script>",
+    "file": "js/dochealth.js"
   }
 ]

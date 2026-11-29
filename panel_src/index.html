@@ -49,6 +49,7 @@
       <div class="nav-group">
         <div class="nav-label">系统</div>
         <button data-tab="logs" aria-label="日志"><span class="ic">☰</span><span>日志</span></button>
+        <button data-tab="dochealth" aria-label="体检历史"><span class="ic">✓</span><span>体检历史</span></button>
         <button data-tab="diag" aria-label="自诊断"><span class="ic">✚</span><span>诊断</span></button>
         <button data-tab="data" aria-label="数据"><span class="ic">⛁</span><span>数据</span></button>
         <button data-tab="settings" aria-label="设置"><span class="ic">⚒</span><span>设置</span></button>
@@ -736,6 +737,19 @@
       </div>
     </section>
 
+    <!-- 体检历史（§4：/api/doctor-history 早就有，只差这个页签） -->
+    <section class="view" id="view-dochealth">
+      <div class="card" style="margin-bottom:14px">
+        <h2 style="margin-bottom:4px">体检历史</h2>
+        <div class="sub">每次 <code>doctor</code> 跑完都会追加一条（数据目录里的 <code>doctor-history.jsonl</code>）。
+          按天聚合的 PASS / WARN / FAIL 分布，成长阶段的"体检次数"也来自这里。</div>
+        <div id="dochealth-sum" class="sub" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <div id="dochealth-body" class="empty">加载中…</div>
+      </div>
+    </section>
+
     <!-- 运行日志 -->
     <section class="view" id="view-logs">
       <div class="card" style="margin-bottom:14px">
@@ -986,4 +1000,6 @@
 <!--@@BLOCK:6@@-->
 <!--@@BLOCK:7@@-->
 <!--@@BLOCK:8@@-->
+<!-- 体检历史页签的前端逻辑（panel_src/js/dochealth.js，§4） -->
+<!--@@BLOCK:9@@-->
 </body></html>

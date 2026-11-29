@@ -6,7 +6,7 @@
       "size": 385180
     },
     "README.md": {
-      "sha256": "97b8f7a6026a80da150611b267e0298a892a68e032db689cd7e095cb4e5b6422",
+      "sha256": "b459250b1a25047776f3fa3ecefdff202e7503cafc4241928ee8e46c25156c3a",
       "size": 112859
     },
     "SKILL-lite.md": {
@@ -34,8 +34,8 @@
       "size": 53917
     },
     "assets/panel.html": {
-      "sha256": "7cca7e94b4166c86427e20b3948d9f9a5720a3fab4c12aaac9f193853af198cb",
-      "size": 359838
+      "sha256": "f360aff63100605bfda328ab3fe888c1b4f469cbd9aaf3136bbc5dc5220597a7",
+      "size": 363973
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -182,8 +182,8 @@
       "size": 114113
     },
     "scripts/coverage_report.py": {
-      "sha256": "085fd3e9b4247718a2e90d489b15c582a3fdcb6a02aae79ddc82b962da1e94a5",
-      "size": 8017
+      "sha256": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",
+      "size": 8357
     },
     "scripts/desktop_shortcut.py": {
       "sha256": "77ea248bfaaf28e1e4299979d0c0d8c80a055642dde9a40f5e297b2008474091",
@@ -322,8 +322,8 @@
       "size": 3434
     },
     "scripts/release.py": {
-      "sha256": "42496434d9edc232931df3aad44e75d5d9aaddb6b5663019374473aeb6246b68",
-      "size": 11836
+      "sha256": "030c1dee2914c080d390c25caa198736339322ffe60b7cc4348c9a3597d1b4f4",
+      "size": 12722
     },
     "scripts/retriever.py": {
       "sha256": "85a35f8f660767cff1c068e722b51e3b5623c4dffe4822527eee96f9220240d3",
