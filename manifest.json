@@ -170,8 +170,8 @@
       "size": 9013
     },
     "scripts/cli.py": {
-      "sha256": "cae9288569dc8848f2579798b9a0ad3a543283e11793f97da35d06f70de54b80",
-      "size": 346223
+      "sha256": "c9175d9038e4eb41a3ea0d3e900dd531071d26cf309c47002b6a3a7a3cead045",
+      "size": 346858
     },
     "scripts/context_ab.py": {
       "sha256": "3d383f1fc16d328612825bbf731866fa427da0746490d027a0ddb719d210f1cb",
@@ -262,8 +262,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "ca5fefc2bbaf4c8634b98f38bce66566c62727216de0999f9e5499b402269cb2",
-      "size": 313115
+      "sha256": "cf4910145e75987444d9f728887f604c8e8b1258582a529bc61222ac547dc1a6",
+      "size": 313382
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",

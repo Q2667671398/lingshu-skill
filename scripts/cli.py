@@ -2862,6 +2862,14 @@ def _main(argv=None) -> int:
             return 0
         budget = int(rep.get("budget") or 0)
         print(f"上下文账单（字符→token 估算，chars_per_token={rep['chars_per_token']:g}）")
+        # I3 口径澄清（结案）：这不是 bug，是两个**故意不同**的口径，别再试图对齐。
+        #   装配 char_budget = budget×1.8（给中文分词留余量，装配按它做硬上限）
+        #   账单 chars_per_token = 2（显示/对比用的统一折算）
+        # 历史上试过把 2 改成 1.8 去"对齐"，结果 4 个测试挂且证据不足，已回退。
+        _cb = rep.get("char_budget")
+        if _cb:
+            print(f"装配口径 char_budget={_cb} 字符（budget×1.8，中文余量）；"
+                  "与账单的 chars_per_token 故意不同，不要互相换算。")
         print(f"{'段':<11}{'字符':>6}{'估算token':>10}{'占预算':>6}")
         print("-" * 44)
         for sec in rep["sections"]:
