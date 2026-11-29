@@ -117,6 +117,10 @@
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
     },
+    "docs/重构方案-20261130.md": {
+      "sha256": "37f71b3577300b77b1de0c15c67d4821eaa4b79c3c492d273538862a1de9191a",
+      "size": 5116
+    },
     "index.js": {
       "sha256": "1c0bdee99c372a37a3c4bf5b1308d96975ec8bbbb49317aeecb00a58b9c17ecb",
       "size": 5588
@@ -334,8 +338,8 @@
       "size": 6238
     },
     "scripts/run_tests.py": {
-      "sha256": "840be3f6ead0ae30f24faef366e874686a6fdaf3982e1f9fc66b0b24b9e9e8b3",
-      "size": 6753
+      "sha256": "9f1cbfb2f1bf6eea9722e0027a99546dd2150390746d4f8cc5c5c6a37f049ff4",
+      "size": 7595
     },
     "scripts/safety.py": {
       "sha256": "01ff42b7dac0eeac45c4a1e8cee97a21d8f0de55067213a61efbb95073186638",
