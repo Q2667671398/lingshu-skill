@@ -27,7 +27,7 @@
   "engine/scripts/core.py": "aea1f179c658d7156afb4bfe63aae9c2173a0baac47ffeb079e02ab66afdc1ce",
   "engine/scripts/coverage_report.py": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",
   "engine/scripts/desktop_shortcut.py": "77ea248bfaaf28e1e4299979d0c0d8c80a055642dde9a40f5e297b2008474091",
-  "engine/scripts/dream.py": "7504bd03af123460a34a975aaaa6bd005e7e2c1077f0065c96fd74ed2523d640",
+  "engine/scripts/dream.py": "a8c6784ca5f0d9bcce6f1e70e13bc38e70ecb94930941dea943934903d45dc53",
   "engine/scripts/emotion.py": "89875e5513005ea1e30425b91627185087ab747272cfdc87fa19bc9cba32a67f",
   "engine/scripts/failures.py": "3a16234a1871f62e3ba7b7b743110b4044fb7b715b4d0e924b8ebf1cf0be50d0",
   "engine/scripts/fallback_embed.py": "11339a9f5040aea8952fdd45f4183cdfb0f00266ff61e200f3b4e8a62778f6e0",
