@@ -130,8 +130,58 @@ def _clip(s: str, n: int = 120) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """不调模型的确定性摘要：只挑明确信号，不编造。"""
+def textrank_top(texts: list, n: int = 3, iters: int = 20, d: float = 0.85) -> list:
+    """TextRank 选"最中心"的句子（§2 do-later）。
+
+    为什么需要：位置启发式只看"最后 3 条"——一句"预算只有 3 天"如果不在末尾就丢了。
+    TextRank 按句子间的词重叠建图、迭代算中心性，**位置无关**，更能捞出全篇要点。
+
+    只用标准库；相似度取 term 的 jaccard；PageRank 迭代 20 次。
+    任何异常都退回"原顺序前 n 条"，绝不抛。
+    """
+    try:
+        from mem_score import jaccard as _jac, terms as _terms
+        sents = []
+        for t in texts or []:
+            for s in re.split(r"[。！？!?\n]+", str(t or "")):
+                s = s.strip()
+                if len(s) >= 8:
+                    sents.append(s)
+        if not sents:
+            return []
+        if len(sents) <= n:
+            return sents
+        ts = [_terms(s) for s in sents]
+        m = len(sents)
+        score = [1.0 / m] * m
+        for _ in range(iters):
+            new = [0.0] * m
+            for i in range(m):
+                acc = 0.0
+                for j in range(m):
+                    if i == j:
+                        continue
+                    sim = _jac(ts[i], ts[j])
+                    if sim > 0:
+                        out_sum = sum(_jac(ts[k], ts[j]) for k in range(m) if k != j) or 1.0
+                        acc += sim / out_sum * score[j]
+                new[i] = (1 - d) / m + d * acc
+            score = new
+        order = sorted(range(m), key=lambda i: -score[i])
+        return [sents[i] for i in order[:n]]
+    except Exception:
+        out = [s.strip() for t in (texts or [])
+               for s in re.split(r"[。！？!?\n]+", str(t or "")) if s.strip()]
+        return out[:n]
+
+
+def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS,
+                        ranker: str = "position") -> str:
+    """不调模型的确定性摘要：只挑明确信号，不编造。
+
+    `ranker="textrank"` 时，"已做"段不再取最后 3 条，而是用 TextRank 挑全篇最中心的句子
+    （避免"预算只有 3 天"这类关键句因为不在末尾而被丢掉）。默认仍走位置启发式。
+    """
     users = [t["text"] for t in turns if t["role"] == "user"]
     bots = [t["text"] for t in turns if t["role"] == "assistant"]
     goal = _clip(users[0], 160) if users else "（没读到用户消息）"
@@ -150,7 +200,16 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS) -
             lines.append(f"- {c}")
         return lines
 
-    done = pick([b for b in bots[-3:] if len(b) >= 8])
+    if ranker == "textrank":
+        _tops = textrank_top(bots, 3)
+        done = []
+        for s in _tops:
+            c = _clip(s, 120)
+            if c and c not in used:
+                used.add(c)
+                done.append(f"- {c}")
+    else:
+        done = pick([b for b in bots[-3:] if len(b) >= 8])
     pending = pick([u for u in users[-3:] if _KEY.search(u)])[-3:]
     constraints = pick([u for u in users
                         if re.search(r"不要|必须|只能|务必|别", u)])[-3:]
@@ -239,7 +298,7 @@ def summarize(turns: list[dict], *, cfg: dict | None = None, prev_summary: str =
     sec = _cfg_section(cfg)
     if not sec.get("enabled"):
         actions.append("summary.enabled=false：走离线抽取式")
-        text = extractive_fallback(turns, max_chars)
+        text = extractive_fallback(turns, max_chars, ranker=str(sec.get("ranker") or "position"))
         return {"text": text, "source": "fallback", "actions": actions,
                 "warnings": warnings, "chars": len(text)}
 
@@ -258,7 +317,7 @@ def summarize(turns: list[dict], *, cfg: dict | None = None, prev_summary: str =
         warnings.append(f"模型输出不合格（{why}），回退离线摘要")
     else:
         warnings.append("模型调用失败，回退离线摘要")
-    text = extractive_fallback(turns, max_chars)
+    text = extractive_fallback(turns, max_chars, ranker=str(sec.get("ranker") or "position"))
     return {"text": text, "source": "fallback", "actions": actions,
             "warnings": warnings, "chars": len(text)}
 
