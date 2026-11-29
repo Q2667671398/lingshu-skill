@@ -161,6 +161,16 @@ function tval(t) {
 
 function renderOverview(){
   const ov = S.ov; if (!ov) return;
+  // 页头常驻版本号：取 /api/overview 的 source.version（后端读仓库真实版本），绝不写死。
+  try {
+    const vEl = $("panel-ver");
+    if (vEl) {
+      const v = ov.source && ov.source.version;
+      vEl.textContent = v ? "v" + v : "";
+      vEl.title = v ? ("代码版本 " + v + (ov.source.script_dir ? "\n" + ov.source.script_dir : "")) : "";
+      vEl.style.display = v ? "" : "none";
+    }
+  } catch (e) {}
   const p = ov.persona || {}, st = ov.stats || {}, ident = p.identity || {};
   $("p-name").textContent = ident["名字"] || "还没有名字";
   $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");

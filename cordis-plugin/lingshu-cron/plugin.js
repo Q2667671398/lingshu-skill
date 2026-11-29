@@ -892,6 +892,9 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         // 第⑤步：每日自动归档 —— 把审核通过的 pending 记忆按"事实型→知识库 /
         // 事件型→日记"分类转正（原记忆只加 archived_at 标记，绝不删）
         { id: 'autoarchive', days: 1, argv: ['auto-archive'] },
+        // 淡忘区超量自动归档（v5.34）：只挪"超出 keep 的最旧那部分"，
+        // 封存原文/受保护项不动；原文保真，archive restore 可回热。
+        { id: 'dustarchive', days: 1, argv: ['archive', 'dust'] },
       ]
       for (const t of silentTasks) {
         if (t.turns && n % t.turns === 0) fire(t)

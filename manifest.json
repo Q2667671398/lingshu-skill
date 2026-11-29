@@ -18,8 +18,8 @@
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "e7a2195781e28826a1adb3778a4cf5d91713a75886beda5fcf86372685f4378c",
-      "size": 24111
+      "sha256": "c9a29aa8f56a2f7f656e731f460f5847c04d57262be9f44fae5d0f9c0e8ad99d",
+      "size": 24242
     },
     "assets/lingshu-icon-preview.png": {
       "sha256": "ef36bb7f214647339a8139e1bb40513502f367bba8f9efe00e460b43ec37d12d",
@@ -34,8 +34,8 @@
       "size": 53917
     },
     "assets/panel.html": {
-      "sha256": "263eef3e1ecca3c69580ae7f15596a162986756bdfccf2cddbdfdfdc36cea907",
-      "size": 358823
+      "sha256": "7cca7e94b4166c86427e20b3948d9f9a5720a3fab4c12aaac9f193853af198cb",
+      "size": 359838
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -50,8 +50,8 @@
       "size": 2205
     },
     "cordis-plugin/lingshu-cron/plugin.js": {
-      "sha256": "24c6b7e657646590a75ff9eab1133b798af867f387e9120d30b9a1e780766515",
-      "size": 71959
+      "sha256": "40ec0f1af380e6dbab64001b1c908227fdfaf03c7b13c91915ab439d6d7eb51d",
+      "size": 72209
     },
     "cordis-plugin/lingshu-guard/plugin.js": {
       "sha256": "8c5432332cbb79aafe37f099b1e87f49dcabc7f925486adf112bd8f83629ac5b",
@@ -162,8 +162,8 @@
       "size": 9013
     },
     "scripts/cli.py": {
-      "sha256": "3c73ac9abd3ba140e527507857ef760c832073f07ef43d5d53cd15622df1dab5",
-      "size": 339496
+      "sha256": "2a61080745d8fac57c8b899d1340dbde61fe7c280c1a1562357d0268eea9a4b4",
+      "size": 341417
     },
     "scripts/context_ab.py": {
       "sha256": "3d383f1fc16d328612825bbf731866fa427da0746490d027a0ddb719d210f1cb",
@@ -254,8 +254,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "6622700946c7b2c17994c06945f60972c72e9d5fe8141fdbe30d048a8abfe747",
-      "size": 307619
+      "sha256": "d9b2fa3f7696d23d66826f8134eba5daf180df52a1e23d239a248d7dd0240e75",
+      "size": 311283
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",

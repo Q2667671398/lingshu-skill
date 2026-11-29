@@ -789,11 +789,27 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
 # ---------------------------------------------------------------- archive（冷热归档）
 
 def cmd_archive(action: str = "show", arg: str = "", limit: int = 20,
-                dry_run: bool = False) -> int:
+               dry_run: bool = False, keep: int | None = None) -> int:
     """归档层命令：查看 / 搜索 / 回捞 / 手动触发归档。
 
     归档只把记忆从热遍历集合里移出，原文一字不丢；`archive restore <id>` 随时回热。
     """
+    if action == "dust":
+        # 淡忘区超量自动归档：只挪"超出 keep 的最旧那部分"，封存原文/受保护项不动。
+        try:
+            r = dust_archive(keep=keep, dry_run=dry_run)
+        except PermissionError as exc:
+            print(f"[只读] {exc}", file=sys.stderr)
+            return 1
+        verb = "可归档" if dry_run else "已归档"
+        print(f"{verb} {r['count']} 条淡忘记忆 → 归档层"
+              f"（保留 {r['kept']}/{r['keep']} 条；原文保真，archive restore 可回热）。")
+        for x in r["archived"][:max(limit, 1)]:
+            print(f"  {x['id']}  {x['gist']}")
+        if r["count"] == 0:
+            print("  （没有可回收的：淡忘区里多数是 verbatim 封存原文/受保护项）")
+        return 0
+
     if action == "run":
         try:
             r = archive_run(dry_run=dry_run)
@@ -2223,10 +2239,12 @@ def _main(argv=None) -> int:
 
     p_arch = sub.add_parser("archive", help="冷热归档：把沉眠记忆雪藏出热查询集（原文保留，可随时回捞）")
     p_arch.add_argument("action", nargs="?", default="show",
-                        choices=["show", "search", "restore", "run", "count"])
+                        choices=["show", "search", "restore", "run", "count", "dust"])
     p_arch.add_argument("arg", nargs="?", default="", help="search：关键词 / restore：记忆 id")
     p_arch.add_argument("--limit", type=int, default=20)
-    p_arch.add_argument("--dry-run", action="store_true", help="run：只预览可归档的，不落盘")
+    p_arch.add_argument("--dry-run", action="store_true", help="run/dust：只预览，不落盘")
+    p_arch.add_argument("--keep", type=int, default=None,
+                        help="dust：淡忘区保留多少条（默认取 config dust_archive_keep=200）")
 
     p_audit = sub.add_parser("auditlog", help="审计日志：查看敏感写/删/导出操作的最近记录（audit.jsonl）")
     p_audit.add_argument("limit", nargs="?", type=int, default=50, help="显示最近 N 条（默认 50）")
@@ -2429,6 +2447,7 @@ def _main(argv=None) -> int:
             or (args.cmd == "sync" and not args.dry_run)
             or (args.cmd == "review" and action in ("confirm", "discard"))
             or (args.cmd == "archive" and (action == "restore"
+                                           or action == "dust"
                                            or (action == "run" and not args.dry_run)))
             or (args.cmd == "assoc" and action in ("link", "unlink") )
             or (args.cmd == "assoc" and action == "auto" and not args.dry_run)
@@ -3351,6 +3370,19 @@ def _main(argv=None) -> int:
                 print("\n（--dry-run 预览：将这样合并并沉淀）")
             else:
                 print("做梦完成，但没有需要压缩的碎片（梦很安静）。")
+            # 做梦顺带清一次淡忘区（用户要求：做梦时自动归档超量淡忘记忆）。
+            # 只挪"超出 keep 的最旧部分"，封存原文不动；失败绝不影响做梦本身。
+            if not args.dry_run:
+                try:
+                    _d = dust_archive()
+                    if _d.get("count"):
+                        print(f"（顺带）淡忘区超量归档 {_d['count']} 条 → 归档层，"
+                              f"保留 {_d['kept']}/{_d['keep']} 条；原文保真，可 archive restore。")
+                except Exception as _e:  # noqa: BLE001
+                    try:
+                        log_event("dream", f"淡忘区自动归档跳过：{_e}", level="warn")
+                    except Exception:
+                        pass
             return 0
         if args.apply:
             if READONLY:
@@ -5867,7 +5899,8 @@ def _main(argv=None) -> int:
                           assume_yes=getattr(args, "yes", False))
 
     if args.cmd == "archive":
-        return cmd_archive(args.action, args.arg, args.limit, args.dry_run)
+        return cmd_archive(args.action, args.arg, args.limit, args.dry_run,
+                           keep=getattr(args, "keep", None))
 
     if args.cmd == "relink":
         return cmd_relink(args.limit, args.min_score, args.max_links)

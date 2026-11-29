@@ -316,7 +316,15 @@
     main{padding:12px}
     #bulk-bar{flex-wrap:wrap}
   }
-  </style>
+
+/* 页头常驻版本号（v5.34）：内容由 /api/overview 的 source.version 填，不写死 */
+.brand .ver{
+  margin-left:8px;align-self:center;font-size:10px;line-height:1;
+  opacity:.55;padding:2px 6px;border-radius:999px;
+  border:1px solid rgba(128,128,128,.35);white-space:nowrap;
+}
+.brand .ver:empty{display:none}
+</style>
 </head>
 <body>
 <div id="net-banner">面板连接中断，正在重试…</div>
@@ -325,6 +333,9 @@
     <div class="brand">
       <img class="orb" src="/icon.png" alt="" aria-hidden="true">
       <div>灵枢<small>类脑记忆</small></div>
+      <!-- 页头常驻版本号：内容由 /api/overview 的 source.version 填（后端读仓库 SKILL.md），
+           不写死——写死的版本号迟早和真实代码对不上。 -->
+      <span class="ver" id="panel-ver" title=""></span>
     </div>
     <nav>
       <button class="active" data-tab="overview" aria-label="概览"><span class="ic">◉</span><span>概览</span></button>
@@ -1449,6 +1460,16 @@ function tval(t) {
 
 function renderOverview(){
   const ov = S.ov; if (!ov) return;
+  // 页头常驻版本号：取 /api/overview 的 source.version（后端读仓库真实版本），绝不写死。
+  try {
+    const vEl = $("panel-ver");
+    if (vEl) {
+      const v = ov.source && ov.source.version;
+      vEl.textContent = v ? "v" + v : "";
+      vEl.title = v ? ("代码版本 " + v + (ov.source.script_dir ? "\n" + ov.source.script_dir : "")) : "";
+      vEl.style.display = v ? "" : "none";
+    }
+  } catch (e) {}
   const p = ov.persona || {}, st = ov.stats || {}, ident = p.identity || {};
   $("p-name").textContent = ident["名字"] || "还没有名字";
   $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");
