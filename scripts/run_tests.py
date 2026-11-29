@@ -34,6 +34,19 @@ TESTS = ROOT / "tests"
 def main(argv: list[str]) -> int:
     verbose = "-v" in argv or "--verbose" in argv
     keywords = [a for a in argv if not a.startswith("-")]
+    # 跑测前先把 engine 派生产物刷一遍（幂等）：否则"改了 scripts 忘了 sync"会让
+    # engine-sync 相关的测试红灯，看起来像业务 bug，实际只是产物过期（2026-11-29 连踩 3 次）。
+    # 失败不阻断：同步脚本自己缺失/出错时照常跑测试，只是多一条提示。
+    _sync = ROOT / "scripts" / "sync_engine.py"
+    if _sync.is_file():
+        try:
+            _r = subprocess.run([sys.executable, str(_sync)], capture_output=True,
+                                text=True, encoding="utf-8", errors="replace", timeout=120)
+            _line = next((l for l in (_r.stdout or "").splitlines() if "[sync]" in l), "")
+            if _line:
+                print(_line)
+        except Exception as _e:  # noqa: BLE001
+            print(f"[提示] engine 预同步跳过：{_e}")
     files = sorted(TESTS.glob("test_*.py"))
     if keywords:
         files = [f for f in files if any(k in f.name for k in keywords)]
