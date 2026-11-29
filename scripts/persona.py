@@ -1061,6 +1061,7 @@ def persona_drift(days: int = 7) -> dict:
     """
     snaps = [s for s in persona_snapshots(40) if s.get("label") != "restore前自动备份"]
     diff = []
+    _total_mag = 0.0   # 归一化总位移（幅度感知用；0 = 只看处数的旧口径）
     if snaps and (now_ts() - snaps[0]["ts"]) <= days * 86400:
         try:
             base = json.loads((PERSONA_SNAP_DIR / f"{snaps[0]['name']}.json").read_text(encoding="utf-8"))
@@ -1076,8 +1077,23 @@ def persona_drift(days: int = 7) -> dict:
                 c = cur.get(section) or {}
                 for k in set(b) | set(c):
                     if b.get(k) != c.get(k):
-                        diff.append({"section": section, "key": k,
-                                     "from": b.get(k), "to": c.get(k)})
+                        _d = {"section": section, "key": k,
+                              "from": b.get(k), "to": c.get(k)}
+                        # 幅度感知：数值特征按 0-100 归一；非数值（身份类文本）按"有变动"
+                        # 记 0.5 个当量。否则 +1 和 +30 在稳定度里同分（原来正是这个毛病）。
+                        _mag = 0.0
+                        try:
+                            if isinstance(b.get(k), (int, float)) and \
+                                    isinstance(c.get(k), (int, float)):
+                                _mag = abs(float(c[k]) - float(b[k])) / 100.0
+                                _d["delta"] = round(float(c[k]) - float(b[k]), 2)
+                            else:
+                                _mag = 0.5
+                        except Exception:
+                            _mag = 0.5
+                        _d["magnitude"] = round(_mag, 3)
+                        diff.append(_d)
+                        _total_mag += _mag
         except Exception:
             diff = []
     ai = ai_persona_changes(days)
@@ -1092,7 +1108,16 @@ def persona_drift(days: int = 7) -> dict:
         # 稳定度分（借鉴 muu driftReport）：0-100，100=纹丝未动。
         # 与下面 alert 同口径——只扣稳定特征（traits/identity）的 diff 与 AI 改动，
         # drives 自然波动不扣分（否则两次对话就掉到不及格）。
-        "stability": _persona_stability_score(diff, len(ai)),
+        "stability": _persona_stability_score(diff, len(ai), _total_mag),
+        # 幅度感知明细：top 是位移最大的几处，让"这周比上周偏得多"能被一句话说清。
+        "magnitude": {
+            "total": round(_total_mag, 3),
+            "top": sorted(
+                [{"section": d["section"], "key": d["key"], "delta": d.get("delta"),
+                  "magnitude": d.get("magnitude")} for d in diff
+                 if d.get("magnitude")],
+                key=lambda x: -(x.get("magnitude") or 0))[:3],
+        },
         # 告警只盯稳定特征（traits/identity 的变动）+ AI 主动改动；
         # drives 的自然波动不算（否则两次对话就误报"漂移偏大"）
         "alert": (len([d for d in diff if d.get("section") != "drives"]) >= 3
@@ -1100,10 +1125,24 @@ def persona_drift(days: int = 7) -> dict:
     }
 
 
-def _persona_stability_score(diff: list, ai_count: int) -> int:
-    """人格稳定度分 0-100：每处稳定特征 diff 扣 10，AI 主动改动每条扣 5，下限 0。"""
+def _persona_stability_score(diff: list, ai_count: int, magnitude: float = 0.0) -> int:
+    """人格稳定度分 0-100。
+
+    原来只看"改了几处"：**调节 +1 与 +30 扣一样分**，也说不出"这周比上周偏得多"。
+    现在额外按**幅度**扣分（`magnitude` 是归一化后的总位移，见 persona_drift）：
+      · 每处稳定特征 diff 扣 10（结构性变动）
+      · AI 主动改动每条扣 5
+      · 幅度再扣 0~20（位移越大扣越多，但有上限，避免一次大调直接归零）
+    `magnitude=0` 时与旧行为完全一致（兼容既有调用/测试）。
+    """
     stable_diff = len([d for d in diff if d.get("section") != "drives"])
     score = 100 - stable_diff * 10 - ai_count * 5
+    try:
+        _m = float(magnitude or 0.0)
+    except Exception:
+        _m = 0.0
+    if _m > 0:
+        score -= min(20, int(round(_m * 10)))
     return max(0, min(100, score))
 
 
