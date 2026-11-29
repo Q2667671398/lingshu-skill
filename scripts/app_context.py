@@ -822,6 +822,68 @@ def render_preview(st: dict) -> list[str]:
     return lines
 
 
+def autofold(min_pct: float = 60.0, max_turns: int = 3, dry_run: bool = False) -> dict:
+    """水位超过阈值时**自动**把可折叠的整轮压成摘要并记账（APP 上下文压缩的自动化入口）。
+
+    分工：本函数只负责"生成摘要 + 记账"；真正把 `decision.messages` 换掉的是插件
+    （`context-fold.js`，需 `contextFold: true`）。两边都开启才算"自动压缩"。
+    """
+    path = find_session()
+    if not path:
+        return {"ok": False, "reason": "找不到会话文件"}
+    d = analyze(path)
+    pct = float((d.get("pressure") or {}).get("pct") or 0.0)
+    plan = d.get("plan") or []
+    if pct < min_pct:
+        return {"ok": True, "skipped": "water_low", "pct": pct, "eligible": len(plan),
+                "created": [], "min_pct": min_pct}
+    if not plan:
+        return {"ok": True, "skipped": "no_eligible_turns", "pct": pct,
+                "eligible": 0, "created": [], "min_pct": min_pct}
+
+    doc = load_folds()
+    active_turns = {f.get("turn") for f in doc.get("folds", [])
+                    if isinstance(f, dict) and not f.get("restored")}
+    created = []
+    for p in plan:
+        if len(created) >= max(1, int(max_turns)):
+            break
+        t = p.get("turn")
+        if t in active_turns:
+            continue
+        if dry_run:
+            created.append({"turn": t, "dry_run": True, "chars": p.get("characters")})
+            continue
+        try:
+            e = create_fold(int(t), path, keep_turns=0, force=True)
+            created.append({"turn": t, "id": e["id"], "chars_before": e["chars_before"],
+                            "chars_after": e["chars_after"]})
+            active_turns.add(t)
+        except Exception as exc:  # noqa: BLE001
+            created.append({"turn": t, "error": str(exc)[:120]})
+    return {"ok": True, "pct": pct, "eligible": len(plan), "created": created,
+            "min_pct": min_pct, "dry_run": dry_run}
+
+
+def render_autofold(r: dict) -> list[str]:
+    if not r.get("ok"):
+        return [f"自动折叠失败：{r.get('reason')}"]
+    if r.get("skipped") == "water_low":
+        return [f"水位 {r.get('pct')}% < 阈值 {r.get('min_pct')}% —— 不折叠"
+                f"（可折叠轮 {r.get('eligible')} 个待命）"]
+    if r.get("skipped") == "no_eligible_turns":
+        return [f"水位 {r.get('pct')}% 已过阈值，但没有可折叠的轮（保留区/未结束）"]
+    lines = [f"水位 {r.get('pct')}%，可折叠 {r.get('eligible')} 轮；本次处理 {len(r.get('created') or [])} 个："]
+    for c in r.get("created") or []:
+        if c.get("error"):
+            lines.append(f"   turn{c['turn']} 失败：{c['error']}")
+        elif c.get("dry_run"):
+            lines.append(f"   turn{c['turn']}（干跑，{c.get('chars')} 字符）")
+        else:
+            lines.append(f"   turn{c['turn']} → {c['id']}：{c['chars_before']}→{c['chars_after']} 字")
+    return lines
+
+
 # ---------------------------------------------------------------- 渲染
 
 def render_status(d: dict) -> list[str]:
@@ -983,6 +1045,17 @@ def run(args) -> int:
                 print(line)
             if plans:
                 print("\n折叠某一轮：brain.py context fold --turn <N>")
+        return 0
+
+    if cmd == "autofold":
+        r = autofold(min_pct=float(getattr(args, "min_pct", 60)),
+                     max_turns=int(getattr(args, "max_turns", 3)),
+                     dry_run=bool(getattr(args, "dry_run", False)))
+        if as_json:
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+        else:
+            for line in render_autofold(r):
+                print(line)
         return 0
 
     if cmd == "preview":

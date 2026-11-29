@@ -1919,6 +1919,7 @@ def _main(argv=None) -> int:
         ("errors", "本次会话的错误 / 模型重试 / 失败工具"),
         ("plan", "可折叠的轮（只建议，不动手）"),
         ("preview", "折叠预览：只读模拟，算清压缩收益与保护跳过"),
+        ("autofold", "水位超阈值时自动折叠可压轮次（生成摘要+记账）"),
         ("fold", "把一整轮压成五段式摘要并记账（等插件应用）"),
         ("unfold", "还原某个折叠"),
         ("folds", "看折叠账本"),
@@ -1942,6 +1943,12 @@ def _main(argv=None) -> int:
         if _name == "preview":
             _p.add_argument("--max-chars", type=int, default=1600, help="单条折叠摘要字符上限（默认 1600）")
             _p.add_argument("--limit", type=int, default=0, help="顺便显示折叠后的消息尾部 N 条（默认 0）")
+        if _name == "autofold":
+            _p.add_argument("--min-pct", type=float, default=60.0,
+                            help="水位低于该值不折叠（默认 60）")
+            _p.add_argument("--max-turns", type=int, default=3,
+                            help="本次最多折几轮（默认 3，防一次压过头）")
+            _p.add_argument("--dry-run", action="store_true", help="只报会折哪些，不记账")
         if _name == "unfold":
             _p.add_argument("id", help="折叠 id（f_xxx）")
         if _name == "search":
