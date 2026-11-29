@@ -135,11 +135,26 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS) -
     users = [t["text"] for t in turns if t["role"] == "user"]
     bots = [t["text"] for t in turns if t["role"] == "assistant"]
     goal = _clip(users[0], 160) if users else "（没读到用户消息）"
-    done = [f"- {_clip(b)}" for b in bots[-3:] if len(b) >= 8]
-    pending = [f"- {_clip(u)}" for u in users[-3:] if _KEY.search(u)]
-    constraints = [f"- {_clip(u)}" for u in users
-                   if re.search(r"不要|必须|只能|务必|别", u)][-3:]
-    quotes = [f"- {_clip(u, 80)}" for u in users if _QUOTE.search(u)][-3:]
+    # v5.34：同一句不允许在多个小节里重复出现。
+    # 实测症状：一段含"必须/不要"的大块会被 未决/约束/原话 三节同时抽中，
+    # 整份注入原样复制三遍，摘要等于没压。
+    used = {goal} if users else set()
+
+    def pick(cands, clip_n: int = 120) -> list[str]:
+        lines = []
+        for x in cands:
+            c = _clip(x, clip_n)
+            if not c or c in used:
+                continue
+            used.add(c)
+            lines.append(f"- {c}")
+        return lines
+
+    done = pick([b for b in bots[-3:] if len(b) >= 8])
+    pending = pick([u for u in users[-3:] if _KEY.search(u)])[-3:]
+    constraints = pick([u for u in users
+                        if re.search(r"不要|必须|只能|务必|别", u)])[-3:]
+    quotes = pick([u for u in users if _QUOTE.search(u)], 80)[-3:]
 
     def block(title: str, lines: list[str], empty: str) -> str:
         body = "\n".join(lines) if lines else empty

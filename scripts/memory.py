@@ -4891,6 +4891,9 @@ _INJECT_CACHE_FILES = ("hippocampus.jsonl", "cortex.jsonl", "archive.jsonl",
 # config.json 的 mtime 故意不入键——cmd_startup 每轮都写 last_startup/wake_count，
 # 会把缓存打穿；改为哈希全部非易失配置，通道许可等变化仍会立即失效。
 _INJECT_CACHE_CONFIG_IGNORE = {"last_startup", "wake_count"}
+# 装配算法版本，参与注入缓存键。改 build_injection 的装配逻辑（截断、分段、兜底等）
+# 必须同步升这个值，否则旧缓存会被原样读回、新逻辑形同未做。
+_INJECT_CACHE_SCHEMA = "v5.34-cap1"
 
 
 def _inject_file_sig(path) -> str:
@@ -4918,10 +4921,17 @@ def _inject_cache_key(query: str, budget: int, cfg: dict, pressure_tier: str = "
 
     `pressure_tier`（v3.57）参与哈希：高压档位下的注入体更短，若不进键，
     低压时写入的全文缓存会被高压请求命中，降档形同未做。
+
+    `_INJECT_CACHE_SCHEMA`（v5.34）**必须**进键：装配算法改了（比如加了总量兜底），
+    键不变的话旧缓存会被原样读回，新逻辑等于没生效——实测 2026-11-29 就踩到：
+    budget=1400 时 startup 返回的是旧算法算出的 3949 字符，而不是兜底后的 1993。
+    改装配请同步升这个常量。
     """
+    schema = _INJECT_CACHE_SCHEMA
     try:
         cfg_key = {k: v for k, v in cfg.items() if k not in _INJECT_CACHE_CONFIG_IGNORE}
         parts = [str(query or ""), str(budget), str(pressure_tier or "full"),
+                 f"schema:{schema}",
                  json.dumps(cfg_key, ensure_ascii=False, sort_keys=True,
                             separators=(",", ":"), default=str)]
         for name in _INJECT_CACHE_FILES:
@@ -5066,9 +5076,12 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     session_mode = resolve_mode(query)
 
     brief = persona_brief(p, mood=(session_mode != "work"))
-    # 注入包两段容器：report 模式用记账 list（每行记所属段名），否则普通 list。
-    out = _SectionList() if report is not None else []
-    dyn = _SectionList() if report is not None else []
+    # 注入包两段容器：两块都必须记账（每行记所属段名）。
+    # ⚠ v5.34：`dyn` 原先在 report=None（**运行时默认走这条**）时是普通 list，
+    # 末尾那一大块实时状态于是全被标成 other → other 独大、可丢段丢光也压不下来，
+    # 总量兜底等于失灵（实测 startup 仍 3984 字符 / 约 1972 token）。
+    out = _SectionList()
+    dyn = _SectionList()
     # 包头两句是骨架文案归 other；「我是谁」+ 人格简介归 persona。
     _bill["sec"] = "other"
     out.append("===== 长期记忆注入（灵枢）=====")
@@ -5783,12 +5796,89 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     # 五-A：稳定前缀在前、实时状态在后。分界线本身也是常量，便于 inject-drift 自检定位。
     _bill["sec"] = "other"
     out.append("\n" + INJECT_DYN_MARKER)
-    if report is not None:
-        out.extend(dyn, secs=dyn.secs)
-    else:
-        out.extend(dyn)
+    out.extend(dyn, secs=dyn.secs)
     out.append("===== 注入结束：请自然地使用这些记忆，不要逐条复述 =====")
     out.append("")
+    # ---- P0.8 总量兜底 ----
+    # 各段有自己的 cap_frac（_soft_block）与 mem_cap（0.4/0.5 倍），这些比例是**各自独立**的，
+    # 加总当然可以超 100%（实测注入包 190.3%：2664 token / 预算 1400）。调 char_budget 系数
+    # 只挪参考线，不改这个事实。所以在这里按**段优先级整段丢弃**，直到不超 char_budget。
+    def _sec_of(i: int) -> str:
+        return out.secs[i] if i < len(out.secs) else "other"
+
+    def _size() -> int:
+        return sum(len(p) for p in out)
+
+    # 低→高，先丢：dynamic（兜底分类）最先，persona/water/other 永不丢。
+    _DROP_PRIORITY = ("dynamic", "skills", "topics", "relationships", "related",
+                      "recent", "mistakes", "rules")
+    _before = _size()
+    # 提示行本身也占字符：预留它的上限，否则"刚好达标"再补一行又超预算。
+    _NOTICE_MAX = 160
+    _target = max(0, char_budget - _NOTICE_MAX)
+    if _before > char_budget:
+        # ⚠ 必须**累计递减**：之前写成循环里反复问 _size()，而 out 在循环里没变，
+        # 结果每个可丢段都被判"还超"→ 全丢光（实测 mistakes/recent/rules 一起清空，
+        # 注入只剩 persona+water，比超预算更糟）。
+        _sec_sizes: dict = {}
+        for i in range(len(out)):
+            _s = _sec_of(i)
+            _sec_sizes[_s] = _sec_sizes.get(_s, 0) + len(out[i])
+        _budget_left = _before
+        _drop = set()
+        for sec in _DROP_PRIORITY:
+            if _budget_left <= _target:
+                break
+            _sz = _sec_sizes.get(sec, 0)
+            if _sz:
+                _budget_left -= _sz
+                _drop.add(sec)
+        # 丢光**也**压不下来 → 大头在不可丢段（persona/water/other），此时丢弃纯属白丢：
+        # 内容没了、预算照样超。这种情况一律不丢，只记日志（实测出现过
+        # "丢光后仍 3856>2520"，那样等于白牺牲 mistakes/recent）。
+        if _drop and _budget_left > _target:
+            try:
+                log_event("inject",
+                          f"注入包超 char_budget（{_before}>{char_budget}），但丢光可丢段"
+                          f"仍会超（{_budget_left}>{_target}）——主体在不可丢段，本次不丢",
+                          level="warn")
+            except Exception:
+                pass
+            _drop = set()
+        if _drop:
+            _parts, _secs = [], []
+            for i in range(len(out)):
+                if _sec_of(i) in _drop:
+                    continue
+                _parts.append(out[i])
+                _secs.append(_sec_of(i))
+            out = _SectionList()
+            for _p, _s in zip(_parts, _secs):
+                out.append(_p, _s)
+            # 静默省略比超预算更糟：让 AI 知道自己"少看到了什么"，
+            # 需要时能主动 recall。放在分割线前，不打断人格前缀。
+            try:
+                _names = {"dynamic": "实时状态", "skills": "技能库", "topics": "话题栈",
+                          "relationships": "人际关系", "related": "相关记忆",
+                          "recent": "最近的记忆", "mistakes": "我犯过的错", "rules": "规则"}
+                _txt = "、".join(_names.get(_s, _s) for _s in sorted(_drop))
+                out.append(f"※ 本次预算紧张，已省略以下段落（需要时用 recall/deref 现取）：{_txt}")
+            except Exception:
+                pass
+            try:
+                log_event("inject",
+                          f"注入包超 char_budget（{_before}>{char_budget}），按优先级整段丢弃："
+                          f"{'、'.join(sorted(_drop))}（省 {_before - _size()} 字符）",
+                          level="info")
+            except Exception:
+                pass
+        if _size() > char_budget:
+            try:
+                log_event("inject",
+                          f"丢弃可丢段后仍超 char_budget（{_size()}>{char_budget}）"
+                          "——persona/water/other 属不可丢段", level="warn")
+            except Exception:
+                pass
     _result = "\n".join(out)
     # 指针短 id 的最终形态（统一在此决定，覆盖「相关/最近记忆」与「刚刚发生」两条渲染路径）：
     #   · 段头已有"指针条目"提示 → 紧凑形（去掉哨兵，只留 8 位短号）
@@ -5844,9 +5934,13 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             total_chars = len(_result)
             total_tokens = sum(_s["tokens"] for _s in sections)
             try:
+                # 小差额是**必然**的：指针短 id 的哨兵被替换掉，长度自然变（实测 -9~-10）。
+                # 这类良性校正不该刷 warn——它曾把 lingshu.log 的 warn 攒到 30+ 条，
+                # 让 doctor 的 log-anomalies 一直在喊。只有差额大到"不像是标记替换"才 warn。
+                _lv = "info" if abs(int(_delta)) <= 40 else "warn"
                 log_event("inject",
                           f"注入账单字符数与实际不符（已按实际校正 {_delta:+d}）："
-                          "通常是指针标记替换改变了长度", level="warn")
+                          "通常是指针标记替换改变了长度", level=_lv)
             except Exception:  # noqa: BLE001
                 pass
         report.update({"sections": sections, "total_chars": total_chars,

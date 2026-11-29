@@ -191,6 +191,24 @@ function logTaskFailure(taskId, detail) {
   } catch {}
 }
 
+// ---- B5：宿主心跳 ----
+// 为什么需要：灵枢的所有定时任务都跑在宿主进程里，**宿主挂掉时它们一起死**，
+// 于是"插件装着但不动"没有任何声音（v3.53 事故：全停 6 小时 doctor 仍全绿）。
+// 这里每个回合落一次心跳；宿主外部的 `python scripts/brain.py watchdog --check`
+// （可挂 Windows 任务计划）读它判断存活，只告警、不尝试自启。
+function beatHost() {
+  try {
+    const dir = memoryHome()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, '.host-heartbeat.json'),
+      JSON.stringify({ ts: Math.floor(Date.now() / 1000), pid: process.pid,
+                       iso: new Date().toISOString() }) + '\n',
+      'utf8',
+    )
+  } catch { /* 心跳失败绝不影响回合 */ }
+}
+
 function findPythonExe(configured) {
   if (configured) return existsSync(configured) ? configured : null
   for (const p of pythonCandidates()) {
@@ -472,13 +490,18 @@ function runBrain(pythonExe, pythonCmdFallback, brainPy, argv, timeoutMs) {
           cwd: homedir(), // 同上：不把宿主 cwd（可能在插件目录内）占给子进程
         })
       }
-    } catch {
-      return done(null)
+    } catch (e) {
+      return done({ ok: false, out: '', err: `spawn 失败：${e?.message || e}` })
     }
     let out = ''
+    // ★ stderr 必须收下来：brain.py 的所有错误（`[错误] 备份失败：…`）都走 stderr。
+    //   原实现只收 stdout、把 stderr 直接 resume() 丢掉 → cron 只能记「可能超时或
+    //   非零退出」，真实原因永远查不到（实测 `backup --yes` 就是 stderr 报 PermissionError）。
+    //   这里仍会 drain（避免 64KB 管道塞满阻塞），只是把尾部留 2000 字符用于定位。
+    let err = ''
     child.stdout?.on('data', (d) => { out += d.toString('utf8') })
-    child.stderr?.resume() // 必须 drain：塞满 64KB 管道子进程会写阻塞永不退出
-    child.on('error', () => done(null))
+    child.stderr?.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000) })
+    child.on('error', (e) => done({ ok: false, out, err: err || `spawn 异常：${e?.message || e}` }))
     // 手动超时兜底：taskkill /T /F 杀整棵进程树（cmd 兜底分支里的 python 孙进程也要杀）
     const killer = setTimeout(() => {
       try {
@@ -488,12 +511,13 @@ function runBrain(pythonExe, pythonCmdFallback, brainPy, argv, timeoutMs) {
         }
       } catch {}
       try { child.kill() } catch {}
-      done(null)
+      done({ ok: false, out, err: (err + `\n[超时 ${timeoutMs}ms 被杀]`).trim() })
     }, timeoutMs)
     killer.unref?.()
     child.on('close', (code) => {
       clearTimeout(killer)
-      done(code === 0 || code === 10 ? out : null)
+      const ok = code === 0 || code === 10
+      done({ ok, out, err })
     })
   })
 }
@@ -618,12 +642,14 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           return
         }
         const pythonExe = findPythonExe(cfg.python)
-        const out = await runBrain(pythonExe, cfg.python, brainPy, task.argv, cfg.timeoutMs)
+        const res = await runBrain(pythonExe, cfg.python, brainPy, task.argv, cfg.timeoutMs)
+        const okRun = res.ok
+        const errTail = res.err ? String(res.err).trim() : ''
         // 退出码 0/10 才算跑成；失败不标记完成，下轮补跑一次，再失败就等明天
         // （state.retries 记当日已补跑次数，防持续失败造成备份/做梦风暴）。
         if (task.days) {
           state.days = state.days || {}
-          if (out !== null) {
+          if (okRun) {
             state.days[task.id] = todayStr()
             if (state.retries) delete state.retries[task.id]
           } else {
@@ -633,7 +659,8 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
             r.count += 1
             state.retries[task.id] = r
             // P6 #49：写 lingshu.log——doctor 报"补跑失败"时用户能查到原因
-            logTaskFailure(task.id, `brain.py 退出码非 0/10（argv: ${JSON.stringify(task.argv || []).slice(0, 160)}；补跑第 ${r.count} 次）`)
+            logTaskFailure(task.id, `brain.py 退出码非 0/10（argv: ${JSON.stringify(task.argv || []).slice(0, 160)}；补跑第 ${r.count} 次）`
+              + (errTail ? `；stderr: ${errTail}` : ''))
             if (r.count >= 1) state.days[task.id] = todayStr() // 已补跑过一次，今天不再纠缠
           }
           stateSaver.flushNow() // 天级任务低频，立即落盘保证不丢标记
@@ -641,7 +668,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         // 小时级任务（备份/自动更新）单独记时间戳：与 days 互不干扰
         if (task.hours) {
           state.hours = state.hours || {}
-          if (out !== null) {
+          if (okRun) {
             state.hours[task.id] = Date.now()
             if (state.retries) delete state.retries[task.id]
           } else {
@@ -653,7 +680,8 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
             logTaskFailure(task.id,
               `小时级任务失败（补跑第 ${r.count} 次）；`
               + `命令: brain.py ${(task.argv || []).join(' ')}；`
-              + '可能是超时(timeoutMs)或非零退出，先手动跑一次确认')
+              + '可能是超时(timeoutMs)或非零退出，先手动跑一次确认'
+              + (errTail ? `；stderr: ${errTail}` : ''))
             // ⚠ 必须与天级分支同样封顶（审计 plugin.js:628）：
             // 原来失败时不写 state.hours，dueByHours 因 last=0 恒为真 →
             // 备份持续失败时**每个回合**都新拉一个子进程（最坏 120s）并刷一条
@@ -684,11 +712,11 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
     const failed = []
     for (const task of forceActions()) {
       try {
-        const out = await runBrain(pythonExe, cfg.python, brainPy, task.argv, cfg.timeoutMs)
-        if (out === null) failed.push(task.id)
+        const r = await runBrain(pythonExe, cfg.python, brainPy, task.argv, cfg.timeoutMs)
+        if (!r.ok) failed.push(task.id)
         else {
           // 取首行当摘要，避免把整段输出灌进上下文
-          const line = String(out).trim().split(/\r?\n/).find((x) => x.trim()) || task.id
+          const line = String(r.out).trim().split(/\r?\n/).find((x) => x.trim()) || task.id
           done.push(line.trim().slice(0, 60))
         }
       } catch { failed.push(task.id) }
@@ -764,12 +792,12 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         try {
           writeFileSync(tmp, text, 'utf8')
           const pythonExe = findPythonExe(cfg.python)
-          const out = await runBrain(pythonExe, cfg.python, brainPy,
+          const r = await runBrain(pythonExe, cfg.python, brainPy,
             ['extract', '--file', tmp, '--cleanup', '--min-chars', String(cfg.extractMinChars)],
             cfg.timeoutMs)
           // 只有退出码 0/10（写入成功/惊异未过门）才算跑成；失败保留缓冲，
           // 下个 extractTurns 周期重试——原逻辑把错误退出也当成功清缓冲，会丢对话。
-          ok = out !== null
+          ok = r.ok
         } finally {
           try { rmSync(tmp, { force: true }) } catch {}
         }
@@ -808,14 +836,14 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         const tmp = join(base, `lingshu-speak-${randomUUID()}.txt`)
         try {
           writeFileSync(tmp, stmt, 'utf8')
-          const out = await runBrain(pythonExe, cfg.python, brainPy,
+          const r = await runBrain(pythonExe, cfg.python, brainPy,
             ['speak-up', '--statement-file', tmp, '--cleanup', '--json'], cfg.timeoutMs)
-          if (!out) return
-          let r = null
-          try { r = JSON.parse(String(out).trim().split('\n').pop()) } catch { return }
-          if (!r || !r.triggered || !r.text) return
+          if (!r.ok || !r.out) return
+          let r2 = null
+          try { r2 = JSON.parse(String(r.out).trim().split('\n').pop()) } catch { return }
+          if (!r2 || !r2.triggered || !r2.text) return
           // 注入给下一轮：明确标成"灵枢自己想说的"，别让宿主误以为是用户说的
-          const text = `[灵枢主动开口] ${r.text}`
+          const text = `[灵枢主动开口] ${r2.text}`
           pendingNotice.set(agent, text)
         } finally {
           try { rmSync(tmp, { force: true }) } catch {}
@@ -827,6 +855,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
   // 每轮结束：轮次驱动的静默任务（dream / usage）+ 天驱动任务（daily/backup/conflicts/selfreview）
   ctx.on('agent/turn-stopping', (payload) => {
     try {
+      beatHost()   // B5：每回合一次心跳，给外部 watchdog 判断宿主存活
       const agent = payload?.agent
       if (!agent) return
       const ak = agentKey(agent)
@@ -1274,9 +1303,9 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       //      · 待审条数达到 reviewNoticeMin（默认 5）才提，零星一两条留给用户自己看。
       if (cfg.injectReview) {
         if (Date.now() - reviewCacheAt > cfg.reviewCacheMs) {
-          const raw = await runBrain(pythonExe, cfg.python, brainPy, ['review', '--json'], 15000)
+          const _rv = await runBrain(pythonExe, cfg.python, brainPy, ['review', '--json'], 15000)
           try {
-            const parsed = raw ? JSON.parse(raw) : null
+            const parsed = _rv.ok && _rv.out ? JSON.parse(_rv.out) : null
             reviewCacheVal = parsed
             reviewCacheAt = Date.now()
           } catch {
@@ -1347,8 +1376,8 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           if (step > (st.max || 0)) {
             st.max = step
             waterState.set(agent, st)
-            const raw = await runBrain(pythonExe, cfg.python, brainPy, ['check-context', '--used', String(pct)], 15000)
-            const text = raw ? raw.trim() : ''
+            const _cc = await runBrain(pythonExe, cfg.python, brainPy, ['check-context', '--used', String(pct)], 15000)
+            const text = _cc.ok && _cc.out ? _cc.out.trim() : ''
             if (text) {
               return { ...decision, messages: [...decision.messages, notice(text)] }
             }
