@@ -262,8 +262,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "cf4910145e75987444d9f728887f604c8e8b1258582a529bc61222ac547dc1a6",
-      "size": 313382
+      "sha256": "d65f86f1850e316e3acf618c6b278cf4ee919b3313b80a4684cf57524a012ba1",
+      "size": 316577
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",

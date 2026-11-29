@@ -2428,13 +2428,53 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         _avgdl = (sum(_lens) / len(_lens)) if _lens else None
     except Exception:
         _avgdl = None
+    # §2 do-later #1（RRF）：配了 embed 之后，两路分数量纲不可比（cosine 0.7~0.9 vs
+    # 词法 0.1~0.4）。原来 `rel = max(rel, dense)` 让向量单方面压过词法，**精确关键词命中
+    # 被语义近邻淹没**。有向量分时改用**名次融合**（Reciprocal Rank Fusion, k=60）：
+    # 只看两路各自的名次、不看绝对分，量纲问题自然消失。
+    # 没有向量分（未配 embed）时保持原词法余弦，行为完全不变。
+    _rrf_k = 60.0
+    _lex_rank: dict = {}
+    _dense_rank: dict = {}
+    _rrf_max = 1.0
+    _use_rrf = bool(dense_scores) and bool(cfg.get("rrf_fusion"))
+    if _use_rrf:
+        _lex_scored = {}
+        for m in records:
+            try:
+                _lr = relevance(q_terms, all_terms[m["id"]], idf, _avgdl) if q_terms else 0.0
+            except Exception:
+                _lr = 0.0
+            if _lr > 0:
+                _lex_scored[m["id"]] = _lr
+        for i, (mid, _v) in enumerate(sorted(_lex_scored.items(), key=lambda kv: -kv[1])):
+            _lex_rank[mid] = i
+        for i, (mid, _v) in enumerate(sorted(dense_scores.items(), key=lambda kv: -kv[1])):
+            if _v and _v > 0:
+                _dense_rank[mid] = i
+        _rrf_max = (1.0 / (_rrf_k + 0.0)) * (1.0 + (1.0 if _dense_rank else 0.0))
+
+    def _fuse_rel(mid: str, lex_rel: float) -> float:
+        if not _use_rrf:
+            return lex_rel
+        if mid not in _lex_rank and mid not in _dense_rank:
+            return 0.0
+        _r = 0.0
+        if mid in _lex_rank:
+            _r += 1.0 / (_rrf_k + _lex_rank[mid])
+        if mid in _dense_rank:
+            _r += 1.0 / (_rrf_k + _dense_rank[mid])
+        return min(1.0, _r / _rrf_max) if _rrf_max else 0.0
+
     for m in records:
         rel = relevance(q_terms, all_terms[m["id"]], idf, _avgdl) if q_terms else 0.0
-        # Dense 语义分托底：向量说"像"但词面没重叠（rel=0）时用语义分当 relevance；
-        # 词面已命中时取两者较大值，语义只增不减。
-        _ds = dense_scores.get(m["id"]) if dense_scores else None
-        if _ds is not None and _ds > rel:
-            rel = _ds
+        # 有向量分时用 RRF 名次融合（替代原来的 max 抢占）；否则保持纯词法分
+        if _use_rrf:
+            rel = _fuse_rel(m["id"], rel)
+        else:
+            _ds = dense_scores.get(m["id"]) if dense_scores else None
+            if _ds is not None and _ds > rel:
+                rel = _ds
         rec = retention(m, now)
         imp = _num(m.get("importance"), 0.5)
         score = w["relevance"] * rel + w["recency"] * rec + w["importance"] * imp
@@ -2627,6 +2667,33 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             kept_terms.append(t)
             kept_texts.append(txt)
         result = kept
+
+    # §2 do-later #2（MMR）：侧抑制只砍 jaccard≥0.85 的近重复；**0.6~0.85 的
+    # "同一件事换个说法"仍会占满 800 token 注入预算**。这里对已选结果做一次
+    # 最大边际相关重排：MMR = λ·score归一 − (1−λ)·与已选的最大 jaccard。
+    # λ 取 config `mmr_lambda`（默认 0.75：偏相关性，但明显罚重复）。
+    if len(result) > 2 and q_terms and cfg.get("mmr_diversity"):
+        try:
+            _lam = _cfg_num(cfg, "mmr_lambda", 0.75, float)
+            _lam = min(1.0, max(0.0, _lam if _lam is not None else 0.75))
+            _smax = max((x[1] for x in result), default=0.0) or 1.0
+            _tmap = {m["id"]: (all_terms.get(m["id"]) or terms(m.get("text", "")))
+                     for m, _s, _p in result}
+            _pool, _picked = list(result), []
+            while _pool:
+                _best, _best_v = None, None
+                for _it in _pool:
+                    _t = _tmap[_it[0]["id"]]
+                    _sim = max((jaccard(_t, _tmap[p[0]["id"]]) for p in _picked),
+                               default=0.0)
+                    _v = _lam * (_it[1] / _smax) - (1.0 - _lam) * _sim
+                    if _best_v is None or _v > _best_v:
+                        _best, _best_v = _it, _v
+                _pool.remove(_best)
+                _picked.append(_best)
+            result = _picked
+        except Exception:
+            pass
 
     # 错卦（v5.1）：标注"查询方向"与"记忆极性"的冲突。
     # 只在**方向相反**时打标（查询肯定↔记忆禁止，或反之），一致时不打扰。
