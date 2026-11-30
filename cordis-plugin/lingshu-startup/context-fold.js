@@ -23,6 +23,16 @@ import { join } from 'node:path'
 const FOLD_SOURCE = 'lingshu-fold'
 const asText = (v) => String(v ?? '').trim()
 
+// 宿主 checkpoint 只提示一次（每进程），避免每步刷日志。
+let hostCheckpointNoted = false
+function noteHostCheckpointOnce() {
+  if (hostCheckpointNoted) return
+  hostCheckpointNoted = true
+  try {
+    console.log('[lingshu] 检测到宿主 compaction checkpoint：本次不折叠（让位给宿主压缩）')
+  } catch { /* 忽略 */ }
+}
+
 function memoryHome() {
   const env = asText(process.env.BRAIN_MEMORY_HOME)
   if (env) return env
@@ -70,6 +80,22 @@ function toolCallIdsOf(msg) {
 export function applyFolds(decision, maxChars = 1600) {
   const msgs = Array.isArray(decision?.messages) ? decision.messages : null
   if (!msgs || !msgs.length) return { ok: true, changed: false, folded: 0 }
+
+  // §54 与宿主 compaction 协同：宿主有自己的压缩（dsh-compaction），它把一段 surface 换成
+  // 一条带 `source.kind === 'compact-checkpoint'` 的用户消息。若宿主已经压过，我们再压就是
+  // **重复压缩**——不但省不了多少，还可能把宿主的摘要再摘要一次，越压越糊。
+  // 所以：只要本次请求里出现 hub 的 checkpoint，就让位给宿主（只记一次日志，不打扰）。
+  try {
+    const hasHostCheckpoint = msgs.some((m) => {
+      const d = m?.data
+      const src = d?.source ?? d?.message?.source
+      return src && src.kind === 'compact-checkpoint'
+    })
+    if (hasHostCheckpoint) {
+      noteHostCheckpointOnce()
+      return { ok: true, changed: false, folded: 0, reason: 'host-compacted' }
+    }
+  } catch { /* 检测失败就当没有，继续按老逻辑 */ }
 
   const doc = loadFolds()
   const active = doc.folds.filter(
