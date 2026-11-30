@@ -302,6 +302,8 @@ def reconstruct_messages(events: list[dict]) -> list[dict]:
             "id": mid,
             "role": m.get("role") or "unknown",
             "source": (m.get("source") or {}).get("kind") or "",
+            # §54：宿主 compaction 的 checkpoint（summary 替代片段）——已压过，别再压
+            "is_checkpoint": ((m.get("source") or {}).get("kind") == "compact-checkpoint"),
             "chars": t,
             "reasoning": r,
             "tool_call_id": m.get("toolCallId") or "",
@@ -638,6 +640,9 @@ def plan_turns(msgs: list[dict], completed: set, max_turn: int, keep_turns: int 
         if t not in completed or t > max_turn - keep_turns:
             continue
         g = groups[t]
+        # §54：这一轮里已经有宿主 checkpoint（summary 替代过），不再折叠——避免重复压缩。
+        if any(x.get('is_checkpoint') for x in g):
+            continue
         out.append({
             "turn": t,
             "messages": len(g),
