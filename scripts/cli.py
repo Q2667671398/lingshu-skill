@@ -1970,6 +1970,18 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # OCC 结构情绪（6 类 + 预期违背拆正负两向）
+    p_occ = sub.add_parser("occ", help="OCC 结构情绪：认'承诺没做到/担心没发生'这类结构")
+    _os = p_occ.add_subparsers(dest="occ_action", parser_class=_BrainParser)
+    _os_l = _os.add_parser("label", help="给一句话打 OCC 标签")
+    _os_l.add_argument("text")
+    _os_v = _os.add_parser("violation", help="只看预期违背（负向=失望 / 正向=释然）")
+    _os_v.add_argument("text")
+
+    # Big Five 数值化（固定 5 维，便于跨时间比较）
+    p_b5 = sub.add_parser("bigfive", help="Big Five：把自由命名的 traits 归并成固定 5 维")
+    p_b5.add_argument("--save", action="store_true", help="写进 persona.json 的 big_five")
+
     # 增量分层摘要：L1/L2/L3 账本，按 covers 幂等，保留率闸门
     p_hsum = sub.add_parser("hsum", help="增量分层摘要：按覆盖范围幂等，不反复重压同一段历史")
     _hs = p_hsum.add_subparsers(dest="hsum_action", parser_class=_BrainParser)
@@ -3321,6 +3333,14 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "occ":
+        import occ
+        return occ.run(args)
+
+    if args.cmd == "bigfive":
+        import bigfive
+        return bigfive.run(args)
 
     if args.cmd == "hsum":
         import hsum

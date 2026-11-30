@@ -1082,11 +1082,15 @@ def persona_drift(days: int = 7) -> dict:
                         # 幅度感知：数值特征按 0-100 归一；非数值（身份类文本）按"有变动"
                         # 记 0.5 个当量。否则 +1 和 +30 在稳定度里同分（原来正是这个毛病）。
                         _mag = 0.0
+                        def _val(x):
+                            # traits/drives 是 {value, why, evidence}；取数值那层
+                            return x.get("value") if isinstance(x, dict) else x
+
                         try:
-                            if isinstance(b.get(k), (int, float)) and \
-                                    isinstance(c.get(k), (int, float)):
-                                _mag = abs(float(c[k]) - float(b[k])) / 100.0
-                                _d["delta"] = round(float(c[k]) - float(b[k]), 2)
+                            _bv, _cv = _val(b.get(k)), _val(c.get(k))
+                            if isinstance(_bv, (int, float)) and isinstance(_cv, (int, float)):
+                                _mag = abs(float(_cv) - float(_bv)) / 100.0
+                                _d["delta"] = round(float(_cv) - float(_bv), 2)
                             else:
                                 _mag = 0.5
                         except Exception:
