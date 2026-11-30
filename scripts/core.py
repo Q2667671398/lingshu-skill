@@ -417,6 +417,9 @@ DEFAULT_CONFIG = {
     },
     # reranker（可选）：LINGSHU_RERANK_URL / config.rerank.url 配了才用
     "rerank": {
+        # 连不上 reranker 时冷却 N 秒不再试：单机跑本地服务，没启动是常态不是异常，
+        # 不冷却的话 deep 模式每次召回都要白等满 timeout_sec（默认 3s）。
+        "fail_cooldown_sec": 300,
         "url": "",
         "model": "qwen3-reranker-0.6b",
         "timeout_sec": 8,
@@ -2363,6 +2366,9 @@ def _rerank_cfg() -> dict | None:
     }
 
 
+_rerank_fail_until: float = 0.0   # 熔断截止时间戳（0 = 未熔断）
+
+
 def rerank_docs(query: str, docs: list, top_n: int | None = None) -> list | None:
     """调外部 reranker 给 docs 精排，返回 [(doc_index, score), ...] 按分数降序。
 
@@ -2372,6 +2378,12 @@ def rerank_docs(query: str, docs: list, top_n: int | None = None) -> list | None
     """
     cfg = _rerank_cfg()
     if not cfg or not docs:
+        return None
+    # 熔断（同 embed 的 fail_cooldown_sec 思路）：上次失败后冷却期内直接放弃，
+    # 不进入网络调用——否则 deep 模式每次召回都白等满 timeout_sec。
+    global _rerank_fail_until
+    _now = time.time()
+    if _now < _rerank_fail_until:
         return None
     import urllib.request
     n = min(int(top_n or cfg["top_n"]), len(docs))
@@ -2399,7 +2411,15 @@ def rerank_docs(query: str, docs: list, top_n: int | None = None) -> list | None
         pairs.sort(key=lambda x: x[1], reverse=True)
         return pairs
     except Exception as exc:
-        log_event("rerank", f"reranker 调用失败，退回加权合并：{exc}", level="warn")
+        # 注意：不能用 or 300——配置里显式写 0（=不熔断）会被当成假值退回 300。实测踩过。
+        _cd_raw = (cfg or {}).get("fail_cooldown_sec")
+        try:
+            _cd = float(_cd_raw) if _cd_raw is not None else 300.0
+        except (TypeError, ValueError):
+            _cd = 300.0
+        _rerank_fail_until = time.time() + max(0.0, _cd)
+        log_event("rerank", f"reranker 调用失败，{int(_cd)} 秒内不再重试，退回加权合并：{exc}",
+                  level="warn")
         return None
 
 

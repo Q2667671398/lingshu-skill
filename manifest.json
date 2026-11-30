@@ -182,8 +182,8 @@
       "size": 9928
     },
     "scripts/core.py": {
-      "sha256": "aea1f179c658d7156afb4bfe63aae9c2173a0baac47ffeb079e02ab66afdc1ce",
-      "size": 114113
+      "sha256": "f53d71041fffe396bf5a9999d9579bd143bd5204fad62b6f514559008f3f4794",
+      "size": 115165
     },
     "scripts/coverage_report.py": {
       "sha256": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",
@@ -362,8 +362,8 @@
       "size": 16206
     },
     "scripts/session_import.py": {
-      "sha256": "914181d3cb8eebe6a41a253f40b76bc57a5ebf0bbe274ed0d1102dd43cddc5a5",
-      "size": 30516
+      "sha256": "4b9c0e88d11b5cee900a65a4abe31b888eefa15a99f1883cb9ea74f65ffbc770",
+      "size": 33312
     },
     "scripts/session_rag.py": {
       "sha256": "a62e7cdf0e32c87c0031d0bc289b7864d6981c255af8055dcf02c70a153e7d61",

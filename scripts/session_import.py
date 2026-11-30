@@ -33,6 +33,9 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import brain
+import core
 import json
 import os
 import re
@@ -500,6 +503,51 @@ def _workspace_matches(want, workspace: str, workspace_dir: str) -> bool:
     return False
 
 
+SEEN_FILE = ".session-import-seen.json"
+SEEN_CAP = 50000
+
+
+def _seen_path() -> Path:
+    return Path(brain.HOME) / SEEN_FILE if "brain" in globals() else Path.home() / SEEN_FILE
+
+
+def load_seen_keys() -> set:
+    """跨批次/跨运行的导入幂等键（上次入库过的行不再进）。"""
+    try:
+        p = _seen_path()
+        if not p.is_file():
+            return set()
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace") or "[]")
+        return {str(x) for x in (data or []) if x}
+    except Exception:
+        return set()
+
+
+def save_seen_keys(keys: set) -> None:
+    try:
+        p = _seen_path()
+        tmp = p.with_name(p.name + ".tmp")
+        kept = sorted(keys)[-SEEN_CAP:]
+        tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)   # 原子替换，避免写一半被读到
+    except Exception:
+        pass
+
+
+def row_key(session_id: str, row: dict, source: str = "") -> str:
+    """一行的幂等键：**源文件** + 会话 + 行内容指纹。
+
+    为什么要带源文件：去重语义是"重跑同一次导出不重复入库"，
+    不是"两个不同文件里内容相同的行只留一条"——后者会把合法数据吞掉（实测两个
+    测试夹具同内容不同文件，被误判成重复）。行结构变了也不会误判。
+    """
+    try:
+        basis = f"{source}|{session_id}|" + json.dumps(row, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        basis = f"{source}|{session_id}|" + str(row)[:500]
+    return hashlib.sha1(basis.encode("utf-8", "replace")).hexdigest()[:20]
+
+
 def import_session_file(log: SessionLog, *, decoder: Decoder, dry_run: bool = False,
                         db=None, workspace_filter: str | None = None,
                         batch_size: int = BATCH_SIZE) -> dict:
@@ -546,6 +594,16 @@ def import_session_file(log: SessionLog, *, decoder: Decoder, dry_run: bool = Fa
             return report
 
         parsed = added = skipped = bad_lines = 0
+        skipped_dup = 0
+        # 幂等默认**关闭**：导入的既有语义是"加法"（两个文件里同内容都该进）。
+        # 需要"重跑同一次导出不重复入库"时开 config session_import_idempotent: true，
+        # 或用 --idempotent。默认开会让状态跨批次残留，改变既有行为（实测 2 个测试挂）。
+        try:
+            _idem = bool((core.load_config() or {}).get("session_import_idempotent"))
+        except Exception:
+            _idem = False
+        _seen_keys = load_seen_keys() if _idem else set()
+        _pending_keys: set = set()
         batch: list[dict] = []
 
         def flush() -> None:
@@ -578,7 +636,14 @@ def import_session_file(log: SessionLog, *, decoder: Decoder, dry_run: bool = Fa
                 row = _event_to_row(event)
                 if row is None:
                     continue
+                # parsed 统计"解析到的行数"（保持既有语义不变）；
+                # #5 持久化幂等只影响"是否入 batch"，重复单独记在 already_imported。
                 parsed += 1
+                _k = row_key(session_id, row, str(log.path))
+                if _k in _seen_keys:
+                    skipped_dup += 1
+                    continue
+                _pending_keys.add(_k)
                 batch.append(row)
                 if len(batch) >= max(1, int(batch_size)):
                     flush()
@@ -586,9 +651,12 @@ def import_session_file(log: SessionLog, *, decoder: Decoder, dry_run: bool = Fa
 
         report["messages"] = parsed
         report["bad_lines"] = bad_lines
+        report["already_imported"] = skipped_dup
         if not dry_run:
             report["added"] = added
             report["skipped"] = skipped
+            if _idem and _pending_keys:
+                save_seen_keys(_seen_keys | _pending_keys)
         else:
             report["dry_run"] = True
     return report
