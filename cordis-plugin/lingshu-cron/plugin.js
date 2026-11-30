@@ -536,6 +536,9 @@ function notice(text) {
 // ---------------------------------------------------------------- 插件主体
 
 export function apply(ctx, config) {
+  // 挂载探针（#55）：重启后心跳不更新时，靠这行判断 cron 子插件到底有没有被加载。
+  // 只打一行，不影响任何调度逻辑。
+  try { ctx.logger?.info?.('[lingshu-cron] mounted') } catch {}
   // v3.23：重复挂载守卫。profile 里同时启用独立包 dsh-lingshu-startup 与 lingshu-skill
   // （根包 index.js 内部也挂 startup/cron）时，同一进程会出现两份 cron：
   // 定时任务重复跑、水位提醒重复注入。进程级只允许一份。
