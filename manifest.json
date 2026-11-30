@@ -6,7 +6,7 @@
       "size": 385180
     },
     "README.md": {
-      "sha256": "27eeed17cd11a5fc789904f94dd00a7a09db490f672c5d8ea5089732e6744cd4",
+      "sha256": "6be22ade8c1e6d06b66fcd52eb386ef6adcb9dc5630a15491968f4252f566222",
       "size": 112859
     },
     "SKILL-lite.md": {
@@ -174,8 +174,8 @@
       "size": 9013
     },
     "scripts/cli.py": {
-      "sha256": "567c658c75ef1d17c6fca0f3495e90c51f1153ddaa2c591a4b357254190e35c1",
-      "size": 352149
+      "sha256": "b877fd4c60be64aef0738cd07a96b5c3cab069d2da898c90a2124189e37b6539",
+      "size": 353971
     },
     "scripts/context_ab.py": {
       "sha256": "3d383f1fc16d328612825bbf731866fa427da0746490d027a0ddb719d210f1cb",
@@ -270,8 +270,12 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "01bd1b0da5747e043a7f367f12ab9ea7eeec8cfe65c80447e2685cac64718463",
-      "size": 317923
+      "sha256": "5418d9318678343cad6bd54dbc804956dadc04e937eb8a3e41f2b8c41e3d82d5",
+      "size": 318873
+    },
+    "scripts/memory_extras.py": {
+      "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",
+      "size": 8092
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",

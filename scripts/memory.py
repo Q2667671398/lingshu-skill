@@ -2481,6 +2481,17 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             _r += 1.0 / (_rrf_k + _dense_rank[mid])
         return min(1.0, _r / _rrf_max) if _rrf_max else 0.0
 
+    # §2 do-later #48（亲和度漂移，opt-in）：人格变了，检索排序自然跟着变。
+    # 近似做法：记忆的 tags/entities 命中当前人格 traits 越多的，给一点亲和加成。
+    # 默认关闭——它改的是召回秩序，属调优项（和 RRF/MMR 同一理由）。
+    _aff_on = bool(cfg.get("affinity_drift"))
+    _ptraits = set()
+    if _aff_on:
+        try:
+            _ptraits = {str(k) for k in ((load_persona() or {}).get("traits") or {})}
+        except Exception:
+            _ptraits = set()
+
     for m in records:
         rel = relevance(q_terms, all_terms[m["id"]], idf, _avgdl) if q_terms else 0.0
         # 有向量分时用 RRF 名次融合（替代原来的 max 抢占）；否则保持纯词法分
@@ -2493,6 +2504,14 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         rec = retention(m, now)
         imp = _num(m.get("importance"), 0.5)
         score = w["relevance"] * rel + w["recency"] * rec + w["importance"] * imp
+        if _aff_on and _ptraits:
+            try:
+                _hit = {str(t) for t in (m.get("tags") or [])} | {str(e) for e in (m.get("entities") or [])}
+                _aff = len(_hit & _ptraits) / max(1, len(_ptraits))
+                if _aff:
+                    score *= (1.0 + 0.15 * _aff)   # 最多 +15%，属"轻微偏好"，不抢相关性
+            except Exception:
+                pass
         # §2 do-later（ACT-R 基础激活）：让**频次**参与决策，但权重刻意很小——
         # 它的作用是"同样相关、同样新鲜时，想过 5 次的比想过 1 次的略靠前"，
         # 不是让高频记忆霸榜（那会把注入包塞满老生常谈）。
