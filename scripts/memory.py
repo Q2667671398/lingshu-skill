@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 —— 灵枢 · 记忆：分层存储、编码/回忆、归档、工作记忆、capture、关联、注入与统计。"""
 
@@ -5997,9 +5997,14 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         # v3.57 高压档整段省略：技能库是"锦上添花"的可选块（实测 ~139 tokens），
         # 上下文快满时它最不值得花；需要时 `skill scan` 随时能查。
         if avail and _p_tier != "minimal":
-            out.append("\n## 技能库（跨宿主，可直接用）")
+            out.append("\n## 技能库（已启用且跨宿主可用）")
             out.append("这些目录里有现成技能，都是本地文件，读出来照做即可，不必先安装：")
-            for r in avail[:8]:
+                        # v5.36：只注入已启用的技能名，减少 context 干扰
+            all_sk = growth.scan_skills()
+            enabled_sk = [s for s in all_sk if s.get("enabled", True)]
+            if enabled_sk:
+                out.append("当前已感知的技能：" + "、".join(s["name"] for s in enabled_sk[:12]))
+            for r in avail[:5]:
                 out.append(f"- [{r['label']}] {r['path']}（{r['count']} 个）")
             out.append("列全部：`python scripts/brain.py skill scan`；照做某个：`skill use <名字>`"
                        "（`--root <宿主名或目录>` 限定来源）；变成自己的版本：`skill borrow <名字>`。")

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 本地可视化面板（仅监听 127.0.0.1）"""
 
@@ -1920,7 +1920,13 @@ def _api_skill(self, path, data):
     elif act == "edit":
         res = growth.edit_skill(data.get("name", ""), data.get("body"),
                                 data.get("append"), data.get("description"))
-        self._json({"ok": True, "skill": res, "workspace": workspace()})
+        self._json({"ok": True, "skill": res, "workspace": workspace()
+      elif act == "enable":
+          res = growth.set_skill_enabled(data.get("name", ""), True)
+          self._json({"ok": True, "result": res, "workspace": workspace()})
+      elif act == "disable":
+          res = growth.set_skill_enabled(data.get("name", ""), False)
+          self._json({"ok": True, "result": res, "workspace": workspace()})})
     elif act == "install":
         # 面板安装忽略前端传的 from_dir：本地 CLI 才能指外部目录，防远程乱指。
         # 但允许传**下载源枚举**（npm/git）：目录由服务端自己 resolve，客户端拿不到路径控制权。

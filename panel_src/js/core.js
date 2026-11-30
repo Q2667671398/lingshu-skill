@@ -1769,10 +1769,10 @@ function renderSkills(out){
     scanBox.innerHTML = scan.length ? scan.map(s => {
       const sig = JSON.stringify([s.name, s.root || ""]);
       return skillCard(s,
-        `<span class="badge hippo">${esc(s.name)}</span>
+        `<span class="badge ${s.enabled ? "hippo" : "faint"}">${esc(s.name)}${s.enabled ? "" : " (已关闭)"}</span>
           ${s.version ? `<span class="badge">v${esc(s.version)}</span>` : ""}
           <span class="badge">${esc(s.source || "")}</span>`,
-        `<button class="iconbtn" title="查看内容" data-skshow="${esc(s.name)}">◎</button>
+        <button class="ghost" data-sk-toggle="${esc(s.name)}" data-sk-val="${s.enabled}">${s.enabled ? "关闭" : "开启"}</button>`<button class="iconbtn" title="查看内容" data-skshow="${esc(s.name)}">◎</button>
           <button class="iconbtn" title="照做使用（读出来执行）" data-skuse="${esc(sig)}">▶</button>
           <button class="iconbtn" title="借用：复制一份变成自己的技能，可自由修改" data-skborrow="${esc(sig)}">⇙</button>`);
     }).join("")
