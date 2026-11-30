@@ -704,17 +704,18 @@ def verify_integrity() -> dict:
 
 
 def load_all() -> list:
-    """三层热层合并；缺 id 的 dict 记录**补一个稳定 id**，而不是丢弃。
+    """三层热层合并；缺 id 的 dict 记录**补一个稳定 id**，并带进程内缓存（2026-11-30）。"""
+    global _load_cache, _load_cache_ts, _load_cache_files
+    # 检查各层文件 mtime，任一变动则失效。
+    _names = ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl")
+    try:
+        _cur_mtimes = {n: (HOME / n).stat().st_mtime for n in _names if (HOME / n).exists()}
+    except OSError:
+        _cur_mtimes = {}
 
-    为什么不丢：`_locked_save_all` 专门保留 `no_id`、`dream.py:182` 也明确承诺
-    "这些记录会原样保留在库，不会被 save_all 丢掉"。但早期版本在这里直接略过
-    它们 → 任何一次 `save_all(load_all())` 就把它们永远抹掉
-    （审计 memory.py:686，承诺与实际相反）。
+    if _load_cache is not None and _cur_mtimes == _load_cache_files:
+        return [dict(m) for m in _load_cache]  # 返回副本防外部修改污染缓存
 
-    现在按内容哈希补 id：同一条记录重复 load 得到同一个 id（幂等），于是它能
-    安全穿过 read-modify-write 而不蒸发，也不会每次 load 都长出重复副本。
-    仍然跳过非 dict 的记录（无法附加字段，也读不出 id）。
-    """
     raw = (read_jsonl(HOME / "hippocampus.jsonl")
            + read_jsonl(HOME / "cortex.jsonl")
            + read_jsonl(HOME / "dust.jsonl"))
@@ -736,7 +737,11 @@ def load_all() -> list:
                           "（不再丢弃，避免 save_all 抹掉它们）", level="warning")
     if bad:
         log_event("load", f"load_all 跳过 {bad} 条非 dict 畸形记录", level="warning")
-    return good
+
+    _load_cache = good
+    _load_cache_files = _cur_mtimes
+    _load_cache_ts = time.time()
+    return [dict(m) for m in good]
 
 
 def count_recent(layer: str, floor_ts: float, predicate=None) -> int:
@@ -897,6 +902,9 @@ def _append_archive(new_rows: list) -> None:
 
 
 DUST_ARCHIVE_KEEP_DEFAULT = 200
+_load_cache = None
+_load_cache_ts = 0
+_load_cache_files = {}
 
 
 def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
@@ -2635,17 +2643,20 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # 显式联想：记忆之间已有的关联边把邻居也带起来（"提到 A 就想起 B"）
     # mode=fast 跳过关联扩散：低延迟模式只认词面直接命中（#27）。
     if (not READONLY or _assoc_file().exists()) and eff_mode != "fast":
+        # 优化（2026-11-30）：load_assoc 提到循环外，且把待加分项索引化
+        # 避免在 assoc 循环里套 O(n) 的 ID 查找。
+        _rest_map = {x[0]["id"]: x for x in scored[len(top):]}
         for r in load_assoc():
-            if r["src"] in top_ids and r["dst"] not in top_ids:
+            sid, did = r.get("src"), r.get("dst")
+            target_id = None
+            if sid in top_ids and did in _rest_map:
+                target_id = did
+            elif did in top_ids and sid in _rest_map:
+                target_id = sid
+            
+            if target_id:
                 w = _num(r.get("weight"), 1)
-                for item in scored[len(top):]:
-                    if item[0]["id"] == r["dst"]:
-                        item[1] += min(0.12, 0.04 * w)
-            elif r["dst"] in top_ids and r["src"] not in top_ids:
-                w = _num(r.get("weight"), 1)
-                for item in scored[len(top):]:
-                    if item[0]["id"] == r["src"]:
-                        item[1] += min(0.12, 0.04 * w)
+                _rest_map[target_id][1] += min(0.12, 0.04 * w)
 
     scored.sort(key=lambda x: x[1], reverse=True)
 
@@ -6176,14 +6187,9 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             total_chars = len(_result)
             total_tokens = sum(_s["tokens"] for _s in sections)
             try:
-                # 小差额是**必然**的：指针短 id 的哨兵被替换掉，长度自然变（实测 -9~-10）。
-                # 这类良性校正不该刷 warn——它曾把 lingshu.log 的 warn 攒到 30+ 条，
-                # 让 doctor 的 log-anomalies 一直在喊。只有差额大到"不像是标记替换"才 warn。
                 _lv = "info" if abs(int(_delta)) <= 40 else "warn"
-                log_event("inject",
-                          f"注入账单字符数与实际不符（已按实际校正 {_delta:+d}）："
-                          "通常是指针标记替换改变了长度", level=_lv)
-            except Exception:  # noqa: BLE001
+                log_event("inject", f"注入账单字符数已按实际校正 ({_delta:+d})", level=_lv)
+            except Exception:
                 pass
         report.update({"sections": sections, "total_chars": total_chars,
                        "total_tokens": total_tokens, "budget": budget,
