@@ -86,8 +86,8 @@
       "size": 1391
     },
     "cordis-plugin/lingshu-startup/plugin.js": {
-      "sha256": "df722614e5947f00222c984a0f476a1aca3a37795d3e09a7377818752d6aa019",
-      "size": 24495
+      "sha256": "670e57ba896e16dbfdd126fe720fda9bb600b2631882dadbeb80dd2c65569ff7",
+      "size": 25349
     },
     "cordis.patch.yml": {
       "sha256": "f0c18e561c15f2afa40e77ed71ca08a220b11487ccf8975da47b684c6055eead",
@@ -189,6 +189,10 @@
       "sha256": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",
       "size": 8357
     },
+    "scripts/delivery.py": {
+      "sha256": "6a4bf2caac9dca41b43c06d31f7cfc328bae19d3fb618da26b35f1a214071a11",
+      "size": 4531
+    },
     "scripts/desktop_shortcut.py": {
       "sha256": "77ea248bfaaf28e1e4299979d0c0d8c80a055642dde9a40f5e297b2008474091",
       "size": 7726
@@ -270,8 +274,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "5418d9318678343cad6bd54dbc804956dadc04e937eb8a3e41f2b8c41e3d82d5",
-      "size": 318873
+      "sha256": "f446ec9faea77afc0f0b165ecd972e077d374f604cf29f5e82650370aae16913",
+      "size": 320043
     },
     "scripts/memory_extras.py": {
       "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",

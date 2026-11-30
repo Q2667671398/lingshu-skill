@@ -1289,6 +1289,17 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
         "consolidated": False,
         "pinned": False,
     }
+    # #50 寄生钩子：写 mistake/insight 时预埋"未来触发器"（词法近似）。
+    # 只在这类记忆上有意义——它们最容易"换个说法又踩一次"。
+    # 默认关（config delivery_hooks），避免给整个库凭空加字段。
+    try:
+        if (load_config() or {}).get("delivery_hooks") and str(kind) in ("mistake", "insight"):
+            import delivery as _dlv_w
+            _hk = _dlv_w.attach_hooks(text, str(kind))
+            if _hk:
+                rec["hooks"] = _hk
+    except Exception:
+        pass
     # P5 #20 方案 A（v3.80）：用户亲口说的（source="user"）本就是事实——直接标
     # review=confirmed，让 auto_archive 能把它们沉淀进知识库。AI 产出（默认
     # "ai"/dream/work-flush 等）一律不标，继续走 pending/审核闸防幻觉固化。
@@ -2409,6 +2420,7 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     idf = build_idf(list(all_terms.values())) if q_terms else {}
 
     scored = []
+    _dropped_persona = 0
     # —— persona core 关键词：永久规则加权——
     # persona.traits 里每条 trait 的 name（如"专注"、"耐心"）+ drives 的 key，
     # 形成一个"核心规则关键词集"。记忆 tags/entities/kind 命中这些关键词时，
@@ -2576,6 +2588,19 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                   "age_boost": 1.0}
         if _ds is not None:
             _parts["dense"] = round(_ds, 3)   # 透明化：这条是向量语义捞回来的
+        # 记忆投递策略（#44/#47/#50）：人格池默认不进任务上下文；触发/钩子命中才加权。
+        # 只读判断、纯函数；出任何问题都放行（fail-open），绝不因为策略把召回搞崩。
+        try:
+            import delivery as _dlv
+            _keep, _fac, _why = _dlv.decide(m, set(q_terms or ()), query, cfg)
+            if not _keep:
+                _dropped_persona += 1
+                continue
+            if _fac != 1.0:
+                score *= _fac
+                _parts['delivery'] = _why
+        except Exception:
+            pass
         scored.append([m, score, _parts])
 
     # 情绪一致性提取（mood-congruent recall）：心情会偏向勾起同调性的记忆
