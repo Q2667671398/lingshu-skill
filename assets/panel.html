@@ -411,6 +411,7 @@
             <div class="moodline">
               <span class="mood-badge" id="p-mood">平静</span>
               <span class="mood-cat" id="p-mood-cat"></span>
+              <span id="p-mind-cur" style="font-size:11px;opacity:.65;margin-left:8px"></span>
             </div>
             <div class="sub" id="p-mood-detail" style="margin-top:2px"></div>
             <div class="sub" id="p-reason" style="margin-top:4px"></div>
@@ -1499,10 +1500,18 @@ function renderOverview(){
     mCat.style.display = "";
   } else if (mCat) { mCat.style.display = "none"; }
   $("p-mood-detail").textContent = actTop
-    ? `${actTop.group ? actTop.group + " · " : ""}${actTop.emotion}${actTop.why ? " · " + actTop.why : ""} · 强度 ${Math.round((mood.intensity || 0) * 100)}%`
+    ? `${actTop.group ? actTop.group + " · " : ""}${actTop.emotion}${actTop.why ? " · " + actTop.why.replace("OCC:", "OCC 结构 · ") : ""} · 强度 ${Math.round((mood.intensity || 0) * 100)}%`
     : (ov.emotion_arc && ov.emotion_arc.count
         ? `最近 ${ov.emotion_arc.days} 天 ${ov.emotion_arc.count} 次情绪波动`
         : "");
+
+  // 盈不足标定（#56）：显示当前的心理能量/好奇心分布
+  const mi = ov.mind || {};
+  const mEl = $("p-mind-cur");
+  if (mEl) {
+    mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
+    mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
+  }
 
   // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
   const ra = ov.rationality || {};
