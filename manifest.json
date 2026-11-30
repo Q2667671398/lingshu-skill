@@ -154,8 +154,8 @@
       "size": 3370
     },
     "scripts/brain.py": {
-      "sha256": "671ba08c6af91841eddab4bd2eedb79d3924b6a66fa6a87c8cb5acedb000ba1d",
-      "size": 2516
+      "sha256": "d73c69d5ab5a50c800254ff5d79c0dd648a5e45a9e52fd90fbe3f69defa0ad2d",
+      "size": 2523
     },
     "scripts/check_docs.py": {
       "sha256": "27dcc2a55c500db334ba04e475f6a3fb326a45bea31ff394817ea3a50864400b",
@@ -180,6 +180,10 @@
     "scripts/cli.py": {
       "sha256": "b1d9685a0308988d3fc713d90ee7246883b6e37b52a88111b2b9b40c59e55d82",
       "size": 355941
+    },
+    "scripts/cli_handlers.py": {
+      "sha256": "021ae006e5c6467b9c4c13b9d31aa6b0360174246317556006750985e43e5009",
+      "size": 2095885
     },
     "scripts/context_ab.py": {
       "sha256": "3d383f1fc16d328612825bbf731866fa427da0746490d027a0ddb719d210f1cb",
@@ -318,8 +322,8 @@
       "size": 12360
     },
     "scripts/panel_server.py": {
-      "sha256": "78307a28a790b437db0cbd9a758179121fc6a33161723e74d73cc66e6f2d89e0",
-      "size": 148671
+      "sha256": "6abafeac479ceacd792040a89ac47919c6928b235e839f9365743ca3f5a588be",
+      "size": 148681
     },
     "scripts/panel_settings.py": {
       "sha256": "49714ad058b1fe0cdd495a2e7eeadc3b4554346c92150b1381cdc39f44012b6e",
