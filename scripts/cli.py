@@ -2152,6 +2152,8 @@ def _main(argv=None) -> int:
     p_logs.add_argument("--limit", type=int, default=30)
     p_logs.add_argument("--level", default="warn", choices=["info", "warn", "error"])
     p_logs.add_argument("--all", action="store_true", help="不过滤级别，全部显示")
+    p_logs.add_argument("--ack", action="store_true",
+                        help="确认历史噪声：doctor 的 log-anomalies 只统计此刻之后的日志")
 
     p_cfg = sub.add_parser("config", help="查看 / 修改配置")
     p_cfg.add_argument("action", nargs="?", default="show",
@@ -4451,6 +4453,14 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "logs":
+        if getattr(args, "ack", False):
+            import time as _t
+            with _locked(HOME / "config.json"):
+                _cfg_ack = load_config() or {}
+                _cfg_ack["log_ack_ts"] = int(_t.time())
+                atomic_json(HOME / "config.json", _cfg_ack)
+            print("已确认：doctor 的 log-anomalies 从此只统计这之后的日志。")
+            return 0
         lvl = None if args.all else args.level
         rows = read_logs(args.limit, level=lvl)
         if not rows:
@@ -4931,6 +4941,15 @@ def _main(argv=None) -> int:
         try:
             import time as _t
             _cut = _t.time() - 7 * 86400
+            # 「确认历史噪声」：logs ack 记下时刻后，只统计它之后的条目。
+            # 为什么需要：修好的旧错误会在 7 天窗口里持续把这项顶成 WARN，
+            # 而它既不代表现状、又没法"修好"，只能显式确认一次。
+            try:
+                _ack = float((load_config() or {}).get("log_ack_ts") or 0)
+                if _ack > 0:
+                    _cut = max(_cut, _ack)
+            except Exception:
+                pass
             wcnt = ecnt = wcnt_all = ecnt_all = 0
             if LOG_FILE.exists():
                 for ln in LOG_FILE.read_text(encoding="utf-8-sig").splitlines():

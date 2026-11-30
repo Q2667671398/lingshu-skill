@@ -22,6 +22,12 @@ from pathlib import Path
 from core import *
 import core  # noqa: E402  # 教训库 lessons_file() 动态取 core.HOME，--home 切换后指向新目录
 
+# 冲突检测的实质重叠门槛：交集词数 + jaccard。太低会满屏误报（实测 4/4 全是误报），
+# 太高会漏掉真正的改口（同一件事换说法）。
+CONFLICT_MIN_OVERLAP = 4
+CONFLICT_MIN_JACCARD = 0.18
+
+
 def detect_conflicts(limit: int = 50) -> list:
     """启发式扫描"可能矛盾的记忆"（如「我用 Windows」vs「我改用 Linux」）。
 
@@ -75,8 +81,17 @@ def detect_conflicts(limit: int = 50) -> list:
                 a, b = members[i], members[j]
                 if a["id"] == b["id"] or not _in_scope(a, b):
                     continue
-                inter = set(terms(a.get("text", ""))) & set(terms(b.get("text", "")))
+                ta, tb = terms(a.get("text", "")), terms(b.get("text", ""))
+                inter = ta & tb
                 if len(inter) < 1:
+                    continue
+                # 实质重叠门槛（2026-11-30）：原来只要共享 1 个词 + 一边带否定词就报冲突，
+                # 实测 4 条全是误报——"laneai 金额显示已修好" vs "laneai provider 现状"
+                # 共享的只是实体名，说的根本不是同一件事。
+                # 要求：交集 ≥4 个词且 jaccard ≥0.18，才可能是"同一件事的两种说法"。
+                _uni = ta | tb
+                _jac = (len(inter) / len(_uni)) if _uni else 0.0
+                if len(inter) < CONFLICT_MIN_OVERLAP or _jac < CONFLICT_MIN_JACCARD:
                     continue
                 ca = any(c in a.get("text", "") for c in change_cues)
                 cb = any(c in b.get("text", "") for c in change_cues)
