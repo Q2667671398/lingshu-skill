@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
     <meta name="lingshu-panel" content="1" />
@@ -409,7 +409,7 @@
             <div class="name" id="p-name">—</div>
             <div class="role" id="p-role"></div>
             <div class="moodline">
-              <span class="mood-badge" id="p-mood">平静</span>
+              <span class="mood-badge" id="p-mood">平静</span>`r`n                <div id="p-mood-palette" style="height:14px;width:120px;border-radius:7px;overflow:hidden;display:none;background:var(--surface1);border:1px solid var(--line);margin:0 4px"></div>
               <span class="mood-cat" id="p-mood-cat"></span>
               <span id="p-mind-cur" style="font-size:11px;opacity:.65;margin-left:8px"></span>
             </div>
@@ -1312,7 +1312,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<script>
+<script>﻿
 const S = { ov: null, tab: "overview", ws: null, memIndex: {} };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1494,6 +1494,26 @@ function renderOverview(){
   const mBadge = $("p-mood");
   mBadge.textContent = moodLabel;
   mBadge.style.background = moodColor(mood);
+    // 复杂情绪支持（v3.53）：当 complex 为 true 时显示为"多重情绪"，并点亮光环
+    if (mood.complex) {
+      mBadge.textContent = "多重情绪 · " + moodLabel;
+      mBadge.style.boxShadow = "0 0 12px " + mBadge.style.background;
+    } else {
+      mBadge.style.boxShadow = "none";
+    }
+    // 情绪调色盘 (v3.54)：把并存的情绪按权重比例显示
+    const palette = p-mood-palette;
+    if (palette) {
+      if (mood.complex && mood.groups && mood.groups.length > 1) {
+        palette.style.display = "flex";
+        palette.innerHTML = mood.groups.map(g => {
+          const color = moodColor({category: g.group});
+          return <div style="flex:;background:" title=": %"></div>;
+        }).join("");
+      } else {
+        palette.style.display = "none";
+      }
+    }
   const mCat = $("p-mood-cat");
   if (mood.active && mood.active.length && mood.category) {
     mCat.textContent = "七情 · " + mood.category;
@@ -1511,6 +1531,16 @@ function renderOverview(){
   if (mEl) {
     mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
     mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
+    // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
+    const sa = ov.saturation || {};
+    if (sa.alert_count > 0) {
+      mEl.style.color = "var(--red)";
+      mEl.innerHTML = <span style="font-weight:bold">⚠ 人格已饱和</span> (/);
+      mEl.title = "饱和点：" + sa.alerts.map(a => ${a.key}()).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
+    } else {
+      mEl.style.color = "";
+      mEl.innerHTML = 好奇心  / 理智 ;
+    }
   }
 
   // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
