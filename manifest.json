@@ -34,8 +34,8 @@
       "size": 53917
     },
     "assets/panel.html": {
-      "sha256": "b425d6b27d7ca89f7fee618da16c40fefb72f5dfbbe9721711ae73c4cef7cb28",
-      "size": 364430
+      "sha256": "8eba0d1988ba74ee6e4f261b534e95d0b766f04f1f15759c4696b9d64f4dc05f",
+      "size": 365979
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -116,10 +116,6 @@
     "docs/使用指南.md": {
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
-    },
-    "docs/重构方案-20261130.md": {
-      "sha256": "37f71b3577300b77b1de0c15c67d4821eaa4b79c3c492d273538862a1de9191a",
-      "size": 5116
     },
     "index.js": {
       "sha256": "1c0bdee99c372a37a3c4bf5b1308d96975ec8bbbb49317aeecb00a58b9c17ecb",
@@ -226,8 +222,8 @@
       "size": 7846
     },
     "scripts/growth.py": {
-      "sha256": "8b462dbcea36f68e5b6c93ebf0538ff642d2a028bc218eeb8e0116457825d36e",
-      "size": 254040
+      "sha256": "0434593498f0e80e5acd5dddede38a302ae14a2dd682a8b0f3ac02049ab143d6",
+      "size": 254654
     },
     "scripts/growth_parts.py": {
       "sha256": "d8f8d1808d4097630e7a0425d1ad9bc8f3826c11a64625304e25336f2a8aa592",
@@ -286,8 +282,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "4b525cfbba79a36de1a651694391964dfa2654515ab136c9b7a31e8a7d95ae66",
-      "size": 319941
+      "sha256": "8bb1a6b7af09744553ffef4f71f6005f44fae483344e3af7c109a6d989969fc0",
+      "size": 320280
     },
     "scripts/memory_extras.py": {
       "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",
@@ -322,8 +318,8 @@
       "size": 12360
     },
     "scripts/panel_server.py": {
-      "sha256": "787878f88b63e5e0315554aeca9bea3d69687804b83a8fc33eef21c2eb3e7e72",
-      "size": 148753
+      "sha256": "0751620ad8cc5a64845ccbde3dac4c1d26a41dcd1f428aaf5597d1a6befc3a70",
+      "size": 149101
     },
     "scripts/panel_settings.py": {
       "sha256": "49714ad058b1fe0cdd495a2e7eeadc3b4554346c92150b1381cdc39f44012b6e",

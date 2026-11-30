@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 成长子系统：知识库 / 笔记日志 / 技能自编辑
 
@@ -4103,6 +4103,7 @@ def scan_skills(root_filter: str | None = None) -> list:
     """扫描所有技能根目录，列出发现的技能（跨宿主可用）。"""
     want = (root_filter or "").strip()
     out, seen = [], set()
+    reg = load_registry()
     for label, root in _skill_roots():
         if want and str(root) != want and label != want:
             continue
@@ -4118,6 +4119,7 @@ def scan_skills(root_filter: str | None = None) -> list:
                 meta, body = parse_frontmatter(p.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError):
                 meta, body = {}, ""
+            enabled = reg.get(name, {}).get("enabled", True)
             out.append({
                 "name": meta.get("name") or name,
                 "dir": name,
@@ -4127,9 +4129,21 @@ def scan_skills(root_filter: str | None = None) -> list:
                 "version": str(meta.get("version") or ""),
                 "path": str(p),
                 "self": (name or "").lower() in _SELF_NAMES,
+                "enabled": enabled,
             })
     return out
 
+
+def set_skill_enabled(name: str, enabled: bool) -> dict:
+    """开启或关闭一个技能（影响其是否被注入 context）。"""
+    name = _require_slug(name)
+    with brain._locked(SKILL_REG):
+        reg = load_registry()
+        old = reg.get(name) or {}
+        # 注意：使用 update 模式以保留其他元数据
+        reg[name] = {**old, "enabled": bool(enabled), "updated": brain.now_ts()}
+        save_registry(reg)
+    return {"name": name, "enabled": bool(enabled)}
 
 def search_skills(query: str, limit: int = 12) -> list:
     """在「我自己写的技能」和「全局技能目录」里找能用的工具。"""
