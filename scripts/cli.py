@@ -1970,6 +1970,18 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # 联网调研（web_search 工具欠费时的备胎；能联网就联网，连不上再本地取证）
+    p_web = sub.add_parser("web", help="联网调研：Bing 搜索 / 抓网页正文（零依赖）")
+    _ws = p_web.add_subparsers(dest="web_action", parser_class=_BrainParser)
+    _w_s = _ws.add_parser("search", help="搜索（Bing HTML）")
+    _w_s.add_argument("query")
+    _w_s.add_argument("--limit", type=int, default=8)
+    _w_s.add_argument("--json", action="store_true")
+    _w_f = _ws.add_parser("fetch", help="抓网页并抽纯文本")
+    _w_f.add_argument("url")
+    _w_f.add_argument("--max-chars", type=int, default=20000)
+    _w_f.add_argument("--json", action="store_true")
+
     # #51 缺口记忆：存"当时卡住的思维支线"，成熟度够了自己浮出来
     p_gap = sub.add_parser("gap", help="缺口记忆：记下当时没想通的地方，成熟了自动浮出")
     _gs = p_gap.add_subparsers(dest="gap_action", parser_class=_BrainParser)
@@ -3257,6 +3269,10 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "web":
+        import web_research
+        return web_research.run(args)
 
     if args.cmd == "gap":
         import gap_memory
