@@ -1970,6 +1970,29 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # #43 abstract：给记忆补模型级摘要（没配模型就不补，不造假）
+    p_abs = sub.add_parser("abstract", help="给记忆补一行模型摘要（检索/展示优先用它）")
+    _ab = p_abs.add_subparsers(dest="abstract_action", parser_class=_BrainParser)
+    _ab_s = _ab.add_parser("stamp-recent", help="给最近 N 天没有摘要的记忆补（需要 config summary）")
+    _ab_s.add_argument("--limit", type=int, default=30)
+    _ab_s.add_argument("--days", type=int, default=7)
+    _ab_s.add_argument("--dry-run", action="store_true")
+
+    # #52 代际种子：把当前人格底色固化一代（不参与日常检索）
+    p_seed = sub.add_parser("seed", help="代际种子：固化一代人格底色作为演化压力")
+    _sd = p_seed.add_subparsers(dest="seed_action", parser_class=_BrainParser)
+    _sd_m = _sd.add_parser("make", help="拍一代种子")
+    _sd_m.add_argument("--label", default="")
+    _sd_l = _sd.add_parser("list", help="列出现有种子")
+    _sd_l.add_argument("--limit", type=int, default=20)
+
+    # #53 时序褶皱：给"同一思维循环"的记忆连边
+    p_loop = sub.add_parser("loops", help="时序褶皱：把同一思维循环的记忆连成演化线")
+    _lp = p_loop.add_subparsers(dest="loops_action", parser_class=_BrainParser)
+    _lp_b = _lp.add_parser("build", help="扫描并连边（mistake/insight/gap）")
+    _lp_b.add_argument("--min-overlap", type=int, default=4)
+    _lp_b.add_argument("--limit", type=int, default=60)
+
     # #49 影子记忆：写下记忆时的"人格底色"，用于检测人格断裂风险（只提醒不阻止）
     p_shadow = sub.add_parser("shadow", help="影子记忆：记录/审计写下记忆时的人格底色")
     _sh = p_shadow.add_subparsers(dest="shadow_action", parser_class=_BrainParser)
@@ -3288,6 +3311,18 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "abstract":
+        import memory_extras
+        return memory_extras.run_abstract(args)
+
+    if args.cmd == "seed":
+        import memory_extras
+        return memory_extras.run_seed(args)
+
+    if args.cmd == "loops":
+        import memory_extras
+        return memory_extras.run_loops(args)
 
     if args.cmd == "shadow":
         import shadow_memory
