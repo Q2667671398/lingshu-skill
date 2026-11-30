@@ -13,7 +13,7 @@
   "engine/docs/panel-api.md": "d57f793c7504c50272a16d99f7d6bcd3fd6a246bad8f049199920ff0f0f00f00",
   "engine/docs/recovery.md": "2e9443d8416048c72ebe5cbec03a437fb833e41f4cd6cc4b3c8ee14ea73a0e8e",
   "engine/scripts/anchor_retention.py": "327862125cbe9b1c5aaaf14f0b9334031f0906c5c10b15367af53bfe3f905d16",
-  "engine/scripts/app_context.py": "568796f0978cb13ff396a9801088decbc76da71055e99b4d888c4edfc3fc6eaf",
+  "engine/scripts/app_context.py": "48024afa9b1e8e598802fcf0544ec7f28d8706a85e70b68050f33a081f817c07",
   "engine/scripts/assembler.py": "084e1b0157feda76539f0acd57f813edc4fa4df65c7d418912ef874174622db6",
   "engine/scripts/behavior_baseline.py": "7f488663082f301426c98f291a31860dd159a6097eba6ff225e4912f1b222272",
   "engine/scripts/bench.py": "7e410bb94a93c8e0b4fd8187ede7a3f7f6cf171e43a2884a836b6734e23e9dc0",

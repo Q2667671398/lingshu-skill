@@ -425,6 +425,13 @@ def analyze(path: Path) -> dict:
     completed, max_turn = completed_turns(events)
     plans = plan_turns(msgs, completed, max_turn)
 
+    # 「宿主口径」与「折叠后口径」并列：APP 的水位是**宿主自己的 tokenMeter**，
+    # 它按会话历史算；灵枢的折叠只改**本次请求发出去的 messages**（插件 contextFold 开才生效）。
+    # 所以会出现"灵枢压了、APP 显示没降"——把两个数一起给出来，才不至于误判成没生效。
+    _eff = simulate_folds(msgs, load_folds())
+    _win = (press.get("context_window") or context_window) or 0
+    _eff_pct = round(_eff["tokens_after"] / _win * 100, 1) if _win else None
+
     return {
         "session_file": str(path),
         "meta": meta,
@@ -452,6 +459,13 @@ def analyze(path: Path) -> dict:
         "goals": goals,
         "todos": todos,
         "plan": plans,
+        "effective": {
+            "tokens_before": _eff["tokens_before"],
+            "tokens_after": _eff["tokens_after"],
+            "pct": _eff_pct,
+            "saved_pct": _eff["saved_pct"],
+            "folded_turns": _eff["folded_turns"],
+        },
         "_messages": msgs,
         "_events": len(events),
     }
@@ -493,6 +507,15 @@ def plan_ranges(msgs: list[dict]) -> list[dict]:
 
 def folds_path() -> Path:
     return Path(core.HOME) / FOLDS
+
+
+def _fold_enabled() -> bool:
+    """插件侧 contextFold 是否已打开（决定折叠是否真的作用于请求）。"""
+    try:
+        cfg = _load_json(Path(core.HOME) / "config.json") or {}
+        return bool(cfg.get("contextFold"))
+    except Exception:
+        return False
 
 
 def load_folds() -> dict:
@@ -896,6 +919,11 @@ def render_status(d: dict) -> list[str]:
         lines.append(f"模型：{meta.get('provider')} / {meta.get('model')}")
     if p.get("pct") is not None:
         lines.append(f"水位：{p.get('pct')}%（{p.get('tokens')} / {p.get('window')} token，源 {p.get('source')}）")
+        eff = d.get("effective") or {}
+        if eff.get("folded_turns"):
+            _flag = "" if _fold_enabled() else "（⚠ 插件 contextFold 未开，请求尚未用上）"
+            lines.append(
+                f"折叠后：{eff.get('pct')}%（省 {eff.get('saved_pct')}%，折了 {eff.get('folded_turns')} 轮）{_flag}")
     else:
         lines.append(f"水位：未知（窗口 {p.get('window') or d.get('context_window')}，无实时压力）")
     roles = t.get("by_role", {})
