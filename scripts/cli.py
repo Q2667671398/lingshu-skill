@@ -1970,6 +1970,23 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # #49 影子记忆：写下记忆时的"人格底色"，用于检测人格断裂风险（只提醒不阻止）
+    p_shadow = sub.add_parser("shadow", help="影子记忆：记录/审计写下记忆时的人格底色")
+    _sh = p_shadow.add_subparsers(dest="shadow_action", parser_class=_BrainParser)
+    _sh_s = _sh.add_parser("stamp", help="给一条记忆补影子")
+    _sh_s.add_argument("id")
+    _sh_r = _sh.add_parser("stamp-recent", help="给最近 N 天没影子的记忆批量补")
+    _sh_r.add_argument("--days", type=int, default=1)
+    _sh_r.add_argument("--limit", type=int, default=50)
+    _sh_a = _sh.add_parser("audit", help="检测人格断裂风险（相似度低于阈值）")
+    _sh_a.add_argument("--threshold", type=float, default=0.55)
+    _sh_a.add_argument("--limit", type=int, default=20)
+
+    # #46 成长时间线：把梦/人格快照/教训/缺口按时间并成一条线
+    p_tl = sub.add_parser("timeline", help="成长时间线：'我是怎么变成现在这样的'")
+    p_tl.add_argument("--days", type=int, default=30)
+    p_tl.add_argument("--limit", type=int, default=40)
+
     # 联网调研（web_search 工具欠费时的备胎；能联网就联网，连不上再本地取证）
     p_web = sub.add_parser("web", help="联网调研：Bing 搜索 / 抓网页正文（零依赖）")
     _ws = p_web.add_subparsers(dest="web_action", parser_class=_BrainParser)
@@ -3271,6 +3288,14 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "shadow":
+        import shadow_memory
+        return shadow_memory.run(args)
+
+    if args.cmd == "timeline":
+        import timeline
+        return timeline.run(args)
 
     if args.cmd == "web":
         import web_research
