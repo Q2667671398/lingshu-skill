@@ -325,6 +325,8 @@ export function apply(ctx, config) {
   // P9 #61：每个 agent 已查过「开工前」的用户消息指纹（sha256 前 16 位）。
   // 同一条消息只查一次，避免模型多步工具调用时反复触发 python 子进程。
   const priorDigests = new Map()
+  // #45：digest -> 上次查询时间（毫秒）
+  let priorCooldown = new Map()
   // 配置类失败只告警一次：静默吞掉配置错误会让插件"看似在工作、实际没注入"
   let warnedOnce = false
 
@@ -444,6 +446,19 @@ export function apply(ctx, config) {
               priorDigests.set(agent, seen)
             }
             if (!seen.has(dig)) {
+              // #45：同一 digest 的 prior 查询冷却（缓存守卫代理）。
+              // 为什么：每轮都查 prior 会让'稳定前缀'反复变化，宿主缓存命中率下降；
+              // 而我们拿不到命中率信号，只能用'刚查过就别再查'来降频。
+              const _cd = Number(cfg.priorCooldownSec || 0) * 1000
+              if (_cd > 0) {
+                const _last = priorCooldown.get(dig) || 0
+                if (Date.now() - _last < _cd) return decision
+                priorCooldown.set(dig, Date.now())
+                if (priorCooldown.size > 200) {
+                  const _keep = [...priorCooldown.entries()].slice(-100)
+                  priorCooldown = new Map(_keep)
+                }
+              }
               seen.add(dig)
               if (seen.size > 200) {   // 防长会话无限增长
                 const keep = [...seen].slice(-100)
