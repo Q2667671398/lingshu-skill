@@ -94,9 +94,97 @@ def render(d: dict) -> str:
 def run(args) -> int:
     action = getattr(args, "occ_action", None) or "label"
     text = getattr(args, "text", "") or ""
+    if action == "apply":
+        for line in render_apply(apply_emotion(
+                text, importance=float(getattr(args, "importance", 0.6) or 0.6),
+                dry_run=bool(getattr(args, "dry_run", False)))):
+            print(line)
+        return 0
     if action == "violation":
         print(render(expected_violation(text)) if expected_violation(text)["occ"]
               else "（没有预期违背）")
         return 0
     print(render(label(text)))
     return 0
+
+# ---------------------------------------------------------------- 联动七情六欲
+
+# OCC → 灵枢七情（组 + 具体情绪）；polarity 给 emotion_evaluate 用
+EMOTION_MAP = {
+    "失望": ("哀", "失落", "negative"),
+    "释然": ("静", "平静", "positive"),
+    "满意": ("喜", "满足", "positive"),
+    "感激": ("爱", "感动", "positive"),
+    "愤怒": ("怒", "生气", "negative"),
+    "焦虑": ("惧", "焦虑", "negative"),
+}
+
+# OCC → 六欲增减（正=满足/上调，负=受挫/下调）
+DESIRE_DELTA = {
+    "失望": {"成就欲": -8.0, "连接欲": -2.0},
+    "释然": {"安全欲": 10.0},
+    "满意": {"成就欲": 10.0},
+    "感激": {"连接欲": 12.0},
+    "愤怒": {"连接欲": -6.0, "掌控欲": -3.0},
+    "焦虑": {"安全欲": -10.0},
+}
+
+
+def to_emotion(occ_name: str) -> dict:
+    """OCC 类 → 七情三元组（组/具体情绪/极性）。"""
+    g = EMOTION_MAP.get(str(occ_name or ""))
+    if not g:
+        return {"group": "", "emotion": "", "polarity": ""}
+    return {"group": g[0], "emotion": g[1], "polarity": g[2]}
+
+
+def to_desires(occ_name: str) -> dict:
+    """OCC 类 → 六欲增减。"""
+    return dict(DESIRE_DELTA.get(str(occ_name or ""), {}))
+
+
+def apply_emotion(text: str, importance: float = 0.6, dry_run: bool = False) -> dict:
+    """识别 OCC 并落到灵枢的情绪/欲望上（这就是"联动"）。
+
+    - 情绪：走 `emotion_evaluate(event, polarity, importance, why)`，why 里带 OCC 标签便于追溯；
+    - 欲望：走 `desire_nudge(changes)` 增减六欲。
+    dry_run 只算不改。识别不出 OCC 时不动任何状态（不瞎记情绪）。
+    """
+    import brain
+    d = label(text)
+    occ_name = d.get("occ") or ""
+    if not occ_name:
+        return {"ok": False, "reason": "没识别出 OCC 情绪，不改状态", "occ": d}
+    emo = to_emotion(occ_name)
+    delta = to_desires(occ_name)
+    out = {"ok": True, "occ": occ_name, "direction": d.get("direction"),
+           "emotion": emo, "desires": delta, "dry_run": dry_run}
+    if dry_run:
+        return out
+    try:
+        out["emotion_result"] = brain.emotion_evaluate(
+            text, polarity=emo["polarity"], importance=float(importance),
+            why=f"OCC:{occ_name}")
+    except Exception as exc:  # noqa: BLE001
+        out["emotion_error"] = str(exc)[:120]
+    if delta:
+        try:
+            out["desire_result"] = brain.desire_nudge(delta)
+        except Exception as exc:  # noqa: BLE001
+            out["desire_error"] = str(exc)[:120]
+    return out
+
+
+def render_apply(r: dict) -> list:
+    if not r.get("ok"):
+        return [f"跳过：{r.get('reason')}（OCC={r.get('occ', {}).get('occ') or '无'}）"]
+    emo = r.get("emotion") or {}
+    lines = [f"OCC {r['occ']}（{r.get('direction') or '—'}）→ 七情「{emo.get('group')}·{emo.get('emotion')}」"]
+    if r.get("desires"):
+        lines.append("  六欲：" + "、".join(f"{k}{v:+.0f}" for k, v in r["desires"].items()))
+    if r.get("dry_run"):
+        lines.append("  （干跑，未改动状态）")
+    for k in ("emotion_error", "desire_error"):
+        if r.get(k):
+            lines.append(f"  ⚠ {k}: {r[k]}")
+    return lines
