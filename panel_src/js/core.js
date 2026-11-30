@@ -1,4 +1,4 @@
-
+﻿
 const S = { ov: null, tab: "overview", ws: null, memIndex: {} };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -180,6 +180,13 @@ function renderOverview(){
   const mBadge = $("p-mood");
   mBadge.textContent = moodLabel;
   mBadge.style.background = moodColor(mood);
+    // 复杂情绪支持（v3.53）：当 complex 为 true 时显示为"多重情绪"，并点亮光环
+    if (mood.complex) {
+      mBadge.textContent = "多重情绪 · " + moodLabel;
+      mBadge.style.boxShadow = "0 0 12px " + mBadge.style.background;
+    } else {
+      mBadge.style.boxShadow = "none";
+    }
   const mCat = $("p-mood-cat");
   if (mood.active && mood.active.length && mood.category) {
     mCat.textContent = "七情 · " + mood.category;
@@ -197,6 +204,16 @@ function renderOverview(){
   if (mEl) {
     mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
     mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
+    // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
+    const sa = ov.saturation || {};
+    if (sa.alert_count > 0) {
+      mEl.style.color = "var(--red)";
+      mEl.innerHTML = <span style="font-weight:bold">⚠ 人格已饱和</span> (/);
+      mEl.title = "饱和点：" + sa.alerts.map(a => ${a.key}()).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
+    } else {
+      mEl.style.color = "";
+      mEl.innerHTML = 好奇心  / 理智 ;
+    }
   }
 
   // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
