@@ -282,8 +282,8 @@
       "size": 7912
     },
     "scripts/memory.py": {
-      "sha256": "f446ec9faea77afc0f0b165ecd972e077d374f604cf29f5e82650370aae16913",
-      "size": 320043
+      "sha256": "884d655724bc5c13404d711e84ac89985107a1e30e048770d2617d13e85ea43c",
+      "size": 320272
     },
     "scripts/memory_extras.py": {
       "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",
@@ -350,8 +350,8 @@
       "size": 3434
     },
     "scripts/release.py": {
-      "sha256": "030c1dee2914c080d390c25caa198736339322ffe60b7cc4348c9a3597d1b4f4",
-      "size": 12722
+      "sha256": "b4271c06802d6154e90715cc566e4104f5d6de0b9efa6f4907643e686bb5c48e",
+      "size": 13935
     },
     "scripts/retriever.py": {
       "sha256": "85a35f8f660767cff1c068e722b51e3b5623c4dffe4822527eee96f9220240d3",

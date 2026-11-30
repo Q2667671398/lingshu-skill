@@ -190,7 +190,34 @@ def do_verify() -> int:
     return 0
 
 
+def _publish_preflight() -> int:
+    """发布前置守卫（§4 二-B 流程固化）：发布物过期是最隐蔽的事故——
+    registry 上能看到新版本号，装下来却是旧代码。
+
+    两道检查都是只读的（`--check` 不写文件）：
+      1. engine 副本（发布包里的派生脚本）
+      2. 已安装副本（宿主实际加载的那份）
+    """
+    checks = (("scripts/sync_engine.py", "engine 副本"),
+              ("scripts/_sync_trae_cn.py", "已安装副本"))
+    for script, label in checks:
+        try:
+            rc, _ = _run([script, "--check"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[release] 守卫执行失败（{label}）：{exc}", file=sys.stderr)
+            return 1
+        if rc != 0:
+            print(f"[release] 发布中止：{label}与源码不一致（差异见上）。"
+                  "先跑对应同步脚本，再发布。", file=sys.stderr)
+            return 1
+    print("[release] 前置守卫通过：engine 副本与已安装副本都与源码一致")
+    return 0
+
+
 def do_publish(wait_minutes: int) -> int:
+    # 发布前置守卫：副本过期就中止（只读检查，不写文件）
+    if _publish_preflight() != 0:
+        return 1
     # npm 版本是 X.Y.0（package.json），registry 的 latest 也是 X.Y.0——
     # 必须用这个格式比较；用 SKILL.md 的 X.Y 会永远匹配不上 staged 轮询目标。
     ver = json.loads((ROOT / "package.json").read_text(encoding="utf-8-sig"))["version"]

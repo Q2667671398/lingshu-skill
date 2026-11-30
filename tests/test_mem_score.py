@@ -132,7 +132,11 @@ def test_memory_surface_reexport_contract():
     src = (ROOT / "scripts" / "memory.py").read_text(encoding="utf-8")
     for name in public + private:
         assert f"def {name}(" not in src, f"memory.py 仍保留 {name} 的同名定义"
-    assert "from mem_score import *" in src
+    # 重构方案 三-1（2026-11-30）：星号 import 已换成**显式 import**（等价于 __all__）。
+    # 契约本意是"调用面不变"，不是"必须保留星号"——所以这里改成检查显式导入存在，
+    # 上方所有同一性断言（is 同一对象）保持不变，才是真正的契约。
+    assert "from mem_score import (" in src
+    assert "from mem_score import *" not in src
 
 
 def _ensure_utf8_stdout() -> None:
