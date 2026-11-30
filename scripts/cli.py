@@ -1970,6 +1970,16 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # 增量分层摘要：L1/L2/L3 账本，按 covers 幂等，保留率闸门
+    p_hsum = sub.add_parser("hsum", help="增量分层摘要：按覆盖范围幂等，不反复重压同一段历史")
+    _hs = p_hsum.add_subparsers(dest="hsum_action", parser_class=_BrainParser)
+    _hs_b = _hs.add_parser("build", help="生成一层摘要（已存在的 covers 自动跳过）")
+    _hs_b.add_argument("--level", type=int, default=1, choices=[1, 2, 3])
+    _hs_b.add_argument("--max-units", type=int, default=8)
+    _hs_b.add_argument("--dry-run", action="store_true")
+    _hs_s = _hs.add_parser("show", help="查看某层最近的摘要")
+    _hs_s.add_argument("--level", type=int, default=1, choices=[1, 2, 3])
+
     # #43 abstract：给记忆补模型级摘要（没配模型就不补，不造假）
     p_abs = sub.add_parser("abstract", help="给记忆补一行模型摘要（检索/展示优先用它）")
     _ab = p_abs.add_subparsers(dest="abstract_action", parser_class=_BrainParser)
@@ -3311,6 +3321,10 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "hsum":
+        import hsum
+        return hsum.run(args)
 
     if args.cmd == "abstract":
         import memory_extras
