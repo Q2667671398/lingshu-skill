@@ -215,16 +215,33 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS,
                         if re.search(r"不要|必须|只能|务必|别", u)])[-3:]
     quotes = pick([u for u in users if _QUOTE.search(u)], 80)[-3:]
 
+    # 兜底补段（v5.34 残余风险）：离线抽取只认明确信号，实测"未决/约束/原话"经常空着。
+    # 空着比缺信息更糟——读摘要的人会以为"这轮确实没有未决"。这里用保守规则兜一层：
+    # 只把**已经存在的内容**换个角度呈现，不编造。
+    if not pending:
+        _rest_u = [u for u in users if _clip(u, 120) not in used]
+        if _rest_u:
+            pending = [f"- 待确认：{_clip(_rest_u[-1], 120)}"]
+    if not constraints:
+        _cue = re.compile(r"不要|必须|只能|务必|别|预算|期限|deadline|时间只|最多|最少", re.I)
+        _c = [x for x in (users + bots) if _cue.search(x) and _clip(x, 120) not in used]
+        if _c:
+            constraints = [f"- {_clip(_c[-1], 120)}"]
+    if not quotes:
+        _rest_q = [u for u in users if _clip(u, 80) not in used]
+        if _rest_q:
+            quotes = [f"- 「{_clip(_rest_q[-1], 80)}」"]
+
     def block(title: str, lines: list[str], empty: str) -> str:
         body = "\n".join(lines) if lines else empty
         return f"## {title}\n{body}"
 
     text = "\n".join([
         block("目标", ([f"- {goal}"] if goal else []), "- （未提取到）"),
-        block("已做", done, "- （未提取到）"),
-        block("未决", pending, "- （未提取到）"),
-        block("约束", constraints, "- （未提取到）"),
-        block("原话引用", quotes, "- （未提取到）"),
+        block("已做", done, "- （本轮没有助手产出）"),
+        block("未决", pending, "- （本轮没有明显未决）"),
+        block("约束", constraints, "- （本轮没有明显约束）"),
+        block("原话引用", quotes, "- （本轮没有引号原话）"),
     ])
     if len(text) > max_chars:
         text = text[: max_chars - 1].rstrip() + "…"

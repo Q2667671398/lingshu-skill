@@ -1971,12 +1971,16 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--json", action="store_true")
 
     # OCC 结构情绪（6 类 + 预期违背拆正负两向）
-    p_occ = sub.add_parser("occ", help="OCC 结构情绪：认'承诺没做到/担心没发生'这类结构")
+    p_occ = sub.add_parser("occ", help="OCC 结构情绪：认'承诺没做到/担心没发生'，可联动七情六欲")
     _os = p_occ.add_subparsers(dest="occ_action", parser_class=_BrainParser)
     _os_l = _os.add_parser("label", help="给一句话打 OCC 标签")
     _os_l.add_argument("text")
     _os_v = _os.add_parser("violation", help="只看预期违背（负向=失望 / 正向=释然）")
     _os_v.add_argument("text")
+    _os_a = _os.add_parser("apply", help="识别 OCC 并联动七情六欲（情绪+欲望）")
+    _os_a.add_argument("text")
+    _os_a.add_argument("--importance", type=float, default=0.6)
+    _os_a.add_argument("--dry-run", action="store_true")
 
     # Big Five 数值化（固定 5 维，便于跨时间比较）
     p_b5 = sub.add_parser("bigfive", help="Big Five：把自由命名的 traits 归并成固定 5 维")
