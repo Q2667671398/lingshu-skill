@@ -6356,7 +6356,9 @@ from mem_dialogue import *  # noqa: E402,F401,F403
 
 
 # 评分/保留度纯函数已拆到 mem_score.py（v3.40）
-from mem_score import *  # noqa: E402,F401,F403
+from mem_score import (terms, jaccard, build_idf, relevance, _num, heuristic_importance,
+    _imp_key_safe, retention, activation, ACTIVATION_FORGET_THRESHOLD, activation_forget,
+    _KIND_STABILITY_FACTOR, _cosine_sim)  # noqa: E402,F401  # noqa: E402,F401  # noqa: E402,F401
 
 
 # 会话话题栈已拆到 mem_topic.py（v3.69）
