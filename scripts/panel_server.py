@@ -198,7 +198,7 @@ def overview() -> dict:
         "desire_defs": _safe("desire_defs", lambda: brain.DESIRES, {}),
         "rationality": _safe("rationality", brain.rationality, {}),
         "emotion_cfg": _safe("emotion_cfg", brain.emotion_cfg, {}),
-        "daily_state": _safe("daily_state", brain._daily_state, {}),
+        "daily_state": _safe("daily_state", lambda: brain._daily_state(), {}),
         "last_self_review": load_config_last_review(),
         "onboarding": _safe("onboarding", brain.onboarding_state, {}),
         "readonly": bool(brain.READONLY),

@@ -1544,7 +1544,7 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 ├── working.jsonl           # 工作记忆（会话暂存）
 ├── emotions.jsonl          # 情绪事件流（心情按半衰期从这里叠加出来）
 ├── emotion_checks.jsonl    # 情绪-输出一致性告警记录（滚动保留 200 条）
-├── desires.json            # 六欲状态（生、耳目口鼻感官欲等底层需要）
+├── desires.json            # 六欲状态（求知欲/表达欲/连接欲/成就欲/安全欲/掌控欲等底层需要）
 ├── assoc.jsonl             # 记忆关联边（联想图谱）
 ├── persona.json            # 人格档案
 ├── persona_snapshots/      # 人格快照（snapshot / restore / drift 基准）
