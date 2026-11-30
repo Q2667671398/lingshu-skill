@@ -209,6 +209,7 @@ def overview() -> dict:
         "emotion_alerts": _safe("emotion_alerts", lambda: brain.emotion_checks_recent(10), []),
         "dream_draft": _safe("dream_draft", brain.load_dream_draft, None),
         "mode_detail": _safe("mode_detail", lambda: brain.resolve_mode_detail(""), {}),
+        "saturation": _safe("saturation", brain.saturation_report, {}),
         "log_summary": _safe("log_summary", _log_summary, {"warn": 0, "error": 0}),
         # #24 当前写入者：锁文件里记的 pid/主机，多机共享记忆库时能看见另一台
         "writers": _safe("writers", brain.lock_writers, []),

@@ -187,6 +187,19 @@ function renderOverview(){
     } else {
       mBadge.style.boxShadow = "none";
     }
+    // 情绪调色盘 (v3.54)：把并存的情绪按权重比例显示
+    const palette = p-mood-palette;
+    if (palette) {
+      if (mood.complex && mood.groups && mood.groups.length > 1) {
+        palette.style.display = "flex";
+        palette.innerHTML = mood.groups.map(g => {
+          const color = moodColor({category: g.group});
+          return <div style="flex:;background:" title=": %"></div>;
+        }).join("");
+      } else {
+        palette.style.display = "none";
+      }
+    }
   const mCat = $("p-mood-cat");
   if (mood.active && mood.active.length && mood.category) {
     mCat.textContent = "七情 · " + mood.category;
