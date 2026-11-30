@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""联网调研工具（零依赖，stdlib）。
+
+为什么需要它：`web_search` 工具走模型 provider 的搜索端点，2026-11-30 实测 **HTTP 402 余额不足**；
+但**普通 HTTP 是通的**（实测 api.github.com 200、www.bing.com 200）。所以给灵枢自带一条
+"能联网就联网"的调研路径：
+
+    brain.py web search "关键词"        # Bing HTML 结果（标题 + 链接）
+    brain.py web fetch <url>           # 抓正文纯文本（去标签/脚本，限长）
+
+调研阶梯（按顺序用，失败才降级）：
+    1. `web` 工具 / `report-page` 技能（如果可用）
+    2. 本工具：search + fetch（Bing HTML + urllib）
+    3. `skill` 里的 webapp-testing（Playwright，能跑真浏览器）
+    4. 本地取证：安装包（asar）/ 源码 / 文档
+
+设计约束：零依赖；超时短（默认 12s）；UA 伪装；任何异常都返回结构化错误而不是抛栈。
+"""
+from __future__ import annotations
+
+import html as _html
+import json
+import re
+import urllib.parse
+import urllib.request
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+MAX_HTML = 4 << 20     # 4MB 上限，防超大页面拖死
+
+
+def _get(url: str, timeout: float = 12.0) -> tuple:
+    """返回 (status, text)。失败返回 (0, 错误信息)。只在 HTTP 错误时也尽量读 body。"""
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": UA,
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+        })
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read(MAX_HTML)
+            charset = r.headers.get_content_charset() or "utf-8"
+            try:
+                text = raw.decode(charset, "replace")
+            except LookupError:
+                text = raw.decode("utf-8", "replace")
+            return r.status, text
+    except Exception as exc:  # noqa: BLE001
+        return 0, f"{type(exc).__name__}: {exc}"
+
+
+def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
+    """Bing HTML 搜索，返回 {ok, query, results:[{title,url}]}。"""
+    q = urllib.parse.quote_plus(query)
+    status, body = _get(f"https://www.bing.com/search?q={q}&setlang=zh-CN", timeout)
+    if status != 200:
+        return {"ok": False, "query": query, "error": body, "results": []}
+    out, seen = [], set()
+    for m in re.finditer(r"<h2[^>]*>\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>\s*</h2>", body, re.S):
+        url = _html.unescape(m.group(1))
+        title = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        if not title or url.startswith("javascript") or url in seen:
+            continue
+        # Bing 会把真实链接包在 /ck/a?u=a1... 里，能解就解
+        if "bing.com/ck/a" in url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            u = (qs.get("u") or [""])[0]
+            if u.startswith("a1"):
+                u = u[2:]
+                try:
+                    import base64
+                    pad = "=" * (-len(u) % 4)
+                    url = base64.urlsafe_b64decode(u + pad).decode("utf-8", "replace")
+                except Exception:
+                    pass
+        seen.add(url)
+        out.append({"title": title, "url": url})
+        if len(out) >= max(1, int(n)):
+            break
+    return {"ok": bool(out), "query": query, "results": out}
+
+
+def fetch(url: str, max_chars: int = 20000, timeout: float = 15.0) -> dict:
+    """抓页面并抽正文纯文本（去 script/style/标签，压缩空白）。"""
+    status, body = _get(url, timeout)
+    if status != 200:
+        return {"ok": False, "url": url, "error": body, "text": ""}
+    t = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<!--[\s\S]*?-->", " ", body, flags=re.I)
+    t = re.sub(r"<br\s*/?>|</p>|</div>|</h[1-6]>|</li>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = _html.unescape(t)
+    t = re.sub(r"[ \t\u00a0]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n\n", t).strip()
+    return {"ok": True, "url": url, "chars": len(t), "text": t[:max_chars]}
+
+
+def render_search(d: dict) -> list:
+    if not d.get("ok"):
+        return [f"搜索失败：{d.get('error')}", "（可依次降级：web fetch 直连 → playwright 技能 → 本地取证）"]
+    lines = [f"搜索「{d['query']}」→ {len(d['results'])} 条："]
+    for i, r in enumerate(d["results"], 1):
+        lines.append(f"  {i}. {r['title']}")
+        lines.append(f"     {r['url']}")
+    return lines
+
+
+def run(args) -> int:
+    action = getattr(args, "web_action", None) or "search"
+    if action == "fetch":
+        d = fetch(args.url, max_chars=int(getattr(args, "max_chars", 20000) or 20000))
+        if getattr(args, "json", False):
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        elif d["ok"]:
+            print(d["text"])
+        else:
+            print(f"抓取失败：{d.get('error')}", file=__import__("sys").stderr)
+        return 0 if d["ok"] else 1
+    d = search(args.query, n=int(getattr(args, "limit", 8) or 8))
+    if getattr(args, "json", False):
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+    else:
+        for line in render_search(d):
+            print(line)
+    return 0 if d.get("ok") else 1
