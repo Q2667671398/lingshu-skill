@@ -1970,6 +1970,27 @@ def _main(argv=None) -> int:
     p_rss_in.add_argument("--dry-run", action="store_true", help="只解析不写入")
     p_rss_in.add_argument("--json", action="store_true")
 
+    # #51 缺口记忆：存"当时卡住的思维支线"，成熟度够了自己浮出来
+    p_gap = sub.add_parser("gap", help="缺口记忆：记下当时没想通的地方，成熟了自动浮出")
+    _gs = p_gap.add_subparsers(dest="gap_action", parser_class=_BrainParser)
+    _g_add = _gs.add_parser("add", help="记一条缺口")
+    _g_add.add_argument("text", help="一句话描述这个缺口")
+    _g_add.add_argument("--gap-type", default="思维缺口", help="思维缺口/能力缺口/信息缺口")
+    _g_add.add_argument("--unsolved", default="", help="当时卡在什么地方")
+    _g_add.add_argument("--reject", default="", help="为什么当时没有落地")
+    _g_add.add_argument("--potential", default="", help="未来满足什么条件可以重启")
+    _g_add.add_argument("--maturity", type=float, default=0.1)
+    _gs.add_parser("list", help="列出未关闭的缺口（按成熟度降序）")
+    _g_srf = _gs.add_parser("surface", help="只列成熟到阈值的缺口")
+    _g_srf.add_argument("--threshold", type=float, default=0.6)
+    _g_age = _gs.add_parser("age", help="让放置够久的缺口缓慢成熟（只涨不降）")
+    _g_age.add_argument("--bump", type=float, default=0.05)
+    _g_age.add_argument("--min-days", type=int, default=7)
+    _g_age.add_argument("--dry-run", action="store_true")
+    _g_cls = _gs.add_parser("close", help="标记缺口已解决（原文保留）")
+    _g_cls.add_argument("id")
+    _g_cls.add_argument("--how", default="")
+
     # §2 do#1：信息保留率（硬锚）
     p_ret = sub.add_parser("retention", help="信息保留率：源文本的硬锚有多少留在新文本里")
     p_ret.add_argument("src", help="源文本（压缩前）")
@@ -3236,6 +3257,10 @@ def _main(argv=None) -> int:
             for line in rss_ingest.render(st):
                 print(line)
         return 0
+
+    if args.cmd == "gap":
+        import gap_memory
+        return gap_memory.run(args)
 
     if args.cmd == "retention":
         import anchor_retention
