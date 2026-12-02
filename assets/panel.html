@@ -4100,7 +4100,7 @@ async function renderData(force){
     const foldAllBtn = $("btn-dust-fold-all");
     if (foldAllBtn) {
       foldAllBtn.onclick = async () => {
-        if (!confirm("确认将淡忘区中所有未折叠的陈旧记忆统一折叠为摘要？\n\n折叠后正文收起以节省检索与存储体积，后续随时可单条展开还原。")) return;
+        if (!await confirmDialog("确认将淡忘区中所有未折叠的陈旧记忆统一折叠为摘要？\n\n折叠后正文收起以节省检索与存储体积，后续随时可单条展开还原。")) return;
         foldAllBtn.disabled = true;
         try {
           const res = await post("/api/memory/dust", { action: "fold-all" });
@@ -4138,7 +4138,7 @@ async function renderData(force){
     const btn = ev.target.closest("[data-restore]");
     if (!btn) return;
     const name = btn.dataset.restore;
-    if (!confirm(`从「${name}」恢复记忆库？\n\n恢复前会自动把当前状态再备份一份。\n恢复后建议重启面板与新会话。`)) return;
+    if (!await confirmDialog(`从「${name}」恢复记忆库？\n\n恢复前会自动把当前状态再备份一份。\n恢复后建议重启面板与新会话。`)) return;
     btn.disabled = true;
     try {
       const r = await api("/api/data/restore", {
@@ -4360,7 +4360,7 @@ function renderExtOllama(st){
   const setup = $("btn-ollama-setup");
   if (setup) setup.addEventListener("click", async () => {
     if (!st.installed && !st.serving) {
-      if (!confirm("将自动下载并安装 Ollama（约1GB）+ 拉取向量模型，全程自动，请耐心等待。确认？")) return;
+      if (!await confirmDialog("将自动下载并安装 Ollama（约1GB）+ 拉取向量模型，全程自动，请耐心等待。确认？")) return;
     }
     try {
       await post("/api/extensions/ollama/setup", {});
@@ -4393,7 +4393,7 @@ async function loadExtensionOllama(){
 
 $("btn-ext-refresh").addEventListener("click", loadExtensionOllama);
 $("btn-panel-quit").addEventListener("click", async () => {
-  if (!confirm("关掉后台面板服务？\n\n网页会停止工作，下次双击桌面「灵枢面板」重新启动。")) return;
+  if (!await confirmDialog("关掉后台面板服务？\n\n网页会停止工作，下次双击桌面「灵枢面板」重新启动。")) return;
   try {
     await api("/api/shutdown", {
       method: "POST",
@@ -4476,17 +4476,24 @@ $("sidefoot").addEventListener("click", async (e) => {
 
 // 长文本编辑弹窗：替代 prompt()（prompt 会把多行内容压成单行，还看不清全文）
 let _editCb = null;   // 确认时回调，参数是 textarea 当前值
-function openTextEditor(title, value, cb){
+let _editCancelCb = null;
+function openTextEditor(title, value, cb, onCancel){
   $("edit-title").textContent = title;
   $("edit-text").value = value;
   _editCb = cb;
+  _editCancelCb = onCancel || null;
   $("edit-modal").classList.remove("hidden");
   $("edit-text").focus();
 }
-$("edit-cancel").addEventListener("click", () => { $("edit-modal").classList.add("hidden"); _editCb = null; });
+$("edit-cancel").addEventListener("click", () => {
+  $("edit-modal").classList.add("hidden");
+  const cancelCb = _editCancelCb;
+  _editCb = null; _editCancelCb = null;
+  if (cancelCb) cancelCb();
+});
 $("edit-save").addEventListener("click", () => {
   $("edit-modal").classList.add("hidden");
-  const cb = _editCb; _editCb = null;
+  const cb = _editCb; _editCb = null; _editCancelCb = null;
   if (cb) cb($("edit-text").value);
 });
 
@@ -4568,7 +4575,7 @@ document.addEventListener("click", async (e) => {
       load();
     }
     if (fg) {
-      if (!confirm("把这条记忆移入淡忘区？它会保留模糊的轮廓。")) return;
+      if (!await confirmDialog("把这条记忆移入淡忘区？它会保留模糊的轮廓。")) return;
       busy(fg);
       const r = await api("/api/forget", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: fg.dataset.forget})});
       if (r.ok) { toast("已淡忘"); load(); }
@@ -4692,7 +4699,7 @@ document.addEventListener("click", async (e) => {
   const rb = e.target.closest("[data-rollback]");
   if (!rb) return;
   const idx = Number(rb.dataset.rollback);
-  if (!confirm(`回滚到历史第 ${idx} 条（撤销那次改动）？回滚本身也会记一条历史。`)) return;
+  if (!await confirmDialog(`回滚到历史第 ${idx} 条（撤销那次改动）？回滚本身也会记一条历史。`)) return;
   try {
     await api("/api/persona/rollback", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({index: idx})});
     toast("已回滚，人格恢复到那次改动之前");
@@ -4705,7 +4712,7 @@ document.addEventListener("click", async (e) => {
   const del = e.target.closest("[data-sm-del]");
   if (!del) return;
   const kind = del.dataset.smKind, text = del.dataset.smDel;
-  if (!confirm(`删除这条自我认知？\n【${kind}】${text}`)) return;
+  if (!await confirmDialog(`删除这条自我认知？\n【${kind}】${text}`)) return;
   try {
     const r = await post("/api/persona/self-model", {action: "remove", kind, text});
     if (r.error) throw new Error(r.error);
@@ -5164,10 +5171,10 @@ $("btn-draft-save").addEventListener("click", async () => {
   } catch (e) { console.error("保存梦境草稿:", e); toast(e.message, true); }
 });
 
-$("btn-draft-reset").addEventListener("click", () => {
+$("btn-draft-reset").addEventListener("click", async () => {
   const pend = S.ov && S.ov.pending;
   if (!pend) { toast("现在没有待整理的梦", true); return; }
-  if (!confirm("用空模板覆盖当前编辑内容？未保存的修改会丢。")) return;
+  if (!await confirmDialog("用空模板覆盖当前编辑内容？未保存的修改会丢。")) return;
   $("apply-json").value = JSON.stringify(dreamBlankTemplate(pend), null, 2);
   S.dreamDirty = true;
   $("draft-state").textContent = "草稿未保存";
@@ -5260,7 +5267,7 @@ async function postBulk(ids, action, value){
 async function bulkRun(action, value, confirmMsg){
   const ids = bulkSelected();
   if (!ids.length) { toast("先勾选记忆", true); return; }
-  if (confirmMsg && !confirm(confirmMsg)) return;
+  if (confirmMsg && !await confirmDialog(confirmMsg)) return;
   try {
     const updated = await postBulk(ids, action, value);
     S.bulkSel = new Set();
@@ -5395,7 +5402,7 @@ $("log-list").addEventListener("click", async e => {
   } catch (err) { console.error("删除日志:", err); toast(err.message, true); }
 });
 $("btn-log-clear") && $("btn-log-clear").addEventListener("click", async () => {
-  if (!confirm("确定清空全部运行日志？此操作不可恢复。")) return;
+  if (!await confirmDialog("确定清空全部运行日志？此操作不可恢复。")) return;
   try { await post("/api/logs", {action: "clear"}); loadLogs(); }
   catch (err) { console.error("清空日志:", err); toast(err.message, true); }
 });
@@ -5445,12 +5452,12 @@ async function loadDiagnostics(){
 }
 $("btn-diag-refresh") && $("btn-diag-refresh").addEventListener("click", loadDiagnostics);
 $("btn-diag-fixlinks") && $("btn-diag-fixlinks").addEventListener("click", async () => {
-  if (!confirm("一键清理死链：摘除指向不存在 id 的引用（只清链、不删记忆，数据零损失）。继续？")) return;
+  if (!await confirmDialog("一键清理死链：摘除指向不存在 id 的引用（只清链、不删记忆，数据零损失）。继续？")) return;
   try {
     const r = await post("/api/diagnostics/fix-links", {});
-    window.alert(`已清理 ${r.fixed_records} 条记忆里的 ${r.removed_refs} 个断链引用。`);
+    await alertDialog(`已清理 ${r.fixed_records} 条记忆里的 ${r.removed_refs} 个断链引用。`);
   } catch (e) {
-    window.alert(`清理失败：${e.message}`);
+    await alertDialog(`清理失败：${e.message}`);
   }
   loadDiagnostics();
 });
@@ -5474,7 +5481,7 @@ async function migrateHome(){
   const target = ($("home-target").value || "").trim();
   const msg = $("home-msg");
   if (!target) { msg.innerHTML = `<span class="chip bad">请先填目标目录的绝对路径（空目录）</span>`; return; }
-  if (!confirm(`把整个记忆库复制到 ${target} ？\n\n旧目录原样保留，迁移后需重启面板/新会话才生效。`)) return;
+  if (!await confirmDialog(`把整个记忆库复制到 ${target} ？\n\n旧目录原样保留，迁移后需重启面板/新会话才生效。`)) return;
   msg.innerHTML = `<span class="chip">迁移中…（数据量大时会稍慢）</span>`;
   try {
     const r = await post("/api/home/migrate", { target }, { timeoutMs: 600000 }); // 整库复制放宽到 10 分钟
@@ -5549,10 +5556,13 @@ $("btn-hotkey-refresh") && $("btn-hotkey-refresh").addEventListener("click", () 
 // 为什么不用原生 confirm()：原生框在深色面板里是一块突兀的白框，而且标题固定是
 // 浏览器域名，说不清"到底要还原什么"。这里用面板自己的 .modal 样式，
 // 并把焦点默认放在「取消」上——手滑按回车不会执行破坏性操作。
-function confirmDialog(title, text, okLabel){
+function confirmDialog(title, text, okLabel, showCancel){
+  if (text === undefined) { text = title; title = "确认操作"; }
   return new Promise(resolve => {
     const m = $("confirm-modal");
-    if (!m) { resolve(window.confirm(text)); return; }   // 兜底
+    const cancelBtn = $("confirm-cancel");
+    const cancelVisible = showCancel !== false;
+    cancelBtn.classList.toggle("hidden", !cancelVisible);
     $("confirm-title").textContent = title || "确认操作";
     $("confirm-text").textContent = text || "";
     $("confirm-ok").textContent = okLabel || "确定";
@@ -5560,7 +5570,7 @@ function confirmDialog(title, text, okLabel){
     const done = (v) => {
       m.classList.add("hidden");
       $("confirm-ok").removeEventListener("click", onOk);
-      $("confirm-cancel").removeEventListener("click", onNo);
+      cancelBtn.removeEventListener("click", onNo);
       m.removeEventListener("click", onMask);
       document.removeEventListener("keydown", onKey, true);
       resolve(v);
@@ -5573,10 +5583,19 @@ function confirmDialog(title, text, okLabel){
       else if (e.key === "Enter"){ e.preventDefault(); done(true); }
     };
     $("confirm-ok").addEventListener("click", onOk);
-    $("confirm-cancel").addEventListener("click", onNo);
+    cancelBtn.addEventListener("click", onNo);
     m.addEventListener("click", onMask);
     document.addEventListener("keydown", onKey, true);
-    setTimeout(() => $("confirm-cancel").focus(), 0);    // 默认落在取消
+    setTimeout(() => (cancelVisible ? cancelBtn : $("confirm-ok")).focus(), 0);
+  });
+}
+function alertDialog(title, text){
+  if (text === undefined) { text = title; title = "提示"; }
+  return confirmDialog(title, text, "知道了", false);
+}
+function promptDialog(title, initial){
+  return new Promise(resolve => {
+    openTextEditor(title, initial == null ? "" : String(initial), resolve, () => resolve(null));
   });
 }
 
@@ -5687,7 +5706,7 @@ document.addEventListener("click", async e => {
   const pbtn = e.target.closest("[data-purge]");
   if (pbtn) {
     const mid = pbtn.dataset.purge || "";
-    const ans = prompt("物理删除不可恢复！请输入该记忆 id 的前 8 位确认：", "");
+    const ans = await promptDialog("物理删除不可恢复！请输入该记忆 id 的前 8 位确认：", "");
     if (ans === null) return;
     if (ans.trim() !== mid.slice(0, 8)) { toast("确认码不匹配，未删除。", true); return; }
     pbtn.disabled = true;
@@ -5703,7 +5722,7 @@ document.addEventListener("click", async e => {
   const act = btn.dataset.dustact;
   const mid = btn.dataset.dustid || "";
   const verb = {fold: "折叠", unfold: "展开还原", revive: "复活"}[act] || act;
-  if (act === "revive" && !confirm("把这条记忆复活回活跃层？原文会还原并回到长期记忆。")) return;
+  if (act === "revive" && !await confirmDialog("把这条记忆复活回活跃层？原文会还原并回到长期记忆。")) return;
   btn.disabled = true;
   try {
     await post("/api/memory/dust", {action: act, id: mid});
@@ -5877,7 +5896,7 @@ $("kg-list").addEventListener("click", async (e) => {
       return;
     }
     if (dis) {
-      if (!confirm("标记为废弃？它会被移出知识库（历史仍保留在文件里）。")) return;
+      if (!await confirmDialog("标记为废弃？它会被移出知识库（历史仍保留在文件里）。")) return;
       const r = await post("/api/knowledge", {action: "discard", id: dis.dataset.kgdiscard});
       if (!r.ok) { toast(r.error || "废弃失败（可能已被删/不存在）", true); return; }
       toast("已废弃");
@@ -5886,7 +5905,7 @@ $("kg-list").addEventListener("click", async (e) => {
     }
     if (ver) {
       // 记一次验证：等级自动+1（E4 封顶）；可选填验证方式
-      const note = prompt("验证方式/来源（可留空，如：官方文档 / 实测）：") ?? null;
+      const note = await promptDialog("验证方式/来源（可留空，如：官方文档 / 实测）：") ?? null;
       if (note === null) return;   // 用户取消
       const r = await post("/api/knowledge", {action: "verify", id: ver.dataset.kgverify, note});
       if (!r.ok) { toast(r.error || "验证记录失败", true); return; }
@@ -5912,7 +5931,7 @@ $("kg-list").addEventListener("click", async (e) => {
       $("kg-modal").classList.remove("hidden");
     }
     if (del) {
-      if (!confirm("删除这条知识？")) return;
+      if (!await confirmDialog("删除这条知识？")) return;
       const r = await post("/api/knowledge", {action: "delete", id: del.dataset.kgdel});
       if (!r.ok) { toast(r.error || "删除失败（可能已被删/不存在）", true); return; }
       toast("已删除");
@@ -5999,7 +6018,7 @@ $("note-list").addEventListener("click", async (e) => {
       });
     }
     if (del) {
-      if (!confirm("删除这篇笔记？")) return;
+      if (!await confirmDialog("删除这篇笔记？")) return;
       busy(del);
       try {
         const r = await post("/api/note", {action: "delete", id: del.dataset.ndel});
@@ -6088,7 +6107,7 @@ $("skill-list").addEventListener("click", async (e) => {
     }
     if (upd) {
       // 更新 = force 镜像同步本地最新内容到全局副本（源里删掉的文件也会清掉）
-      if (!confirm("把「" + upd.dataset.skupdate + "」更新到全局技能目录？\n\n以本地内容为准镜像同步（记忆数据不受影响）。")) return;
+      if (!await confirmDialog("把「" + upd.dataset.skupdate + "」更新到全局技能目录？\n\n以本地内容为准镜像同步（记忆数据不受影响）。")) return;
       try {
         const r = await post("/api/skill", {action: "install", name: upd.dataset.skupdate, force: true});
         // 灵枢本体首次更新会先返回 risk_required（HTTP 200）：这里不能报成功，
@@ -6110,7 +6129,7 @@ $("skill-list").addEventListener("click", async (e) => {
                         {signal: AbortSignal.timeout(630000)});   // 整包安装超时对齐更新（> 后端 600s）
         } catch (netErr) {
           // 网络抖动/限流重试一次：原子部署保证重试不会装到一半
-          if (!confirm("安装请求失败：" + (netErr.message || "网络错误") + "\n\n要自动重试一次吗？")) throw netErr;
+          if (!await confirmDialog("安装请求失败：" + (netErr.message || "网络错误") + "\n\n要自动重试一次吗？")) throw netErr;
           r = await post("/api/skill", {action: "install", name: ins.dataset.skinstall, force: false},
                         {signal: AbortSignal.timeout(630000)});
         }
@@ -6120,13 +6139,13 @@ $("skill-list").addEventListener("click", async (e) => {
           toast(err.message || "安装失败", true);
           return;
         }
-        if (!confirm("全局目录已有同名技能，确认覆盖？")) return;
+        if (!await confirmDialog("全局目录已有同名技能，确认覆盖？")) return;
         r = await post("/api/skill", {action: "install", name: ins.dataset.skinstall, force: true});
       }
       // 装灵枢本体要过风险告知：install 返回 risk_required 不等于"已装好"
       if (r.result && r.result.state === "risk_required") {
         const risks = (r.result.risks || []).map(x => "· " + x).join("\n");
-        if (!confirm("安装「灵枢」前请确认它安装后会：\n\n" + risks + "\n\n我已了解并接受这套行为，继续安装？")) return;
+        if (!await confirmDialog("安装「灵枢」前请确认它安装后会：\n\n" + risks + "\n\n我已了解并接受这套行为，继续安装？")) return;
         r = await post("/api/skill", {action: "install", name: ins.dataset.skinstall, force: false, yes: true});
       }
       if (r.result && r.result.state === "risk_required") { toast("未接受风险告知，已取消安装", true); return; }
@@ -6134,7 +6153,7 @@ $("skill-list").addEventListener("click", async (e) => {
       await loadWS();
     }
     if (del) {
-      if (!confirm("删除自己写的技能？全局已安装的副本不会自动删除。")) return;
+      if (!await confirmDialog("删除自己写的技能？全局已安装的副本不会自动删除。")) return;
       const r = await post("/api/skill", {action: "delete", name: del.dataset.skdel});
       if (!r.ok) { toast("删除失败（可能已不存在）", true); return; }
       toast("已删除");
@@ -6166,7 +6185,7 @@ $("skill-root-rescan").addEventListener("click", async () => {
 $("skill-root-list").addEventListener("click", async e => {
   const btn = e.target.closest("[data-rootrm]");
   if (!btn) return;
-  if (!confirm("移除这个自定义技能目录？目录本身不会被删除。")) return;
+  if (!await confirmDialog("移除这个自定义技能目录？目录本身不会被删除。")) return;
   try {
     await post("/api/skill", {action: "root_rm", path: btn.dataset.rootrm});
     renderSkills();
@@ -6527,7 +6546,7 @@ $("upd-dsh-repair").addEventListener("click", async () => {
 // 无需"完全退出 DSH"。超时放宽到 10 分钟（远程拉取 + 整包覆盖都很耗时）。
 $("upd-dsh-force").addEventListener("click", async () => {
   const btn = $("upd-dsh-force");
-  if (!confirm("强制更新会先停止灵枢后台子进程，再按最新版本原地覆盖各 DSH profile 的副本。\n\n完成后需重启 DSH 生效。继续吗？")) return;
+  if (!await confirmDialog("强制更新会先停止灵枢后台子进程，再按最新版本原地覆盖各 DSH profile 的副本。\n\n完成后需重启 DSH 生效。继续吗？")) return;
   try {
     btn.disabled = true;
     btn.classList.add("loading");
@@ -6582,7 +6601,7 @@ $("upd-apply").addEventListener("click", async () => {
       npmWarn = "\n\n⚠ 注意：npm 版本查询暂时失败（" + esc(updLastCheck.npm_error)
         + "），将直接拉取 npm 官方包最新版本。";
     }
-    if (!confirm("确认更新灵枢本体到 " + (updLastCheck.source_version || updLastCheck.version ? "v" + (updLastCheck.source_version || updLastCheck.version) + " " : "")
+    if (!await confirmDialog("确认更新灵枢本体到 " + (updLastCheck.source_version || updLastCheck.version ? "v" + (updLastCheck.source_version || updLastCheck.version) + " " : "")
                  + "？\n\n方式：" + kindTxt + targetTxt + npmWarn
                  + "\n\n（更新采用原子化部署：先备份再替换，失败自动回滚，记忆数据不受影响）")) return;
     btn.disabled = true;
@@ -6601,7 +6620,7 @@ $("upd-apply").addEventListener("click", async () => {
     } catch (netErr) {
       // 网络层失败（超时/断连）：给一次自动重试的机会——远程源拉取对匿名风控
       // 很敏感，偶发抖动重试常能过。成功后端是原子替换，重试不会装到一半。
-      if (!confirm("更新请求失败：" + (netErr.message || "网络错误") +
+      if (!await confirmDialog("更新请求失败：" + (netErr.message || "网络错误") +
                    "\n\n可能是网络抖动或匿名限流。要自动重试一次吗？（点取消放弃本次更新）")) throw netErr;
       btn.textContent = "重试中…";
       r = await post("/api/skill", {action: "install", name: "lingshu",
@@ -6895,9 +6914,9 @@ setTimeout(() => checkUpdate(true), 1200);
       try{ await ppost("open-folder", {which: "market"}); }catch(err){ toast(err.message, true); } return;
     }
     if (act === "scaffold"){
-      const nm = prompt("面板名（小写字母/数字/-/_，也是目录名）：");
+      const nm = await promptDialog("面板名（小写字母/数字/-/_，也是目录名）：");
       if (!nm) return;
-      const tt = prompt("展示名（面板标题）：", nm) || nm;
+      const tt = await promptDialog("展示名（面板标题）：", nm) || nm;
       btn.disabled = true;
       try{
         await api("/api/panels/scaffold", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -6916,7 +6935,7 @@ setTimeout(() => checkUpdate(true), 1200);
       return;
     }
     if (act === "delete"){
-      if (!confirm("确定删除该面板目录？此操作不可恢复。")) return;
+      if (!await confirmDialog("确定删除该面板目录？此操作不可恢复。")) return;
       try{ await ppost("delete", {name: btn.dataset.id, source: curTab()}); toast("已删除");
         curTab() === "market" ? renderMarket() : renderInstalled(); }
       catch(err){ toast(err.message, true); }
@@ -7001,7 +7020,7 @@ setTimeout(() => checkUpdate(true), 1200);
       if (ext) shotHtml = `<img src="/api/panels/cloud/shot?name=${encodeURIComponent(nm)}&ext=${encodeURIComponent(ext)}"
         style="width:100%;border-radius:8px;border:1px solid var(--line)" alt="">`;
       const p = ((cloudCfg || {}).panels || []).find(x => x.name === nm) || {};
-      alert(`【${p.title || nm}】v${p.version || "?"}\n作者：${p.author || "未署名"}\n更新：${p.updated || "?"}\n大小：${p.size ? Math.round(p.size/1024) + " KB" : "?"}\n\n${p.description || "（无描述）"}`);
+      await alertDialog(`【${p.title || nm}】v${p.version || "?"}\n作者：${p.author || "未署名"}\n更新：${p.updated || "?"}\n大小：${p.size ? Math.round(p.size/1024) + " KB" : "?"}\n\n${p.description || "（无描述）"}`);
       return;
     }
   });

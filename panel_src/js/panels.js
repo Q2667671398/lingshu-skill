@@ -215,9 +215,9 @@
       try{ await ppost("open-folder", {which: "market"}); }catch(err){ toast(err.message, true); } return;
     }
     if (act === "scaffold"){
-      const nm = prompt("面板名（小写字母/数字/-/_，也是目录名）：");
+      const nm = await promptDialog("面板名（小写字母/数字/-/_，也是目录名）：");
       if (!nm) return;
-      const tt = prompt("展示名（面板标题）：", nm) || nm;
+      const tt = await promptDialog("展示名（面板标题）：", nm) || nm;
       btn.disabled = true;
       try{
         await api("/api/panels/scaffold", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -236,7 +236,7 @@
       return;
     }
     if (act === "delete"){
-      if (!confirm("确定删除该面板目录？此操作不可恢复。")) return;
+      if (!await confirmDialog("确定删除该面板目录？此操作不可恢复。")) return;
       try{ await ppost("delete", {name: btn.dataset.id, source: curTab()}); toast("已删除");
         curTab() === "market" ? renderMarket() : renderInstalled(); }
       catch(err){ toast(err.message, true); }
@@ -321,7 +321,7 @@
       if (ext) shotHtml = `<img src="/api/panels/cloud/shot?name=${encodeURIComponent(nm)}&ext=${encodeURIComponent(ext)}"
         style="width:100%;border-radius:8px;border:1px solid var(--line)" alt="">`;
       const p = ((cloudCfg || {}).panels || []).find(x => x.name === nm) || {};
-      alert(`【${p.title || nm}】v${p.version || "?"}\n作者：${p.author || "未署名"}\n更新：${p.updated || "?"}\n大小：${p.size ? Math.round(p.size/1024) + " KB" : "?"}\n\n${p.description || "（无描述）"}`);
+      await alertDialog(`【${p.title || nm}】v${p.version || "?"}\n作者：${p.author || "未署名"}\n更新：${p.updated || "?"}\n大小：${p.size ? Math.round(p.size/1024) + " KB" : "?"}\n\n${p.description || "（无描述）"}`);
       return;
     }
   });

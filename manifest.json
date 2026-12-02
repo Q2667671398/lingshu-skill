@@ -1,24 +1,24 @@
 {
-  "version": "5.38",
+  "version": "5.39",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "0eb4c926c901e40f84409d99bb81f783807edf5e9fce054570fb7318a58330b3",
-      "size": 395130
+      "sha256": "b511667768e9e92e47b99833793cd425482fb565baf52ee0cb6f9e2472fff422",
+      "size": 395911
     },
     "README.md": {
-      "sha256": "00bfb63514bf7822cf44e3a55507172d408dd15dbf4230f17ae6ba855917f1ce",
+      "sha256": "58668b1c5dc9b29c42c2b8241fc876e23ee06b19aebbbc531a984b7f61f974e4",
       "size": 114303
     },
     "SKILL-lite.md": {
-      "sha256": "602374ba22e573c1dc96e7edb26d1b71e2fc3fc4b06dadeb38113079b798e9bf",
+      "sha256": "fcb8f53c97f2692526d1933048c6cf6220ade9487086a5432c69a03ca0304626",
       "size": 4440
     },
     "SKILL-tiny.md": {
-      "sha256": "fc5201ce748515814a0bad335b8c1bd2404fbeb4573e8640659b060534a074d1",
+      "sha256": "afc0281ce143bfb4f737adfa06cefd51dfeb6963944b1a77f3d8a3cf1a18068c",
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "d086f2bb7d3438fb7d1302dff8bca22b29d5c01c7d7c823c370efd05a946b819",
+      "sha256": "05e7ebaa6da35bdef847a7ef38b9b45034d547d989f805f7e44beccc91bc55e4",
       "size": 25366
     },
     "assets/lingshu-icon-preview.png": {
@@ -34,8 +34,8 @@
       "size": 53917
     },
     "assets/panel.html": {
-      "sha256": "fb2a3e884171da9e76ee3b80e358381771a0b13cb2fc5930370a4cc4c1ee667a",
-      "size": 417958
+      "sha256": "ae7434db8fcd9f2a86267bad99046256fe3e95a899af25c5612674434b5a3064",
+      "size": 419005
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -98,8 +98,8 @@
       "size": 23045
     },
     "docs/audit_notes/待办-20261202-面板交互与数据契约审计.md": {
-      "sha256": "6bbb12395af270ee6ba8c6770224a356bf9d2696d0edff0a9b612c77d4488d94",
-      "size": 9003
+      "sha256": "d9cb39d656e5f560456b5e62840b8a1cd89a48ad6e87b1314c0899ef5c64336f",
+      "size": 15943
     },
     "docs/audit_notes/待办模板.md": {
       "sha256": "2191137d923bfd5b981d8ce6e3759d519d1b5ee4bc9920bf5e513c4584f9c7d0",
@@ -134,15 +134,15 @@
       "size": 24000
     },
     "docs/待办-20261202-面板交互与数据契约审计.md": {
-      "sha256": "6ec6baa29824cd175ebd9132b6fe168fbfd2c677a820beac027787beb187d114",
-      "size": 8717
+      "sha256": "65e42e42bdc2dc2c54c277f45aa3345d1b6cb55186bf303325e52e678b474cd5",
+      "size": 8682
     },
     "index.js": {
       "sha256": "1c0bdee99c372a37a3c4bf5b1308d96975ec8bbbb49317aeecb00a58b9c17ecb",
       "size": 5588
     },
     "package.json": {
-      "sha256": "d8710f09f5ec416606ab250d8a5d3a88787e6551fa2e2c5e45187c8851945466",
+      "sha256": "cf618f874c938571ab4257bde74bbff463c6b950543a842923170e0fee07018e",
       "size": 1341
     },
     "scripts/anchor_retention.py": {
