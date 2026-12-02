@@ -718,35 +718,34 @@ function renderDailyCards(){
 }
 
 function renderCurrentJournal(){
-  const titleEl = $("daily-note-title");
-  const moodEl = $("daily-note-mood");
-  const bodyEl = $("daily-note-body");
-  const dateEl = $("daily-view-date");
-  const prevBtn = $("btn-daily-prev");
-  const nextBtn = $("btn-daily-next");
-  if (!titleEl || !bodyEl) return;
-
-  if (!_journalList || !_journalList.length) {
-    titleEl.textContent = "还没有落盘的日记";
-    if (moodEl) moodEl.textContent = "";
-    bodyEl.textContent = "还没有历史日记。点击右上角的「执行今日例行」，AI 将会为你写下今天的第一篇自省日记。";
-    if (dateEl) dateEl.textContent = "暂无日记";
-    if (prevBtn) prevBtn.disabled = true;
-    if (nextBtn) nextBtn.disabled = true;
-    return;
-  }
+  const pairs = [
+    { title: $("daily-note-title"), mood: $("daily-note-mood"), body: $("daily-note-body"), date: $("daily-view-date"), prev: $("btn-daily-prev"), next: $("btn-daily-next") },
+    { title: $("diary-note-title"), mood: $("diary-note-mood"), body: $("diary-note-body"), date: $("diary-view-date"), prev: $("btn-diary-prev"), next: $("btn-diary-next") }
+  ];
 
   if (_journalIdx < 0) _journalIdx = 0;
-  if (_journalIdx >= _journalList.length) _journalIdx = _journalList.length - 1;
+  if (_journalList && _journalIdx >= _journalList.length) _journalIdx = _journalList.length - 1;
 
-  const cur = _journalList[_journalIdx];
-  titleEl.textContent = cur.title || `日记 · ${cur.date || ""}`;
-  if (moodEl) moodEl.textContent = cur.mood ? `当时心境: ${cur.mood}` : "";
-  bodyEl.textContent = cur.body || "（日记内容为空）";
-  if (dateEl) dateEl.textContent = cur.date || `${_journalIdx + 1}/${_journalList.length}`;
+  const cur = (_journalList && _journalList.length) ? _journalList[_journalIdx] : null;
 
-  if (prevBtn) prevBtn.disabled = (_journalIdx >= _journalList.length - 1);
-  if (nextBtn) nextBtn.disabled = (_journalIdx <= 0);
+  pairs.forEach(p => {
+    if (!p.title || !p.body) return;
+    if (!cur) {
+      p.title.textContent = "还没有落盘的日记";
+      if (p.mood) p.mood.textContent = "";
+      p.body.textContent = "还没有历史日记。点击右上角的「执行今日例行」，AI 将会为你写下今天的第一篇自省日记。";
+      if (p.date) p.date.textContent = "暂无日记";
+      if (p.prev) p.prev.disabled = true;
+      if (p.next) p.next.disabled = true;
+    } else {
+      p.title.textContent = cur.title || `日记 · ${cur.date || ""}`;
+      if (p.mood) p.mood.textContent = cur.mood ? `当时心境: ${cur.mood}` : "";
+      p.body.textContent = cur.body || "（日记内容为空）";
+      if (p.date) p.date.textContent = cur.date || `${_journalIdx + 1}/${_journalList.length}`;
+      if (p.prev) p.prev.disabled = (_journalIdx >= _journalList.length - 1);
+      if (p.next) p.next.disabled = (_journalIdx <= 0);
+    }
+  });
 }
 
 // ARCH-01: 3D 联想图谱独立拆解至 panel_src/js/graph.js
@@ -1961,6 +1960,7 @@ function switchTab(tab){
     notes: ["笔记", "它写给自己的日记、日志与复盘"],
     skills: ["技能", "把一套做法固化成可复用的能力"],
     emotion: ["心情", "七情六欲：会来、会散，也会被满足"],
+    diary: ["日记", "它写给自己的自省心流日记与心路历程"],
     graph: ["联想", "记忆之间的关联，铺成一片 3D 空间"],
     growth: ["成长", "记忆、知识、笔记、技能长成了什么"],
     dream: ["梦", "把经历压缩成长期记忆"],
@@ -1989,6 +1989,10 @@ function switchTab(tab){
   // 概览/心情/梦 三页的数据都在 overview 里（心情与六欲是按时间衰减的活数值）。
   // 以前只靠 30 秒轮询 + document.hidden 跳过，切过去可能看到最多 30 秒前的旧值。
   if (["overview", "emotion", "dream"].includes(tab)) refreshOverviewOnce();
+  if (tab === "diary") {
+    if (S.ws) renderDailyCards();
+    else loadWS().then(renderDailyCards);
+  }
   if (["knowledge", "notes", "skills", "growth"].includes(tab)) {
     if (S.ws) { renderKnowledge(); renderNotes(); renderSkills(); renderDshPlugins(); renderGrowth(); renderOnboarding(); }
     else loadWS();
@@ -2602,48 +2606,62 @@ if (btnCfg) btnCfg.addEventListener("click", async () => {
 // ---- 每日例行
 const btnDailyP = $("btn-daily-preview"), btnDailyR = $("btn-daily-run");
 const btnDailyPrev = $("btn-daily-prev"), btnDailyNext = $("btn-daily-next");
-if (btnDailyPrev) btnDailyPrev.addEventListener("click", () => {
+const btnDiaryP = $("btn-diary-preview"), btnDiaryR = $("btn-diary-run");
+const btnDiaryPrev = $("btn-diary-prev"), btnDiaryNext = $("btn-diary-next");
+
+[btnDailyPrev, btnDiaryPrev].forEach(b => b && b.addEventListener("click", () => {
   _journalIdx++;
   renderCurrentJournal();
-});
-if (btnDailyNext) btnDailyNext.addEventListener("click", () => {
+}));
+[btnDailyNext, btnDiaryNext].forEach(b => b && b.addEventListener("click", () => {
   _journalIdx--;
   renderCurrentJournal();
-});
-if (btnDailyP) btnDailyP.addEventListener("click", async () => {
+}));
+
+async function doDailyPreview(){
   try {
     const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({dry_run: true})});
     const res = r.result || {};
-    const dOut = $("daily-out");
-    if (dOut) {
-      dOut.style.display = "block";
-      dOut.textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
-    }
+    [$("daily-out"), $("diary-out")].forEach(dOut => {
+      if (dOut) {
+        dOut.style.display = "block";
+        dOut.textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
+      }
+    });
   } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
-});
-if (btnDailyR) btnDailyR.addEventListener("click", async () => {
-  const btn = btnDailyR;
-  btn.disabled = true; btn.textContent = "正在例行…";
+}
+
+async function doDailyRun(btnTrigger){
+  const btns = [btnDailyR, btnDiaryR].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; b.textContent = "正在例行…"; });
   try {
     const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})});
     const res = r.result || {};
     if (res.skipped) { toast("今天已经例行过了"); }
     else {
-      const dOut = $("daily-out");
-      if (dOut) {
-        dOut.style.display = "block";
-        dOut.textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
-      }
+      [$("daily-out"), $("diary-out")].forEach(dOut => {
+        if (dOut) {
+          dOut.style.display = "block";
+          dOut.textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
+        }
+      });
       toast("每日例行完成：日记 + 知识沉淀" + (res.dreamed ? " + 做梦" : ""));
     }
     await load(); if (S.ws) await loadWS();
     renderDailyCards();
   } catch (e) { console.error("每日例行:", e); toast(e.message, true); }
   finally {
-    btn.disabled = !!(S.ov && S.ov.readonly);   // 只读下保持禁用，正常模式恢复
-    btn.textContent = "执行今日例行";
+    btns.forEach(b => {
+      b.disabled = !!(S.ov && S.ov.readonly);
+      b.textContent = "执行今日例行";
+    });
   }
-});
+}
+
+if (btnDailyP) btnDailyP.addEventListener("click", doDailyPreview);
+if (btnDiaryP) btnDiaryP.addEventListener("click", doDailyPreview);
+if (btnDailyR) btnDailyR.addEventListener("click", () => doDailyRun(btnDailyR));
+if (btnDiaryR) btnDiaryR.addEventListener("click", () => doDailyRun(btnDiaryR));
 
 // ---- 灵枢自我总结（每 2-3 天）
 const srDays = $("selfreview-days");
@@ -3976,7 +3994,7 @@ let pollFailCount = 0;   // 后台轮询连续失败计数（离线横幅用）
 
 // 地址栏 #页签 深链：首屏数据到位后再切（renderMemoryList 依赖 S.ov，早切会渲染空列表）
 const PANEL_TAB_IDS = ["overview", "memories", "persona", "knowledge", "notes", "skills",
-                       "emotion", "graph", "growth", "dream", "logs", "diag", "store", "ext"];
+                       "emotion", "diary", "graph", "growth", "dream", "logs", "diag", "store", "ext"];
 function tabFromHash(){
   const t = (location.hash || "").slice(1);
   return PANEL_TAB_IDS.includes(t) ? t : "overview";
