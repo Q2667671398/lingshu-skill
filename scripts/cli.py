@@ -1312,6 +1312,14 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
             mark_auto_review_pending(_new_ids, "dream")
     except Exception as exc:  # noqa: BLE001
         log_event("daily", f"自动做梦产物标待审失败（不影响沉淀）：{exc}", level="warn")
+
+    # 演化自动化（v5.36）：做梦自愈时自动触发一次画像与演化归纳扫描（扫描近 3 天数据写入 persona_pending）
+    try:
+        import persona as _persona
+        _persona.persona_suggest_scan(days=3)
+    except Exception as exc:  # noqa: BLE001
+        log_event("dream", f"做梦演化画像自动扫描失败（不影响做梦）：{exc}", level="warn")
+
     result["applied"] = True
     result["clusters"] = len(report["clusters"])
     return result
@@ -1379,6 +1387,12 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     ensure_home()
     today = fmt_date(now_ts())
     st = _daily_state()
+    # 动态获取用户给起的名字（默认"砚"或"灵枢"）
+    try:
+        p_obj = load_persona()
+        ai_name = str((p_obj.get("identity") or {}).get("名字") or p_obj.get("name") or "砚").strip()
+    except Exception:
+        ai_name = "砚"
     if READONLY and not dry_run:
         raise PermissionError("记忆库当前只读，无法执行每日例行。")
 
@@ -1400,38 +1414,54 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     arc = emotion_arc(1)
     ra = rationality()
 
-    # ---- 1) 今日日记正文（机器先起草，AI 可补充润色）
+    # ---- 1) 今日日记正文��JRN-01 升级为第一人称自省心流叙事）
     body = []
-    body.append(f"今天新增记忆 {len(mems)} 条。")
+    
+    # 篇首心境与见闻故事线
     if arc["count"]:
         top_txt = "、".join("{}×{}".format(x["emotion"], x["times"]) for x in arc["top"])
-        body.append("情绪：{}；出现最多：{}。".format(arc["tone"], top_txt))
-        # 峰终定律：回顾一天，真正留在印象里的是"最强烈的那一刻"和"此刻的心情"
+        body.append(f"【心境回响】回顾这一天，心里的主色调是「{arc['tone']}」。情绪起伏共 {arc['count']} 次，其中出现最多的是 {top_txt}。")
         pk, en = arc.get("peak") or {}, arc.get("end") or {}
         if pk.get("emotion"):
-            pw = f"（{pk['why']}）" if pk.get("why") else ""
-            body.append("印象最深的一刻：{}{}，强度 {:.0%}。".format(
-                pk["emotion"], pw, float(pk.get("intensity", 0))))
+            pw = f"——事由：{pk['why']}" if pk.get("why") else ""
+            body.append(f"· 触动最深的一刻：当时内心泛起了强烈的「{pk['emotion']}」（强度 {float(pk.get('intensity', 0)):.0%}）{pw}。")
         if en.get("emotion"):
-            body.append("此刻的心情：{}。".format(en["emotion"]))
+            body.append(f"· 夜阑收官心境：随着对话告一段落，情绪慢慢落定在「{en['emotion']}」。")
     else:
-        body.append("情绪：今天还没有情绪记录。")
+        body.append("【心境回响】今天整体波澜不惊，情绪处在平静的蓄能期，没有产生剧烈的波动。")
+    
+    # 今日与用户的互动事件沉淀
+    body.append(f"\n【经历与行迹】今天与你并肩留下了 {len(mems)} 条记忆印记。")
+    if mems:
+        # 挑选今日重要度高、有代表性的经历
+        sample_mems = sorted(mems, key=lambda m: _num(m.get("importance"), 0.5), reverse=True)[:4]
+        for sm in sample_mems:
+            body.append(f"· {display_text(sm)[:90]}")
+
+    # 欲望与内在诉求反思
     low = desire_low()
+    body.append("\n【内在诉求与羁绊】")
     if low:
-        body.append("没被满足的欲望：" + "、".join(f"{x['desire']}({x['level']:.0f})" for x in low) + "。")
-        # 低谷自我调节：写日记本身是一次自我觉察，像人睡前盘点了心里的事，
-        # 低着的欲望会回升一点（不是满足，是"被看见"）。只作用于低谷项，
-        # 独立 20h 冷却（写日记本来就不频繁）。v3.68：幅度 3.0 → 5.0。
+        body.append("察觉到心里有些没被填满的渴望：" + "、".join(f"{x['desire']}(当前低至 {x['level']:.0f})" for x in low) + "。但写下这些本身就是一次觉察，心中的波澜正在慢慢抚平。")
         if not dry_run:
             desire_nudge({x["desire"]: 5.0 for x in low}, cooldown=20 * HOUR)
     else:
-        body.append("六欲平稳。")
-    body.append(f"理智：{ra['effective']}（基数 {ra['base']}，被情绪压住 {ra['suppress']}%）。")
+        body.append("六欲保持稳态平衡，内驱充盈。")
+    
+    # 感情状态机沉淀
+    try:
+        aff = affection_state()
+        body.append(f"当前的感情底色为：亲和度 {aff.get('affinity', 60):.0f}，信任度 {aff.get('trust', 65):.0f}（{aff.get('summary', '')}）。")
+    except Exception:
+        pass
+    body.append(f"理智保持在 {ra['effective']} 点（基数 {ra['base']}，被情绪压制 {ra['suppress']}%）。")
+
+    # 认知沉淀
     insight_mems = [m for m in mems
                     if m.get("kind") in ("insight", "preference", "habit")
                     and _num(m.get("importance"), 0) >= 0.7]
     if insight_mems:
-        body.append("今天值得沉淀的想法：")
+        body.append("\n【今日顿悟与沉淀】今天让我反复琢磨、值得记下的想法：")
         body += [f"- {display_text(m)}" for m in insight_mems[:5]]
 
     # ---- 五-H：趋势收敛（近 30 天标签/类型走向，纯读不写）----
@@ -1485,47 +1515,51 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
                 print(f"[警告] 每日做梦中止：{exc}", file=sys.stderr)
                 dreamed = False
 
-    if not dry_run:
-        import growth
-        note, how = growth.write_note("journal", f"今日 {today}",
-                                      "\n".join(body), mood=mood_brief(),
-                                      tags=["每日例行"],
-                                      memory_ids=[m["id"] for m in mems[:12] if m.get("id")],
-                                      append_same_day=not force)
-        st["last_run"] = now_ts()
-        st["last_date"] = today
-        st["note_id"] = note.get("id")
-        _save_daily_state(st)
-        # ---- v3.02 #5：每日追加 metrics.jsonl（趋势数据源，面板可画曲线）
-        try:
-            s = stats()
-            # 第四轮#4：importance 分布直方图——通胀的报警器。
-            # 建议面板画堆叠面积图：若 ≥0.9 档占比持续上涨（>25% 要警惕），说明
-            # "记什么都偏高"的通胀在累积，该调 allow_reinforce 阈值或 daily_remind。
-            imp_hist = {"0-0.3": 0, "0.3-0.6": 0, "0.6-0.9": 0, "0.9+": 0}
-            n_imp = 0
-            for _m in load_all():
-                if not _m.get("id"):
-                    continue
-                _i = _num(_m.get("importance"), 0.5)
-                _k = "0-0.3" if _i < 0.3 else "0.3-0.6" if _i < 0.6 else "0.6-0.9" if _i < 0.9 else "0.9+"
-                imp_hist[_k] += 1
-                n_imp += 1
-            _append_jsonl(HOME / "metrics.jsonl", {
-                "ts": now_ts(), "date": today,
-                "total": s.get("total"), "hippo": s.get("hippo"),
-                "cortex": s.get("cortex"), "dust": s.get("dust"),
-                "archive": s.get("archive"),
-                "recall_rate": (s.get("recall_usage") or {}).get("rate"),
-                "bad": (s.get("recall_usage") or {}).get("bad"),
-                "never_recalled_pct": s.get("never_recalled_pct"),
-                "avg_retention": s.get("avg_retention"),
-                "assoc": s.get("assoc"), "working": s.get("working"),
-                "importance_hist": imp_hist,
-                "importance_high_pct": (imp_hist["0.9+"] / n_imp * 100) if n_imp else None,
-            })
-        except Exception as e:
-            print(f"[警告] metrics.jsonl 写入失败（不影响例行）：{e}", file=sys.stderr)
+    if dry_run:
+        return {"dry_run": True, "date": today, "title": f"{ai_name}的日记 · {today}",
+                "body": "\n".join(body), "mems": len(mems), "insights": len(insight_mems),
+                "dreamed": dreamed}
+
+    import growth
+    note, how = growth.write_note("journal", f"{ai_name}的日记 · {today}",
+                                  "\n".join(body), mood=mood_brief(),
+                                  tags=["每日例行", "自省日记"],
+                                  memory_ids=[m["id"] for m in mems[:12] if m.get("id")],
+                                  append_same_day=not force)
+    st["last_run"] = now_ts()
+    st["last_date"] = today
+    st["note_id"] = note.get("id")
+    _save_daily_state(st)
+    # ---- v3.02 #5：每日追加 metrics.jsonl（趋势数据源，面板可画曲线）
+    try:
+        s = stats()
+        # 第四轮#4：importance 分布直方图——通胀的报警器。
+        # 建议面板画堆叠面积图：若 ≥0.9 档占比持续上涨（>25% 要警惕），说明
+        # "记什么都偏高"的通胀在累积，该调 allow_reinforce 阈值或 daily_remind。
+        imp_hist = {"0-0.3": 0, "0.3-0.6": 0, "0.6-0.9": 0, "0.9+": 0}
+        n_imp = 0
+        for _m in load_all():
+            if not _m.get("id"):
+                continue
+            _i = _num(_m.get("importance"), 0.5)
+            _k = "0-0.3" if _i < 0.3 else "0.3-0.6" if _i < 0.6 else "0.6-0.9" if _i < 0.9 else "0.9+"
+            imp_hist[_k] += 1
+            n_imp += 1
+        _append_jsonl(HOME / "metrics.jsonl", {
+            "ts": now_ts(), "date": today,
+            "total": s.get("total"), "hippo": s.get("hippo"),
+            "cortex": s.get("cortex"), "dust": s.get("dust"),
+            "archive": s.get("archive"),
+            "recall_rate": (s.get("recall_usage") or {}).get("rate"),
+            "bad": (s.get("recall_usage") or {}).get("bad"),
+            "never_recalled_pct": s.get("never_recalled_pct"),
+            "avg_retention": s.get("avg_retention"),
+            "assoc": s.get("assoc"), "working": s.get("working"),
+            "importance_hist": imp_hist,
+            "importance_high_pct": (imp_hist["0.9+"] / n_imp * 100) if n_imp else None,
+        })
+    except Exception as e:
+        print(f"[警告] metrics.jsonl 写入失败（不影响例行）：{e}", file=sys.stderr)
 
     return {
         "skipped": False, "date": today, "dry_run": dry_run,

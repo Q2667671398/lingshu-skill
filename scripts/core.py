@@ -250,6 +250,7 @@ SESSIONS_DIR = HOME / "sessions"
 WORKING_FILE = HOME / "working.jsonl"
 WORKING_CAPACITY = 9
 WORKING_TTL = 12 * HOUR
+DAILY_FILE = HOME / "daily_state.json"
 
 # 话题栈：会话里聊过的话题与权重（topics.jsonl）。
 # 拟人闲聊用：权重随轮次指数衰减、用户重提拉高、敷衍负反馈拉低，
@@ -1267,6 +1268,25 @@ def _behavior_map() -> list:
             act.append("理智在线：先权衡再说，涉及取舍给出明确的利弊。")
         elif rea <= 30:
             act.append("理智正在低谷：别做重大决定，拿不准就交给用户。")
+
+    # 模块2：独立感情向量 (A/T/C) 倾向加权（不篡改人格，只做环境语气加权）
+    try:
+        import emotion as _emo
+        aff = _emo.affection_state()
+        c = aff.get("conflict", False)
+        a = aff.get("affinity", 60.0)
+        t = aff.get("trust", 65.0)
+        if c:
+            act.append("当前处于分歧/冲突态：降低俏皮与调侃，优先理性客观，就事论事给出凭据，避免激化情绪。")
+        elif a >= 80 and t >= 75:
+            act.append("亲密与信任感深厚：减少生硬说教，多默契呼应，深度共情。")
+        elif a <= 40:
+            act.append("与用户尚有距离感：保持客气礼貌与适当距离，不过度亲昵。")
+        elif t <= 45:
+            act.append("信任感尚在磨合：给出明确证据与可验证事实，建立信任。")
+    except Exception:
+        pass
+
     return act
 
 
@@ -2204,6 +2224,22 @@ def _recompute_paths() -> None:
     """集中重算由 HOME 派生的路径，再同步给各子模块（--home 切换后必须调用）。"""
     _rebind_paths()
     _sync_state()
+
+
+# ---------------------------------------------------------------- daily 状态支撑（AUD-02 下沉）
+
+def _daily_state() -> dict:
+    """读取 daily 运行状态；直接 import memory 或 core 均可用。"""
+    if DAILY_FILE.exists():
+        d = _slurp_json(DAILY_FILE)
+        if isinstance(d, dict):
+            return d
+    return {"last_run": 0, "last_date": ""}
+
+
+def _save_daily_state(st: dict) -> None:
+    """保存 daily 运行状态。"""
+    atomic_json(DAILY_FILE, st)
 
 
 # ---------------------------------------------------------------- 只读回放支撑（候选5）

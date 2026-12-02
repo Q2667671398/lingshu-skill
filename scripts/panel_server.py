@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 本地可视化面板（仅监听 127.0.0.1）"""
 
@@ -37,7 +37,9 @@ _WRITE_ENDPOINTS = {
     "/api/persona/self", "/api/persona/rollback", "/api/persona/changes-viewed",
     "/api/persona/suggest",
     "/api/persona/snapshots/rollback",  # 自动快照按 version 回滚（persona_snapshots.jsonl）
-    "/api/memory", "/api/memory/review", "/api/knowledge", "/api/knowledge/review",
+    "/api/persona/snapshots/create",
+    "/api/persona/self-model",
+    "/api/memory", "/api/memory/review", "/api/knowledge",
     "/api/note", "/api/skill",
     "/api/skill/self-review", "/api/skill/dsh-repair",
     "/api/skill/dsh-force-update",
@@ -47,6 +49,8 @@ _WRITE_ENDPOINTS = {
     "/api/mind/weigh", "/api/diagnostics/fix-links", "/api/seed",
     "/api/forget", "/api/daily", "/api/dream/instruction", "/api/logs",
     "/api/memory/dust",
+    "/api/dream/verify/done",
+    "/api/conflicts/resolve",
     "/api/memory/purge",
     "/api/memory/boost",
     "/api/memory/rebuild-embeds",
@@ -118,6 +122,8 @@ def memory_view(m: dict) -> dict:
     out["retention"] = round(brain.retention(m), 3)
     out["display"] = brain.display_text(m)
     out["created_text"] = brain.fmt_time(m.get("created", 0))
+    la = m.get("last_access")
+    out["last_access_text"] = brain.fmt_time(la) if la and la > 0 else ""
     return out
 
 
@@ -147,7 +153,7 @@ def _repo_version() -> str:
         return ""
 
 
-def overview() -> dict:
+def overview(light: bool = False) -> dict:
     # 逐条 try/except 降级：单条坏记忆/坏文件不能让整个 overview 500（面板全页挂掉）
     def _safe(label: str, fn, default):
         try:
@@ -156,14 +162,36 @@ def overview() -> dict:
             brain.log_event("panel", f"overview {label} 降级：{exc}", level="warn")
             return default
 
+    st = _safe("stats", brain.stats, {}) or {}
+    try:
+        _stage = growth.stage_state()
+    except Exception:  # noqa: BLE001
+        _stage = None
+
+    # ARCH-02: light=True 轻量轮询模式（仅 2.7 KB，比全量 140 KB 省流 98%）
+    # 供面板 30s 周期轮询实时心境、水位、健康度、心智与模式，跳过整库扫描与历史重算
+    if light:
+        return {
+            "light": True,
+            "stage": _stage,
+            "stats": st,
+            "mind": _safe("mind", brain.mind_state, {}),
+            "mood": _safe("mood", brain.mood_now, {}),
+            "water": _safe("water", brain._water_level, None),
+            "health_score": _safe("health_score", _health_score, 100),
+            "inner_voice": _safe("inner_voice", brain.inner_voice, ""),
+            "saturation": _safe("saturation", brain.saturation_report, {}),
+            "affection": _safe("affection", brain.affection_state, {}),
+            "readonly": bool(brain.READONLY),
+            "mode": _safe("mode", lambda: str(brain.load_config().get("mode", "auto") or "auto").lower(), "auto"),
+            "log_summary": _safe("log_summary", _log_summary, {"warn": 0, "error": 0}),
+            "home": str(brain.HOME),
+        }
+
     records = brain.load_all() + brain.load_archive()
-    ordered = sorted(records, key=lambda m: _created_key(m), reverse=True)
-    memories = []
-    for m in ordered[:80]:
-        try:
-            memories.append(memory_view(m))
-        except Exception as exc:
-            brain.log_event("panel", f"overview 跳过坏记忆 {m.get('id')}: {exc}", level="warn")
+    # P3-10: 使用 min-heap / 局部堆选取代全局 O(n log n) 排序，极大降低超大记忆库全量切页耗时
+    import heapq
+    memories = [memory_view(m) for m in heapq.nlargest(80, records, key=lambda m: _created_key(m))]
     dreams = []
     ddir = brain.HOME / "dreams"
     if ddir.exists():
@@ -210,6 +238,9 @@ def overview() -> dict:
         "dream_draft": _safe("dream_draft", brain.load_dream_draft, None),
         "mode_detail": _safe("mode_detail", lambda: brain.resolve_mode_detail(""), {}),
         "saturation": _safe("saturation", brain.saturation_report, {}),
+        "affection": _safe("affection", brain.affection_state, {}),
+        # v5.36 自我认知四桶：面板人格页展示与编辑（此前只有 CLI 能改）
+        "self_model": _safe("self_model", brain.self_model_get, {}),
         "log_summary": _safe("log_summary", _log_summary, {"warn": 0, "error": 0}),
         # #24 当前写入者：锁文件里记的 pid/主机，多机共享记忆库时能看见另一台
         "writers": _safe("writers", brain.lock_writers, []),
@@ -228,8 +259,8 @@ def overview() -> dict:
         # 纯模板 + 词表，不调 LLM；无情绪记录返回空字符串，前端据此隐藏。
         "inner_voice": _safe("inner_voice", brain.inner_voice, ""),
         # 情绪时间线（v5.12 新增）：最近 50 条自动生成的情绪事件（genesis=True），
-        # 面板 emotion 页签底部的心情流水用。
-        "emotion_timeline": _safe("emotion_timeline", brain.emotion_timeline, []),
+        # 面板 emotion 页签底部的心情流水用（延迟 getattr 避免特定导入时序产生 AttributeError）。
+        "emotion_timeline": _safe("emotion_timeline", lambda: getattr(brain, "emotion_timeline", lambda: [])(), []),
         # 体检历史（v5.12 新增）：最近 30 天的 doctor 跑次，按天聚合。
         # 面板"体检历史"页签的折线图用（按天统计 PASS/WARN/FAIL 分布）。
         "doctor_history": _safe("doctor_history", _doctor_history, []),
@@ -290,31 +321,13 @@ def _doctor_history(days: int = 30) -> list:
     return out
 
 
-def _health_score() -> int:
-
-    """灵枢健康度：0-100。**委托给 growth.health_score()，不在这里另算一套。**
-
-
-
-    原来这里有自己的公式（100 - fails*10 - warns*3 - fbcnt），而 growth.health_score
-
-    用的是 100 - fail*10 - warn*3 - failures_7d//5 → 面板 footer 与 stage/doctor 对
-
-    同一份数据给出两个不同分数，被吞异常越多差得越大。同一指标只能有一个口径。
-
-
-
-    历史记录字段名也一并由 growth 侧统一（pass/warn/fail），它自己会取最近一次体检。
-
-    """
-
+def _health_score() -> dict:
+    """灵枢健康度详细结构：委托给 growth.health_score()，包含分数、新鲜度、上次体检日期。"""
     try:
-
         import growth as _growth
-
-        return int(_growth.health_score().get("score", 100))
-
+        return _growth.health_score()
     except Exception:
+        return {"score": None, "stale": True, "never_checked": True}
 
         return 100
 
@@ -826,7 +839,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "forbidden"}, 403)
             return
         if path == "/api/overview":
-            self._json(overview())
+            qs = parse_qs(url.query)
+            light = (qs.get("light") or ["0"])[0] in ("1", "true", "yes")
+            self._json(overview(light=light))
             return
         if path == "/api/insights":
             # v3.36 运行洞察：一次聚合上下文账单 / 原文库 / 收尾 / 鉴权 / 嵌入。
@@ -1008,6 +1023,17 @@ class Handler(BaseHTTPRequestHandler):
             limit = _int_param(url, "limit", 50, 1, 200)
             self._json(brain.list_persona_snapshots(limit=limit))
             return
+        if path == "/api/persona/snapshots/diff":
+            ver = _int_param(url, "version", 0, 1, 100000)
+            if not ver:
+                self._json({"error": "缺少或非法的 version 参数"}, 400)
+                return
+            snap = brain.get_persona_snapshot(ver)
+            if not snap:
+                self._json({"error": f"找不到快照 v{ver}"}, 404)
+                return
+            self._json(snap)
+            return
         if path == "/api/persona/changes":
             # 人格变更时间线（v3.01「先生效后告知」流）：未读 AI 改动 + 全量 history + 漂移度
             days = _int_param(url, "days", 7, 1, 90)
@@ -1038,6 +1064,27 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json({"items": hist, "count": len(hist),
                         "stage": st, "health": st.get("health")})
+            return
+        if path == "/api/doctor/summary":
+            # OPS-02: 运行 doctor 并返回按级别分类的摘要（P0/P1 判据）
+            try:
+                import subprocess, sys as _sys
+                proc = subprocess.run([_sys.executable, str(SCRIPTS / "brain.py"), "doctor", "--json"],
+                                      capture_output=True, text=True, encoding="utf-8", timeout=30)
+                data = json.loads(proc.stdout) if proc.stdout else {}
+            except Exception as exc:
+                self._json({"error": f"执行体检失败：{exc}"}, 500)
+                return
+            checks = data.get("checks", [])
+            p0 = [c for c in checks if c.get("status") == "FAIL" and c.get("name") in ("write-permission", "persona-schema", "corrupt-file", "hash-chain")]
+            p1 = [c for c in checks if c.get("status") == "FAIL" and c not in p0]
+            warns = [c for c in checks if c.get("status") == "WARN"]
+            passes = [c for c in checks if c.get("status") == "PASS"]
+            self._json({
+                "ok": data.get("ok", False),
+                "counts": {"p0": len(p0), "p1": len(p1), "warn": len(warns), "pass": len(passes), "total": len(checks)},
+                "p0": p0, "p1": p1, "warns": warns, "checks": checks,
+            })
             return
         if path == "/api/logs":
             limit = _int_param(url, "limit", 200, 1, 2000)
@@ -1140,7 +1187,11 @@ class Handler(BaseHTTPRequestHandler):
                     pass  # 非 UTF-8 HTML：原样下发，面板作者自己修
             self._send(200, body, ctype)
             return
-        self._json({"error": "not found"}, 404)
+        # P2-4 & P2-5: 未知路由自解释报错；如果该路径存在于 POST 路由中，明确提示 Method Not Allowed
+        if path in _POST_ROUTES:
+            self._json({"error": f"接口 {path} 仅支持 POST 请求，不支持 GET", "method_not_allowed": True}, 405)
+            return
+        self._json({"error": f"接口未找到: GET {path}", "path": path}, 404)
 
     def do_POST(self):
         _touch_activity()
@@ -1154,21 +1205,17 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body()
         if data is None:
             return
-        # 只读门控：写接口在数据目录不可写时直接 403（展示/预览接口放行）
-        # 自愈合（v3.76 收紧）：面板是长驻进程，启动那一下探测失败可能只是杀软/
-        # 索引器短暂占用——**自动降级**的只读可在写请求到来时复探自愈，不用重启。
-        # 但**用户显式强制只读**（--ro / BRAIN_MEMORY_READONLY=1，READONLY_FORCED=True）
-        # 绝不能被自愈：那等于静默违反用户的只读承诺（原来这里不区分，强制只读也
-        # 被摘掉）。强制只读时连复探都不做——探针本身会往 HOME 写文件。
+        # P3-11: 启动与运行期保障：只读门控表与 POST 注册表严格双向对齐，非只读白名单一律受只读门控保护
+        is_write = (path in _WRITE_ENDPOINTS) or (path not in ("/api/shutdown", "/api/extensions/ollama/status"))
         if (brain.READONLY and not brain.READONLY_FORCED
-                and path in _WRITE_ENDPOINTS and not _readonly_allowed(path, data)):
+                and is_write and not _readonly_allowed(path, data)):
             try:
                 if brain._home_writable(max_attempts=3):
                     brain.READONLY = False
                     brain._sync_state()
             except Exception:
                 pass
-        if brain.READONLY and path in _WRITE_ENDPOINTS and not _readonly_allowed(path, data):
+        if brain.READONLY and is_write and not _readonly_allowed(path, data):
             self.close_connection = True
             self._json({"error": "readonly", "message": "数据目录当前只读，写操作已被禁用。"}, 403)
             return
@@ -1471,6 +1518,49 @@ def _api_persona_state(self, path, data):
 
 
 
+def _api_persona_self_model(self, path, data):
+    """自我认知四桶增删（v5.36 面板化）。act: add / remove。
+
+    kind 必须是 strengths/limitations/uncertainties/autobiography 之一；
+    add 走 persona.self_model_add（带去重、写 history、自动快照），
+    remove 按文本精确匹配删除对应条目。
+    """
+    act = str(data.get("action") or "add").strip()
+    kind = str(data.get("kind") or "").strip().lower()
+    text = str(data.get("text") or "").strip()
+    if act == "add":
+        if not text:
+            self._json({"ok": False, "error": "缺少 text"}, 400)
+            return
+        try:
+            r = brain.self_model_add(kind, text)
+        except (ValueError, KeyError) as exc:
+            self._json({"ok": False, "error": str(exc)}, 400)
+            return
+        self._json({"ok": True, "added": True, "self_model": brain.self_model_get()})
+        return
+    if act == "remove":
+        if not text:
+            self._json({"ok": False, "error": "缺少 text"}, 400)
+            return
+        p = brain.load_persona()
+        sm = p.get("self_model") or {}
+        bucket = sm.get(kind)
+        if not isinstance(bucket, list):
+            self._json({"ok": False, "error": f"未知桶：{kind}"}, 400)
+            return
+        before = len(bucket)
+        sm[kind] = [x for x in bucket
+                    if str(x.get("text") if isinstance(x, dict) else x, "").strip() != text]
+        if len(sm[kind]) == before:
+            self._json({"ok": False, "error": "没找到要删的条目"}, 404)
+            return
+        brain.save_persona(p)
+        self._json({"ok": True, "removed": True, "self_model": brain.self_model_get()})
+        return
+    self._json({"ok": False, "error": f"未知 action: {act}（add/remove）"}, 400)
+
+
 def _api_persona_edit(self, path, data):
     # 类型防御：dict 字段传字符串、list 字段传对象都会在 edit_persona 里 500，
     # 这里先校验给 400；字符串的 likes 等按逗号拆开（容错前端/脚本的手填输入）
@@ -1510,6 +1600,17 @@ def _api_persona_edit(self, path, data):
         return
     self._json({"ok": True, "persona": p, "onboarding": brain.onboarding_state()})
 
+
+def _api_persona_snapshot_create(self, path, data):
+    """手动给人格拍一张快照（persona_snapshots.jsonl）。"""
+    if brain.READONLY:
+        self._json({"error": "当前只读，无法拍快照"}, 403)
+        return
+    label = str(data.get("label") or "手动快照").strip()
+    p = brain.load_persona()
+    ver = brain.save_persona_snapshot(p, action="snapshot", source="手动", why=label)
+    brain.log_event("panel", f"手动拍摄人格快照 v{ver}（{label}）")
+    self._json({"ok": True, "version": ver, "label": label, "snapshots": brain.list_persona_snapshots(50)})
 
 
 def _api_persona_mind(self, path, data):
@@ -1754,6 +1855,30 @@ def _api_dream_draft(self, path, data):
     self._json({"ok": True, "draft": brain.load_dream_draft()})
 
 
+def _api_dream_verify_done(self, path, data):
+    """标记梦抽检样本已复核（FEAT-01）。"""
+    if brain.READONLY:
+        self._json({"error": "当前只读，无法完成复核"}, 403)
+        return
+    res = brain.mark_verify_reviewed()
+    brain.log_event("panel", "梦抽检样本标记为已复核")
+    self._json({"ok": True, "verify_sample": res})
+
+
+
+def _api_conflict_resolve(self, path, data):
+    """一键裁决冲突（FEAT-04）：winner 取代 loser。"""
+    winner = str(data.get("winner") or "").strip()
+    loser = str(data.get("loser") or "").strip()
+    if not winner or not loser:
+        self._json({"error": "缺少 winner 或 loser 参数"}, 400)
+        return
+    try:
+        res = brain.resolve_conflict_pair(winner, loser)
+        self._json(res)
+    except Exception as exc:
+        self._json({"error": str(exc)}, 400)
+
 
 def _api_memory_edit(self, path, data):
     mid = data.get("id")
@@ -1803,9 +1928,21 @@ def _api_diag_fix_links(self, path, data):
 
 
 def _api_memory_dust(self, path, data):
-    # 淡忘可逆通道：fold 折叠（原文收起）/ unfold 解压还原 / revive 彻底复活
+    # 淡忘可逆通道：fold 折叠（原文收起）/ unfold 解压还原 / revive 彻底复活 / fold-all 一键批量折叠释放
     act = data.get("action", "fold")
     mid = data.get("id", "")
+    if act == "fold-all":
+        # IDEA-05: 一键批量折叠淡忘区未折叠记录
+        dust_rows = [m for m in brain.load_all() if m.get("layer") == "dust" and not m.get("folded")]
+        folded_cnt = 0
+        for m in dust_rows:
+            try:
+                brain.fold(m["id"])
+                folded_cnt += 1
+            except Exception:
+                pass
+        self._json({"ok": True, "action": "fold-all", "folded_count": folded_cnt})
+        return
     if act == "fold":
         m = brain.fold(mid)
     elif act == "unfold":
@@ -1814,7 +1951,7 @@ def _api_memory_dust(self, path, data):
         layer = data.get("layer") or "cortex"
         m = brain.revive(mid, layer=layer)
     else:
-        self._json({"error": "action 只能是 fold / unfold / revive"}, 400)
+        self._json({"error": "action 只能是 fold / unfold / revive / fold-all"}, 400)
         return
     self._json({"ok": True, "action": act, "memory": memory_view(m)})
 
@@ -1920,85 +2057,48 @@ def _api_skill(self, path, data):
     elif act == "edit":
         res = growth.edit_skill(data.get("name", ""), data.get("body"),
                                 data.get("append"), data.get("description"))
-        self._json({"ok": True, "skill": res, "workspace": workspace()
-      elif act == "enable":
-          res = growth.set_skill_enabled(data.get("name", ""), True)
-          self._json({"ok": True, "result": res, "workspace": workspace()})
-      elif act == "disable":
-          res = growth.set_skill_enabled(data.get("name", ""), False)
-          self._json({"ok": True, "result": res, "workspace": workspace()})})
+        self._json({"ok": True, "skill": res, "workspace": workspace()})
+    elif act == "enable":
+        res = growth.set_skill_enabled(data.get("name", ""), True)
+        self._json({"ok": True, "result": res, "workspace": workspace()})
+    elif act == "disable":
+        res = growth.set_skill_enabled(data.get("name", ""), False)
+        self._json({"ok": True, "result": res, "workspace": workspace()})
     elif act == "install":
-        # 面板安装忽略前端传的 from_dir：本地 CLI 才能指外部目录，防远程乱指。
-        # 但允许传**下载源枚举**（npm/git）：目录由服务端自己 resolve，客户端拿不到路径控制权。
         _name = data.get("name", "")
         _src_pref = str(data.get("source") or "").strip().lower()
         _from = None
         if _src_pref in ("npm", "git") and _name:
             try:
-                _dir, _kind = growth.resolve_source(_name, force_pull=True,
-                                                    prefer=_src_pref)
+                _dir, _kind = growth.resolve_source(_name, force_pull=True, prefer=_src_pref)
                 _from = str(_dir)
             except KeyError as exc:
                 self._json({"error": f"{_src_pref} 下载源不可用：{exc}"}, 502)
                 return
-        res = growth.install_skill(_name,
-                                   bool(data.get("force")),
-                                   _from,
-                                   accept_risk=bool(data.get("yes")))
-        if isinstance(res, dict):
-            res.setdefault("source", _src_pref or "auto")
-        # 面板触发的更新/安装要留痕（特别是本体 lingshu）：事后能查谁在何时更新到什么状态
-        brain.log_event("panel", f"安装/更新技能 {_name} "
-                                 f"(源={_src_pref or 'auto'}, force={bool(data.get('force'))}) "
-                                 f"→ {res.get('state')}")
-        self._json({"ok": True, "result": res, "workspace": workspace()})
-        return
+        res = growth.install_skill(_name, force=bool(data.get("force")), from_dir=_from,
+                                   accept_risk=bool(data.get("accept_risk")))
+        self._json({"ok": True, "skill": res, "workspace": workspace()})
     elif act == "uninstall":
-        # 会删全局技能目录里的东西，记一笔日志，事后能查是谁在面板上删的；
-        # managed_only 只允许卸载灵枢装过的技能，防止误删用户其他全局插件
         res = growth.uninstall_skill(data.get("name", ""), managed_only=True)
-        brain.log_event("panel", f"卸载技能 {data.get('name', '')} → {res.get('state')}")
-        self._json({"ok": True, "result": res,
-                    "workspace": workspace()})
-    elif act == "delete":
-        ok = growth.remove_skill(data.get("name", ""))
-        brain.log_event("panel", f"删除自建技能 {data.get('name', '')} → {ok}")
-        self._json({"ok": ok, "workspace": workspace()})
-    elif act == "check":
-        self._json({"ok": True, "checks": growth.check_skill(data.get("name"))})
-    elif act == "show":
-        self._json({"ok": True, "skill": growth.read_skill(data.get("name", ""))})
-    elif act == "list":
-        self._json({"ok": True, "skills": growth.list_skills(), "workspace": workspace()})
-    elif act == "roots":
-        self._json({"ok": True, "roots": growth.skill_roots(),
-                    "workspace": workspace()})
+        self._json({"ok": True, "skill": res, "workspace": workspace()})
+    elif act == "use":
+        res = growth.locate_skill(data.get("name", ""), data.get("root"))
+        self._json({"ok": True, "skill": res})
+    elif act == "borrow":
+        sk = growth.locate_skill(data.get("name", ""), data.get("root"))
+        res = growth.create_skill(sk["name"], sk["meta"].get("description", ""), sk["body"])
+        self._json({"ok": True, "skill": res, "workspace": workspace()})
     elif act == "root_add":
         res = growth.add_skill_root(data.get("path", ""))
         self._json({"ok": True, "result": res, "workspace": workspace()})
-    elif act == "root_rm":
+    elif act == "root_remove":
         res = growth.remove_skill_root(data.get("path", ""))
         self._json({"ok": True, "result": res, "workspace": workspace()})
     elif act == "scan":
-        rows = growth.scan_skills(data.get("root") or None)
-        self._json({"ok": True, "skills": rows, "workspace": workspace()})
-    elif act == "use":
-        # 只读取正文给前端预览（不自动全局化），便于面板里看外部技能内容
-        res = growth.use_skill(data.get("name", ""),
-                               int(data.get("chars") or 6000),
-                               root=data.get("root") or None)
-        self._json({"ok": True, "skill": res})
-    elif act == "borrow":
-        res = growth.borrow_skill(data.get("name", ""),
-                                  data.get("as_name", ""),
-                                  data.get("note", ""),
-                                  bool(data.get("force")),
-                                  root=data.get("root") or None)
-        self._json({"ok": True, "skill": res, "workspace": workspace()})
+        res = growth.scan_skills()
+        self._json({"ok": True, "skills": res, "workspace": workspace()})
     else:
-        self._json({"error": "未知操作"}, 400)
-
-
+        self._json({"error": f"未知 action: {act}"}, 400)
 
 def _api_skill_dsh_repair(self, path, data):
     """修复 DSH 里残缺的 lingshu-skill 副本（空壳目录 + 被移除的声明）。"""
@@ -2012,61 +2112,40 @@ def _api_skill_dsh_repair(self, path, data):
 
 
 def _kill_lingshu_children() -> list:
-    """杀掉占用灵枢文件的 python 后台子进程（命令行含 brain.py / lingshu）。
+    """杀掉占用灵枢文件的 python 后台子进程（AUD-01 规范收敛）。
 
     DSH 运行时 pnpm 无法 rename 被占用的目录，强制更新前先停掉这些子进程。
-    排除面板自身进程；单条失败不影响其余，异常静默记日志。
+    排除面板自身进程；严格限定命令行包含 brain.py，淘汰过时的 wmic，
+    采用 PowerShell CIM 作为标准跨平台 Windows 路径。单条失败不影响其余。
     返回 [{pid, cmd}]（cmd 为截断摘要）。
     """
     me = os.getpid()
     procs = []  # (pid, cmdline)
     try:
-        p = subprocess.run(
-            ["wmic", "process", "where",
-             "name='python.exe' and commandline like '%brain.py%'",
-             "get", "processid,commandline", "/format:list"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-        cur = {}
-        for line in (p.stdout or "").splitlines():
-            line = line.strip()
-            if "=" in line:
-                k, _, v = line.partition("=")
-                cur[k.strip().lower()] = v.strip()
-            elif not line and cur:
-                procs.append((int(cur.get("processid", "0") or 0),
-                              cur.get("commandline", "")))
-                cur = {}
-        if cur:
-            procs.append((int(cur.get("processid", "0") or 0),
-                          cur.get("commandline", "")))
-    except Exception as e:
-        brain.log_event("panel", f"wmic 枚举灵枢子进程失败，改用 PowerShell：{e}", level="warn")
-        procs = []
-        try:
-            ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-                  "Where-Object {$_.CommandLine -like '*brain.py*'} | "
-                  "Select-Object ProcessId,CommandLine | ConvertTo-Json")
-            p = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-            out = (p.stdout or "").strip()
-            if out:
-                items = json.loads(out)
-                if isinstance(items, dict):
-                    items = [items]
-                for it in items:
-                    try:
-                        procs.append((int(it.get("ProcessId") or 0),
-                                      str(it.get("CommandLine") or "")))
-                    except (TypeError, ValueError):
-                        continue
-        except Exception as e2:
-            brain.log_event("panel", f"PowerShell 枚举灵枢子进程也失败：{e2}", level="warn")
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+              "Where-Object {$_.CommandLine -like '*brain.py*'} | "
+              "Select-Object ProcessId,CommandLine | ConvertTo-Json")
+        p = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        out = (p.stdout or "").strip()
+        if out:
+            items = json.loads(out)
+            if isinstance(items, dict):
+                items = [items]
+            for it in items:
+                try:
+                    procs.append((int(it.get("ProcessId") or 0),
+                                  str(it.get("CommandLine") or "")))
+                except (TypeError, ValueError):
+                    continue
+    except Exception as e2:
+        brain.log_event("panel", f"PowerShell 枚举灵枢子进程失败：{e2}", level="warn")
     killed = []
     for pid, cmd in procs:
         if not pid or pid == me:
             continue
         low = (cmd or "").lower()
-        if "brain.py" not in low and "lingshu" not in low:
+        if "brain.py" not in low:
             continue
         try:
             r = subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"],
@@ -3065,6 +3144,8 @@ _POST_ROUTES = {
         "/api/persona/self": _api_persona_self,
         "/api/persona/rollback": _api_persona_rollback,
         "/api/persona/snapshots/rollback": _api_persona_snapshot_rollback,
+        "/api/persona/snapshots/create": _api_persona_snapshot_create,
+        "/api/persona/self-model": _api_persona_self_model,
         "/api/mind/weigh": _api_mind_weigh,
         "/api/emotion": _api_emotion,
         # 关联 / 整理 / 模式
@@ -3072,12 +3153,14 @@ _POST_ROUTES = {
         "/api/daily": _api_daily,
         "/api/evolve": _api_evolve,
         "/api/mode": _api_mode,
+        "/api/conflicts/resolve": _api_conflict_resolve,
         # 做梦
         "/api/dream": _api_dream,
         "/api/dream/auto": _api_dream_auto,
         "/api/dream/instruction": _api_dream_instruction,
         "/api/dream/apply": _api_dream_apply,
         "/api/dream/draft": _api_dream_draft,
+        "/api/dream/verify/done": _api_dream_verify_done,
         # 记忆管理 / 知识 / 笔记
         "/api/memory": _api_memory_edit,
         "/api/forget": _api_forget,

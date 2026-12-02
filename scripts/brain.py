@@ -27,7 +27,7 @@ _MODULES = (core, memory, emotion, persona, dream, cli)
 # 登记进 _SYNC_TARGETS，让 _sync_state() 把状态同步过去（注意只登记进同步表，
 # 不进 _MODULES：它们的命名空间不该参与双向合并）。
 _EXTRA_SYNC = []
-for _name in ("mem_lesson", "mem_score", "mem_topic", "mem_dialogue", "mem_search", "cli"):
+for _name in ("mem_lesson", "mem_score", "mem_topic", "mem_dialogue"):
     _m = sys.modules.get(_name)
     if _m is not None:
         _EXTRA_SYNC.append(_m)

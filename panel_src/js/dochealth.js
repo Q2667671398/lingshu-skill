@@ -23,7 +23,50 @@
       seg(p, "ok")}${seg(w, "wn")}${seg(f, "bd")}</span>`;
   }
 
+  const summaryBox = () => document.getElementById("dochealth-summary-box");
+
+  async function loadSummary() {
+    const sEl = summaryBox();
+    if (!sEl) return;
+    sEl.innerHTML = `<div class="sub">正在执行快速分级诊断…</div>`;
+    try {
+      const res = await fetch("/api/doctor/summary", { cache: "no-store" });
+      const data = await res.json();
+      if (!data || !data.counts) {
+        sEl.innerHTML = `<div class="sub">体检摘要获取失败</div>`;
+        return;
+      }
+      const c = data.counts;
+      const p0Color = c.p0 > 0 ? "var(--red)" : "inherit";
+      const p1Color = c.p1 > 0 ? "var(--amber)" : "inherit";
+      
+      let p0List = (data.p0 || []).map(x => `<li style="color:var(--red)"><b style="background:rgba(230,100,80,.18);padding:1px 5px;border-radius:4px">P0 阻断</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+      let p1List = (data.p1 || []).map(x => `<li style="color:var(--amber)"><b style="background:rgba(217,164,65,.18);padding:1px 5px;border-radius:4px">P1 退化</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+      let warnList = (data.warns || []).map(x => `<li style="opacity:.8"><b style="background:rgba(200,200,200,.14);padding:1px 5px;border-radius:4px">WARN</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+
+      sEl.innerHTML = `
+        <div class="row" style="gap:12px;margin-bottom:8px;padding:8px 12px;background:var(--surface2);border-radius:8px">
+          <div><span class="sub">P0 (致命中断): </span><b style="color:${p0Color}">${c.p0}</b></div>
+          <div><span class="sub">P1 (功能受损/漂移): </span><b style="color:${p1Color}">${c.p1}</b></div>
+          <div><span class="sub">WARN: </span><b>${c.warn}</b></div>
+          <div><span class="sub">PASS: </span><b style="color:var(--teal-text)">${c.pass} / ${c.total}</b></div>
+        </div>
+        ${(c.p0 > 0 || c.p1 > 0) ? `
+          <ul style="margin:8px 0 0 16px;padding:0;font-size:12.5px">${p0List}${p1List}</ul>
+        ` : `<div class="sub" style="color:var(--teal-text)">✔ 无 P0/P1 严重故障，系统核心运转正常。</div>`}
+        ${c.warn > 0 ? `
+          <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">展开 ${c.warn} 项普通 WARN 预警项</summary>
+            <ul style="margin:6px 0 0 16px;padding:0;font-size:12px">${warnList}</ul>
+          </details>
+        ` : ""}
+      `;
+    } catch (e) {
+      sEl.innerHTML = `<div class="sub">诊断失败: ${esc(e.message)}</div>`;
+    }
+  }
+
   async function load() {
+    loadSummary();
     const el = body();
     if (!el) return;
     try {
@@ -63,6 +106,10 @@
   }
 
   document.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "dochealth-btn-rescan") {
+      load();
+      return;
+    }
     const b = e.target && e.target.closest && e.target.closest('[data-tab="dochealth"]');
     if (!b) return;
     // 切 tab 的实际动作在 core.js 里同步完成，这里让出一次事件循环再渲染

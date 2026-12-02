@@ -25,7 +25,7 @@ import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { clearContextPressure, sampleContextPressure } from './context-pressure.js'
+import { sampleContextPressure } from './context-pressure.js'
 import { applyFolds } from './context-fold.js'
 
 // 刻意零外部依赖：不 import @deepseek-ai/schemastery。原因——link: 安装时模块
@@ -339,10 +339,11 @@ export function apply(ctx, config) {
       if (source !== 'startup' && source !== 'resume') return
       if (source === 'resume' && !cfg.injectResume) return
       if (pending.has(agent)) return
-      // P9 #57：全新会话先清掉上个会话留下的水位样本——否则首轮注入会把
-      // 上个会话的"水位 90%"标成"本会话实测"，误导 AI 在空会话里做梦/封存。
-      // resume 不清：同一会话续聊，样本仍属本会话，清掉反而丢有效值。
-      if (source === 'startup') clearContextPressure()
+      // P9 #57 + v5.36：startup 时先试采一次 tokenMeter。
+      // v5.37 改：不再清空旧样本。原因：新会话首轮 tokenMeter 往往还没 usage（还没发 API），
+      // 之前清空导致 Python 只能显示"未知 + 上次 47%（17.5h 前）"——用户看不到任何有用数字。
+      // 现在改成：采到了新数据就覆盖，采不到就保留旧样本；Python 侧 `_water_level()` 会按
+      // ts 判定 stale（超 4h 标"上次会话"），所以不会误报为"本会话实测"。
 
       const brainPy = await findBrainPy(cfg.brainPy, ctx)
       if (!brainPy) {
