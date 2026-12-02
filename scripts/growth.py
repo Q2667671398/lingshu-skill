@@ -2347,12 +2347,13 @@ def _update_check_live(name: str = "lingshu", force_pull: bool = False) -> dict:
     }
     if dev_npm:
         # dev 模式下 npm 查询成功就必须设这两个字段——不管 npm 版本比本地新还是旧。
-        # 之前只在 npm 真更新（outdated=True）或 npm 查失败时才设，导致 npm 版本
-        # 落后于本地时（本地正在开发新版本、npm 还没同步）dev_repo 和 npm 字段
-        # 都丢失，前端和测试都懵。
         out["dev_repo"] = True
         out["npm"] = dev_npm
-        if out.get("outdated"):
+        _nm_v = _ver_tuple(dev_npm.get("version"))
+        # 只有当 npm 上的版本严格大于本地仓库版本（_nm_v > src_v）时，才算作来自 npm 的更新！
+        # 若本地仓库版本比 npm 还新（如本地 5.36，npm 5.33.0），更新源是本地仓库(dev)，
+        # 绝不能把 source_version 降级覆盖成 npm 上的旧版，否则会导致「v5.35 → v5.33.0」倒退更新假报警！
+        if out.get("outdated") and _nm_v is not None and src_v is not None and _nm_v > src_v:
             # 仓库 vX → npm vY：明确"能装的版本在 npm 上"，别让人以为仓库自己会变
             out["source"] = "npm"
             out["installed_version"] = out["installed_version"] or out["version"]
