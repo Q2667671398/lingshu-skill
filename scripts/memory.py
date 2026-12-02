@@ -2759,12 +2759,25 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
 
     # 沿 links 显式联想扩散一跳：命中的记忆通过 relink/裁决挂上的关联边，
     # 把直接邻居追加成"关联记忆"（linked: true），上限 5 条。
-    # linked 项会参与侧抑制（怕跟原始命中重复）、也会参与 strengthen 写回
-    # （被想起就是被想起）——但巩固倍率低于主动命中，语义是"顺带想起"。
+    # RET-01: 时序因果链路追溯（Causality Chain Trace）
+    # 当关联边或记忆显式包含 causes / leads_to / solved_by 等前因后果时，给邻居注入 causality 标记
     if result:
         direct_ids = {m["id"] for m, _, _ in result}
         linked_out, seen = [], set(direct_ids)
         id_map = full_index if (q_terms and full_index) else {m["id"]: m for m in records}
+        # 建立因果边映射
+        causal_edges = {}
+        try:
+            for ed in load_assoc():
+                rel_type = str(ed.get("rel") or ed.get("type") or "").lower()
+                if any(k in rel_type for k in ("cause", "lead", "solve", "because", "result", "因果", "导致", "解决")):
+                    s, d = ed.get("src"), ed.get("dst")
+                    if s and d:
+                        causal_edges[(s, d)] = rel_type
+                        causal_edges[(d, s)] = rel_type
+        except Exception:
+            causal_edges = {}
+
         for m, _, _ in result:
             for nid in (m.get("links") or []):
                 if nid in seen:
@@ -2775,13 +2788,16 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 seen.add(nid)
                 nb = dict(nb)
                 nb["linked"] = True
+                c_rel = causal_edges.get((m["id"], nid))
+                if c_rel:
+                    nb["causality"] = c_rel
                 linked_out.append(nb)
                 if len(linked_out) >= 5:
                     break
             if len(linked_out) >= 5:
                 break
         if linked_out:
-            result = result + [(m, 0.0, {"linked": True}) for m in linked_out]
+            result = result + [(m, 0.0, {"linked": True, "causality": m.get("causality")}) for m in linked_out]
 
     # 侧抑制去冗余（lateral inhibition）：近似重复的痕迹只留最强一条。
     # 大脑不会同时点亮两份"同一件事"，弱的那份被压下去。
