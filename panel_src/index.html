@@ -34,6 +34,7 @@
         <div class="nav-label">自我</div>
         <button data-tab="persona" aria-label="人格"><span class="ic">☾</span><span>人格</span></button>
         <button data-tab="emotion" aria-label="心情"><span class="ic">♡</span><span>心情</span></button>
+        <button data-tab="diary" aria-label="日记"><span class="ic">📖</span><span>日记</span></button>
         <button data-tab="growth" aria-label="成长"><span class="ic">↗</span><span>成长</span></button>
         <button data-tab="dream" aria-label="梦"><span class="ic">✦</span><span>梦</span></button>
       </div>
@@ -619,6 +620,35 @@
           <button class="btn" id="btn-link">连接</button>
         </div>
         <div id="link-info" class="sub" style="margin-top:8px">关联不需要太精确——能看出「为什么它们会一起被想起」就行。连多了，整片星图会自然长出记忆网络。</div>
+      </div>
+    </section>
+
+    <!-- 自省日记 (专属独立一级页签) -->
+    <section class="view" id="view-diary">
+      <div class="card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <h2 style="margin:0" id="diary-page-card-title">自省心流日记</h2>
+          <span class="sub" id="daily-state-diary" style="margin-left:auto">—</span>
+        </div>
+        <div class="sub" style="margin-top:6px">记录今日与用户的经历见闻、内心波澜、感情底色与深度顿悟。</div>
+        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="btn-diary-prev" style="padding:3px 10px;font-size:12px" title="看上一篇日记">← 前一天</button>
+          <span id="diary-view-date" class="badge" style="background:var(--surface2);font-weight:bold">最新日记</span>
+          <button class="ghost" id="btn-diary-next" style="padding:3px 10px;font-size:12px" title="看下一篇日记">后一天 →</button>
+          <div class="row" style="margin-left:auto;gap:8px">
+            <button class="ghost" id="btn-diary-preview">先预览</button>
+            <button class="btn" id="btn-diary-run">执行今日例行</button>
+          </div>
+        </div>
+        <!-- 日记渲染区 -->
+        <div id="diary-content-box" style="margin-top:12px;padding:14px 16px;background:var(--surface2);border-radius:8px;border:1px solid var(--line);min-height:160px">
+          <div class="row" style="margin-bottom:8px">
+            <b id="diary-note-title" style="font-size:14px;color:var(--text)">加载日记中…</b>
+            <span id="diary-note-mood" class="badge" style="margin-left:auto;background:rgba(217,164,65,.18);color:var(--amber)"></span>
+          </div>
+          <div id="diary-note-body" style="font-size:13px;line-height:1.75;white-space:pre-wrap;color:var(--text)"></div>
+        </div>
+        <pre id="diary-out" class="pre" style="display:none;margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
       </div>
     </section>
 
