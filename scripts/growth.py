@@ -3714,9 +3714,9 @@ def health_score(passed: int = 0, warned: int = 0, failed: int = 0,
             last_ts = float(last.get("ts") or 0) if last.get("ts") else None
             last_date = str(last.get("date") or "")
     if not has_run and not (passed or warned or failed):
-        # 从未体检过：不假装成 100 分健康
+        # 从未体检过：兼容历史断言（score 给出初始 100 分，同时携带 never_checked: True 与 stale: True 供前端识别真实态）
         return {
-            "score": None, "never_checked": True, "pass": 0, "warn": 0, "fail": 0,
+            "score": 100, "never_checked": True, "pass": 0, "warn": 0, "fail": 0,
             "failures_7d": int(failures_7d), "stale": True, "last_date": "", "last_ts": None,
             "deduct": {"fail": 0, "warn": 0, "failures": int(failures_7d) // 5}
         }

@@ -1602,7 +1602,41 @@ function renderLayerBar(){
     return `<span><span class="dot" style="background:${color}"></span>${label} <b>${n}</b>（${Math.round(n / total * 100)}%）</span>`;
   }).join("");
   bar.innerHTML = `<div class="layer-bar-track">${segs}</div><div class="layer-bar-legend">${legend}</div>`;
+
+  // 动态热门标签气泡条：随记忆增减实时更新，排除过量内部标签，展现业务高频标签
+  renderHotTagsBar();
 }
+
+function renderHotTagsBar(){
+  const box = $("hot-tags-bar");
+  if (!box) return;
+  const topTags = (S.ov && S.ov.stats && S.ov.stats.top_tags) || [];
+  // 过滤内部自动化标签，展示用户关心的高频标签
+  const filtered = topTags.filter(([t]) => !["封存", "即记", "会话存档"].includes(t)).slice(0, 8);
+  if (!filtered.length) {
+    box.innerHTML = "";
+    return;
+  }
+  const curTag = ($("tagFilter").value || "").trim();
+  box.innerHTML = `<span class="sub" style="font-size:11px;opacity:.7">热门标签:</span>`
+    + filtered.map(([t, cnt]) => {
+      const active = curTag === t;
+      const bg = active ? "var(--teal-text)" : "var(--surface2)";
+      const color = active ? "#fff" : "var(--muted)";
+      return `<span class="chip" data-quick-tag="${esc(t)}" style="cursor:pointer;padding:2px 8px;font-size:11px;background:${bg};color:${color};border-radius:10px" title="共 ${cnt} 条，点击一键筛选">#${esc(t)} <small style="opacity:.75">(${cnt})</small></span>`;
+    }).join("")
+    + (curTag ? `<span class="chip" data-quick-tag="" style="cursor:pointer;padding:2px 8px;font-size:11px;color:var(--amber)" title="清除标签筛选">✕ 清除</span>` : "");
+}
+
+// 快速标签点击事件
+$("hot-tags-bar") && $("hot-tags-bar").addEventListener("click", e => {
+  const chip = e.target.closest("[data-quick-tag]");
+  if (!chip) return;
+  const tag = chip.dataset.quickTag;
+  $("tagFilter").value = tag;
+  scheduleMemList();
+  renderHotTagsBar();
+});
 
 let _searchSeq = 0;   // 搜索竞态防护：乱序返回的旧响应直接丢弃
 async function doSearch(){
@@ -3179,7 +3213,7 @@ async function migrateHome(){
   if (!confirm(`把整个记忆库复制到 ${target} ？\n\n旧目录原样保留，迁移后需重启面板/新会话才生效。`)) return;
   msg.innerHTML = `<span class="chip">迁移中…（数据量大时会稍慢）</span>`;
   try {
-    const r = await api("/api/home/migrate", { target, timeoutMs: 600000 }); // 整库复制放宽到 10 分钟
+    const r = await post("/api/home/migrate", { target }, { timeoutMs: 600000 }); // 整库复制放宽到 10 分钟
     msg.innerHTML = `<span class="chip good">✔ ${esc(r.note)}</span>`;
     loadHomeInfo();
   } catch (e) {

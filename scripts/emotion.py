@@ -77,7 +77,7 @@ EMOTIONS = {
     "迫不及待": (0.50, 0.85, "欲"),
     # 静（不算七情，但日常真实存在）
     "平静": (0.15, 0.10, "静"), "疲惫": (-0.40, 0.10, "静"),
-    "无聊": (-0.30, 0.05, "静"),
+    "无聊": (-0.30, 0.02, "静"),
 }
 
 # 七情归类 -> 该类的情绪名（顺序固定，供 CLI / 面板分组展示）
@@ -381,7 +381,7 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
     prev = mood_now()
     pv, pi = float(prev.get("valence", 0.0)), float(prev.get("intensity", 0.0))
     resonance = "none"
-    if pi >= 0.05 and abs(pv) >= 0.05:
+    if pi >= 0.02 and abs(pv) >= 0.02:
         align = v * pv
         if align > 0:
             eff = min(1.0, eff * (1 + min(0.30, 0.35 * pi)))
@@ -550,7 +550,7 @@ def _apply_label_gate(v: float, a: float, active, base_label: str,
         thr = float(_cfg("emotion_transition_threshold", 0.25))
     except (TypeError, ValueError):
         thr = 0.25
-    thr = max(0.05, min(0.9, thr))
+    thr = max(0.02, min(0.9, thr))
     st = _load_gate()
     cur = str(st.get("label") or "")
     cur_v = st.get("valence")
@@ -677,9 +677,9 @@ def mood_now(at: float | None = None) -> dict:
             half *= _neg_mult          # 负面更耐放：半衰期变长 → 衰减更慢
         w = _num(ev.get("intensity"), 0.5) * (0.5 ** (age_h / half))
         # 遗留微波截断门槛��
-        # 如果事件权重已经衰减到 0.05 以下（余波已微乎其微），不再作为活跃事件维持负面/特殊标签，
+        # 如果事件权重已经衰减到 0.02 以下（余波已微乎其微），不再作为活跃事件维持负面/特殊标签，
         # 否则几天前的一条小情绪会因为浮点数残留一直占据 active[0]，导致概览卡片永远卡在旧情绪。
-        if w < 0.05:
+        if w < 0.02:
             continue
         _g = emotion_group(ev.get("emotion", ""))
         _until = _cool.get(_g)
@@ -1371,10 +1371,10 @@ def auto_appraise(text: str, config: dict | None = None) -> dict | None:
     if not sample_quote:
         sample_quote = t[:60]
 
-    why_desc = f"对话触发「{'、'.join(hits[:3])}」（原话：“{sample_quote}”）"
+    why_desc = f"对话触发��{'、'.join(hits[:3])}」（原话：“{sample_quote}”）"
     feel(emotion, intensity=intensity,
          why=why_desc,
-         about="用户对话", genesis=True)
+         about="对话", genesis=True)
     return {"emotion": emotion, "intensity": intensity,
             "polarity": polarity, "hits": hits[:3]}
 
@@ -1509,7 +1509,7 @@ def affection_state(at: float | None = None) -> dict:
             if k == "affinity": affinity = round(new_val, 2)
             if k == "trust": trust = round(new_val, 2)
         # S(t) 向 0 回归
-        s_step = min(abs(s_trend), days * 0.05)
+        s_step = min(abs(s_trend), days * 0.02)
         s_trend = round(s_trend + (-s_step if s_trend > 0 else s_step), 3)
 
     # 阶段判定 (REL-03 关系演��)
