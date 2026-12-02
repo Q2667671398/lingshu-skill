@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 —— 灵枢 · 记忆：分层存储、编码/回忆、归档、工作记忆、capture、关联、注入与统计。"""
 
@@ -20,7 +20,11 @@ from datetime import datetime
 from pathlib import Path
 
 from core import *
-import core  # noqa: E402  # 教训库 lessons_file() 动态取 core.HOME，--home 切换后指向新目录
+import core  # noqa: E402
+# 进程内记忆缓存（2026-11-30）：避免单轮会话内重复读盘与重算哈希。
+_load_cache = None
+_load_cache_ts = 0
+_load_cache_files = {}  # 教训库 lessons_file() 动态取 core.HOME，--home 切换后指向新目录
 
 # 冲突检测的实质重叠门槛：交集词数 + jaccard。太低会满屏误报（实测 4/4 全是误报），
 # 太高会漏掉真正的改口（同一件事换说法）。
@@ -276,6 +280,43 @@ def set_memory_review(mid: str, status: str) -> dict:
             raise ValueError("状态只能是 confirm / discard")
         save_all(records)
     return target
+
+
+def resolve_conflict_pair(winner_id: str, loser_id: str) -> dict:
+    """人工一键裁决冲突（FEAT-04）：选定一条为胜出准则，另一条被其取代（superseded_by）。
+
+    规则：
+      1. loser 打上 superseded_by = winner_id（回忆默认跳过，但保留旧观念可回溯）
+      2. 双向清理 conflicts 列表和 conflict_flag 标记
+      3. winner 将 loser 加入 links（维持历史证据关联）
+    """
+    if READONLY:
+        raise PermissionError("记忆库当前只读，无法裁决冲突。")
+    with _locked(HOME / "hippocampus.jsonl"):
+        records = load_all()
+        w = next((m for m in records if m.get("id") == winner_id), None)
+        l = next((m for m in records if m.get("id") == loser_id), None)
+        if not w:
+            raise ValueError(f"找不到胜出记忆：{winner_id}")
+        if not l:
+            raise ValueError(f"找不到被取代记忆：{loser_id}")
+        l["superseded_by"] = winner_id
+        l["conflict_flag"] = False
+        if "conflicts" in l:
+            l["conflicts"] = [x for x in l.get("conflicts", []) if x != winner_id]
+            if not l["conflicts"]:
+                l.pop("conflicts", None)
+        w["conflict_flag"] = False
+        if "conflicts" in w:
+            w["conflicts"] = [x for x in w.get("conflicts", []) if x != loser_id]
+            if not w["conflicts"]:
+                w.pop("conflicts", None)
+        w.setdefault("links", [])
+        if loser_id not in w["links"]:
+            w["links"].append(loser_id)
+        save_all(records)
+    log_event("memory", f"冲突裁决：{winner_id} 取代 {loser_id}")
+    return {"ok": True, "winner": winner_id, "loser": loser_id}
 
 
 # ---------------------------------------------------------------- 意图层（dual-mem L7）
@@ -706,10 +747,12 @@ def verify_integrity() -> dict:
 def load_all() -> list:
     """三层热层合并；缺 id 的 dict 记录**补一个稳定 id**，并带进程内缓存（2026-11-30）。"""
     global _load_cache, _load_cache_ts, _load_cache_files
-    # 检查各层文件 mtime，任一变动则失效。
+    # 失效键 = (mtime_ns, size)：审计 P2——同秒内跨进程追加时 mtime 粒度可能吞掉
+    # 变更，size 一起比就必然失效（追加必变大）。mtime_ns 比 float mtime 精度高。
     _names = ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl")
     try:
-        _cur_mtimes = {n: (HOME / n).stat().st_mtime for n in _names if (HOME / n).exists()}
+        _cur_mtimes = {n: ((HOME / n).stat().st_mtime_ns, (HOME / n).stat().st_size)
+                       for n in _names if (HOME / n).exists()}
     except OSError:
         _cur_mtimes = {}
 
@@ -902,9 +945,7 @@ def _append_archive(new_rows: list) -> None:
 
 
 DUST_ARCHIVE_KEEP_DEFAULT = 200
-_load_cache = None
-_load_cache_ts = 0
-_load_cache_files = {}
+
 
 
 def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
@@ -2573,6 +2614,24 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             if m_kind in ("identity", "preference") or hits_core:
                 boost = 1.0 + (w.get("core_bias", 0.20) * (1.5 if m_kind == "identity" else 1.0))
                 score *= boost
+        # —— 模块4：独立感情状态机 (A/T/C) 记忆索引加权 ——
+        # 亲和高(A)优先调取正向经历与情感记忆；冲突态(C=1)优先调取过往共识与确凿事实，避免激化
+        try:
+            import emotion as _emo
+            _aff = _emo.affection_state(now)
+            _c = _aff.get("conflict", False)
+            _a = _aff.get("affinity", 60.0)
+            if _c:
+                # 冲突态：加权共识事实与规则，降权主观猜测
+                if m.get("kind") in ("fact", "preference", "rule") or not m.get("emotion"):
+                    score *= 1.15
+            elif _a >= 75:
+                # 高亲和态：加权共鸣记忆与带正面情绪的记忆
+                if m.get("emotion") or m.get("kind") in ("episode", "insight"):
+                    score *= 1.10
+        except Exception:
+            pass
+
         # —— 永久记忆：不再做"时间半衰"压分——
         # 原 score *= max(0.5, 0.5 ** (age_days / 30.0)) 让 3 个月前的核心偏好被压到
         # 50%，每月衰减、没有底板。永久记忆的"这件事本身过去多久"不该直接压分：
@@ -4651,10 +4710,11 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
             if not hit:
                 continue
             # 共享稀有词越多越优先；同分时偏好重要度高、非归档的邻居
+            # （v5.36：重要性查 id 索引，别在 sort key 里线性扫全表）
+            _imp_idx = {m["id"]: _num(m.get("importance"), 0.5) for m in nodes}
             scored = sorted(
                 hit.items(),
-                key=lambda kv: (-kv[1], -_num(
-                    next((m for m in nodes if m["id"] == kv[0]), {}).get("importance"), 0.5)),
+                key=lambda kv: (-kv[1], -_imp_idx.get(kv[0], 0.5)),
             )
             for other, cnt in scored[:2]:          # 留 2 条候选
                 w = BOOT_WEIGHT if cnt >= 2 else BOOT_WEIGHT * 0.7
@@ -4722,6 +4782,18 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
     merged = 0
     try:
         import fallback_embed as _fe2
+        # v5.36 性能：这段原来在双层循环里用 `next((m for m in nodes if m["id"]==mid))`
+        # 线性扫全表找节点——实测 73,526 次生成器调用、占 assoc_graph 一半耗时。
+        # 改为一次性建 id 索引 + 一次性预分词，复杂度从 O(轮 × 分量 × 主图 × 节点)
+        # 降到 O(节点)。
+        _by_id = {m["id"]: m for m in nodes}
+        _imp_of = {mid: _num((_by_id.get(mid) or {}).get("importance"), 0.5) for mid in _by_id}
+        _toks_of: dict = {}
+        for mid, m in _by_id.items():
+            try:
+                _toks_of[mid] = set(_fe2.tokenize(m.get("text") or m.get("gist") or ""))
+            except Exception:
+                _toks_of[mid] = set()
         for _ in range(4):                     # 最多四轮，正常一轮就收敛
             comps = _components()
             main = next((c for c in comps if persona_id in c), [persona_id])
@@ -4731,17 +4803,11 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 break
             for comp in others:
                 # 分量里最该代表它的节点：重要度最高的
-                head = max(comp, key=lambda mid: _num(
-                    next((m for m in nodes if m["id"] == mid), {}).get("importance"), 0.5))
-                toks_head = set(_fe2.tokenize(
-                    next((m.get("text") or m.get("gist") or "" for m in nodes
-                          if m["id"] == head), "")))
+                head = max(comp, key=lambda mid: _imp_of.get(mid, 0.5))
+                toks_head = _toks_of.get(head) or set()
                 best, best_cnt = None, 0
                 for mid in main_set:
-                    toks = set(_fe2.tokenize(
-                        next((m.get("text") or m.get("gist") or "" for m in nodes
-                              if m["id"] == mid), "")))
-                    cnt = len(toks_head & toks)
+                    cnt = len(toks_head & (_toks_of.get(mid) or set()))
                     if cnt > best_cnt:
                         best, best_cnt = mid, cnt
                 target = best if (best and best_cnt >= 2) else persona_id
@@ -5993,20 +6059,33 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     _bill["sec"] = "skills"
     try:
         import growth
-        avail = [r for r in growth.skill_roots() if r.get("exists") and r.get("count")]
+        # v5.36：只注入**已启用**的技能——面板开关关掉后，这里就不再让 AI 看见它。
+        # 计数与清单都按 enabled 过滤，别让"已关闭"的技能占预算、也别让目录计数虚高。
+        all_sk = growth.scan_skills()
+        enabled_sk = [s for s in all_sk if s.get("enabled", True)]
+        by_root: dict = {}
+        for s in enabled_sk:
+            by_root[s["root"]] = by_root.get(s["root"], 0) + 1
+        avail = [{"label": r["label"], "path": r["path"], "count": by_root.get(r["path"], 0)}
+                 for r in growth.skill_roots() if by_root.get(r["path"])]
         # v3.57 高压档整段省略：技能库是"锦上添花"的可选块（实测 ~139 tokens），
         # 上下文快满时它最不值得花；需要时 `skill scan` 随时能查。
         if avail and _p_tier != "minimal":
             out.append("\n## 技能库（已启用且跨宿主可用）")
             out.append("这些目录里有现成技能，都是本地文件，读出来照做即可，不必先安装：")
-                        # v5.36：只注入已启用的技能名，减少 context 干扰
-            all_sk = growth.scan_skills()
-            enabled_sk = [s for s in all_sk if s.get("enabled", True)]
-            if enabled_sk:
-                out.append("当前已感知的技能：" + "、".join(s["name"] for s in enabled_sk[:12]))
+            # OPS-01: 惰性加载模式——只注入名称和一句话功能定位，模型按需通过 skill use 读取完整内容
+            sk_descs = []
+            for s in enabled_sk[:10]:
+                d_short = (s.get("description") or "").strip().replace("\n", " ")
+                if len(d_short) > 36:
+                    d_short = d_short[:36].rstrip() + "…"
+                sk_descs.append(f"- {s['name']}" + (f"：{d_short}" if d_short else ""))
+            if sk_descs:
+                out.append("已激活能力清单（按需调用，全文按需加载）：")
+                out.extend(sk_descs)
             for r in avail[:5]:
-                out.append(f"- [{r['label']}] {r['path']}（{r['count']} 个）")
-            out.append("列全部：`python scripts/brain.py skill scan`；照做某个：`skill use <名字>`"
+                out.append(f"[{r['label']}] {r['path']}（{r['count']} 个）")
+            out.append("列全部：`python scripts/brain.py skill scan`；查看/调用某个：`skill use <名字>`"
                        "（`--root <宿主名或目录>` 限定来源）；变成自己的版本：`skill borrow <名字>`。")
     except Exception:
         pass
@@ -6092,14 +6171,16 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 _budget_left -= _sz
                 _drop.add(sec)
         # 丢光**也**压不下来 → 大头在不可丢段（persona/water/other），此时丢弃纯属白丢：
-        # 内容没了、预算照样超。这种情况一律不丢，只记日志（实测出现过
-        # "丢光后仍 3856>2520"，那样等于白牺牲 mistakes/recent）。
+        # 内容没了、预算照样超。这种情况一律不丢。
+        # 降噪：高压 minimal 档（如水位 >= 90% 封存期）预算极度收缩（仅 45%），不可丢段超预算属常态，
+        # 不属于程序 bug，记录 info 避免反复刷屏产生假警报。
         if _drop and _budget_left > _target:
             try:
+                _lv = "info" if _p_tier == "minimal" else "warn"
                 log_event("inject",
                           f"注入包超 char_budget（{_before}>{char_budget}），但丢光可丢段"
                           f"仍会超（{_budget_left}>{_target}）——主体在不可丢段，本次不丢",
-                          level="warn")
+                          level=_lv)
             except Exception:
                 pass
             _drop = set()
@@ -6132,9 +6213,10 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 pass
         if _size() > char_budget:
             try:
+                _lv = "info" if _p_tier == "minimal" else "warn"
                 log_event("inject",
                           f"丢弃可丢段后仍超 char_budget（{_size()}>{char_budget}）"
-                          "——persona/water/other 属不可丢段", level="warn")
+                          "——persona/water/other 属不可丢段", level=_lv)
             except Exception:
                 pass
     _result = "\n".join(out)
@@ -6342,7 +6424,43 @@ def stats() -> dict:
         "never_used_pct": round(never_used / n_active, 3),
         "archive_hint": old_never,
         "home": str(HOME),
+        # IDEA-02: 记忆衰减分布热力图数据源
+        "decay_heatmap": memory_decay_heatmap(now),
     }
+
+
+def memory_decay_heatmap(at: float | None = None) -> dict:
+    """按层级与创建时间跨度聚合计算艾宾浩斯记忆保留率 R(t) 热力分布图。"""
+    records = load_all() + load_archive()
+    now = at or now_ts()
+    layers = ["hippo", "cortex", "dust", "archive"]
+    res = {}
+    for l in layers:
+        res[l] = {"count": 0, "ret_sum": 0.0, "0_3d": 0, "3_7d": 0, "7_30d": 0, "30d_plus": 0}
+
+    for r in records:
+        l = r.get("layer", "hippo")
+        if l not in res:
+            l = "hippo"
+        created = _num(r.get("created"), now)
+        age_days = max(0.0, (now - created) / DAY)
+        ret = float(retention(r, now))
+        res[l]["count"] += 1
+        res[l]["ret_sum"] += ret
+        if age_days <= 3:
+            res[l]["0_3d"] += 1
+        elif age_days <= 7:
+            res[l]["3_7d"] += 1
+        elif age_days <= 30:
+            res[l]["7_30d"] += 1
+        else:
+            res[l]["30d_plus"] += 1
+
+    for l in layers:
+        cnt = res[l]["count"]
+        res[l]["avg_retention"] = round(res[l]["ret_sum"] / cnt, 3) if cnt else 0.0
+        res[l].pop("ret_sum", None)
+    return res
 
 
 def list_memories(limit: int = 30, layer: str | None = None) -> list:

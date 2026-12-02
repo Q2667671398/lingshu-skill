@@ -92,3 +92,19 @@ export function clearContextPressure() {
     rmSync(join(memoryHome(), '.context-pressure.json'), { force: true })
   } catch { /* 清不掉也不影响：首轮只是显示旧值 */ }
 }
+
+/**
+ * 读当前水位样本（不采集，只读盘）。
+ *
+ * 为什么需要：agent/created 里"先采样、采到就不清"的逻辑要判断样本是否可用，
+ * 采样函数本身会写盘——这里提供一个纯读的出口，避免为判断而多写一次盘。
+ * 返回 null = 文件不存在/读不了；否则返回解析后的 JSON（可能 available=false）。
+ */
+export function readPressureSample() {
+  try {
+    const raw = readFileSync(join(memoryHome(), '.context-pressure.json'), 'utf8')
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}

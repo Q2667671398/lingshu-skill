@@ -437,14 +437,18 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
         rows = read_jsonl(HOME / "emotions.jsonl")
         rows.append(ev)
         write_jsonl(HOME / "emotions.jsonl", rows)
-    # —— 七情牵动六欲（自动微调，冷却节流见 desire_nudge）——
-    # 情绪大类映射到欲望：开心想做事想靠近人，生气想掌控，难过想被安慰，
-    # 害怕想求稳。幅度按情绪强度缩放，强弱波动才真正影响欲望。
+    # —— 七情牵动六欲与感情状态机（自动微调）——
+    # 情绪大类映射到欲望与独立感情向量（亲和度 A、信任度 T、冲突 C、长期倾向 S）
     grp = emotion_group(name)
     if grp in DESIRE_EMO_MAP:
         scale = 0.5 + 0.5 * eff          # 强度 0~1 → 缩放 0.5~1.0
         desire_nudge({k: round(v * scale, 2)
                       for k, v in DESIRE_EMO_MAP[grp].items()})
+    # 牵动更新独立感情状态机
+    try:
+        affection_nudge_from_emotion(name, eff)
+    except Exception as _e_aff:
+        log_event("mood", f"感情状态机更新失败：{_e_aff}", level="warn")
     # 心境沉淀：把这次情绪事件折进 EMA 心境账（下一刻的"心情"就有了惯性）
     mood_record_ema(mood_now())
     return ev
@@ -572,6 +576,12 @@ def _apply_label_gate(v: float, a: float, active, base_label: str,
                    "pending_events": len(active or [])})
         _save_gate(st)
         return base_label
+    # 回归中性（平静）无需门控粘滞：如果当下的真实感受和主导情绪已经回到平静，不该被上一个情绪（如失落）死死卡住
+    if base_label in _NEUTRAL_LABELS:
+        st.update({"label": base_label, "valence": round(v, 3),
+                   "pending": "", "count": 0, "pending_events": 0})
+        _save_gate(st)
+        return base_label
     delta = abs(v - cur_v) if cur_v is not None else 1.0
     if base_label == cur:
         # 方向没变：清掉待定，同步当前值（继续慢慢累积）
@@ -666,7 +676,10 @@ def mood_now(at: float | None = None) -> dict:
         if _neg_mult > 1.0 and _num(ev.get("valence"), 0) < 0:
             half *= _neg_mult          # 负面更耐放：半衰期变长 → 衰减更慢
         w = _num(ev.get("intensity"), 0.5) * (0.5 ** (age_h / half))
-        if w < 0.02:
+        # 遗留微波截断门槛��
+        # 如果事件权重已经衰减到 0.05 以下（余波已微乎其微），不再作为活跃事件维持负面/特殊标签，
+        # 否则几天前的一条小情绪会因为浮点数残留一直占据 active[0]，导致概览卡片永远卡在旧情绪。
+        if w < 0.05:
             continue
         _g = emotion_group(ev.get("emotion", ""))
         _until = _cool.get(_g)
@@ -1347,10 +1360,21 @@ def auto_appraise(text: str, config: dict | None = None) -> dict | None:
                    else "感动" if "感动" in t else "满足")
     if emotion not in EMOTIONS:
         return None
+    # 提取对话中真正触发该情绪的那句话作为事由（不超 60 字），避免空泛
+    sample_quote = ""
+    # 优先找包含命中词的那句话
+    for sent in re.split(r"[。！？\n；;!?]", t):
+        s_clean = sent.strip()
+        if any(h in s_clean for h in hits):
+            sample_quote = s_clean[:60]
+            break
+    if not sample_quote:
+        sample_quote = t[:60]
+
+    why_desc = f"对话触发「{'、'.join(hits[:3])}」（原话：“{sample_quote}”）"
     feel(emotion, intensity=intensity,
-         why=f"对话里带{'正面' if polarity == 'positive' else '负面'}信号："
-             f"{'、'.join(hits[:3])}",
-         about="对话", genesis=True)
+         why=why_desc,
+         about="用户对话", genesis=True)
     return {"emotion": emotion, "intensity": intensity,
             "polarity": polarity, "hits": hits[:3]}
 
@@ -1437,27 +1461,182 @@ def inner_voice() -> str:
     return f"此刻是{label}，还行"
 
 
-def emotion_timeline(limit: int = 50) -> list:
-    """心情流水：取最近 limit 条 genesis 事件（自动生成的 / 共情的 / 认知评价的），
-    每条带时间、标签、强度、分类、简短原因——面板 emotion 页签的心情时间线用。
+# ---------------------------------------------------------------- 独立感情状态机（Affection System）
+# 借鉴用户设计的《独立感情算法》：
+# 瞬时情绪波动大（七情），但长期情感与羁绊是平滑沉淀的。
+# 模块1：持续变量 A(t) 亲和度 0~100、T(t) 信任度 0~100、C(t) 冲突标记 0/1、S(t) 长期情感倾向 [-1, 1]
+# 模块2：与七情六欲双向牵动——喜/爱提升亲和信任，怒/恶/悲伤加重冲突与信任磨损；
+#       连接欲被满足加深亲和，安全欲受挫激发防御；久不见自然淡泊回归基线。
 
-    为什么只取 genesis=True：
-    - 用户手动 emotion feel 调出来的不算"流水"，是主动触发；
-    - mood_now / mood_ema 内部 feel 出来的也不算 genesis。
-    所以 genesis=True 基本就是"自动生成、反映真实对话 / 共情 / 评价"的那些事件，
-    这才是用户想看的心情变化。
+AFFECTION_ALPHA = 0.92      # 长期感情遗忘/平滑系数（0.92 意味着长期感情平稳，不随一句话反转）
+AFFECTION_DECAY_PER_DAY = 0.3  # 长期静默每天向中性基线（50）自然回落 0.3 分
+
+# 七情对感情向量的牵动强度 (affinity_delta, trust_delta, conflict_flag)
+AFFECTION_EMO_MAP = {
+    "喜": (1.5, 1.0, 0),
+    "爱": (2.5, 1.5, 0),
+    "怒": (-2.0, -2.5, 1),
+    "恶": (-2.5, -2.0, 1),
+    "惧": (-0.5, -1.5, 0),
+    "哀": (0.5, -0.5, 0),   # 悲伤寻求安慰，亲和微增但信心受挫
+    "欲": (1.0, 0.5, 0),
+    "静": (0.0, 0.0, 0),
+}
+
+
+def affection_state(at: float | None = None) -> dict:
+    """读取当前独立感情状态机。未初始化自动给中性基线。"""
+    p = load_persona()
+    st = p.get("state") or {}
+    aff = st.get("affection") or {}
+    now = at or now_ts()
+    
+    # 默认值
+    affinity = _num(aff.get("affinity"), 60.0)      # A(t) 亲和度 0~100
+    trust = _num(aff.get("trust"), 65.0)            # T(t) 信任度 0~100
+    conflict = bool(aff.get("conflict", False))     # C(t) 冲突标记
+    s_trend = _num(aff.get("trend"), 0.2)           # S(t) 长期倾向 [-1, 1]
+    updated = _num(aff.get("updated"), now)
+
+    # 模块3：自然衰减（长期静默变淡，但负向衰减慢）
+    days = max(0.0, (now - updated) / DAY)
+    if days > 0.5:
+        # 向中性基线 50 回归
+        for k, cur_val in (("affinity", affinity), ("trust", trust)):
+            gap = 50.0 - cur_val
+            step = min(abs(gap), days * AFFECTION_DECAY_PER_DAY)
+            new_val = cur_val + (step if gap > 0 else -step)
+            if k == "affinity": affinity = round(new_val, 2)
+            if k == "trust": trust = round(new_val, 2)
+        # S(t) 向 0 回归
+        s_step = min(abs(s_trend), days * 0.05)
+        s_trend = round(s_trend + (-s_step if s_trend > 0 else s_step), 3)
+
+    return {
+        "affinity": affinity,
+        "trust": trust,
+        "conflict": conflict,
+        "trend": s_trend,
+        "updated": updated,
+        "summary": _affection_summary(affinity, trust, conflict, s_trend)
+    }
+
+
+def _affection_summary(a: float, t: float, c: bool, s: float) -> str:
+    if c:
+        return "当前处于分歧/冲突态（优先理性与客观依据，避免激化情绪）"
+    if a >= 80 and t >= 80:
+        return "深度信任与亲近（默契呼应，深度共情，减少说教）"
+    if a >= 70:
+        return "好感亲和（自然热情，主动理解）"
+    if a <= 35:
+        return "略显疏离（保持礼貌客气距离感）"
+    if t <= 40:
+        return "审慎防备（多拿事实说话，验证前提）"
+    return "稳健平淡的信赖状态"
+
+
+def affection_nudge_from_emotion(emo_name: str, intensity: float = 0.5) -> dict:
+    """由七情六欲牵动更新独立感情状态机。"""
+    if READONLY:
+        return affection_state()
+    grp = emotion_group(emo_name)
+    delta_a, delta_t, conf = AFFECTION_EMO_MAP.get(grp, (0.0, 0.0, 0))
+    scale = 0.5 + 0.5 * max(0.0, min(1.0, float(intensity)))
+    delta_a *= scale
+    delta_t *= scale
+    v, _ = _emotion_coord(emo_name)
+
+    now = now_ts()
+    with _locked(HOME / "persona.json"):
+        p = load_persona()
+        st = p.setdefault("state", {})
+        cur = st.get("affection") or {}
+        
+        # 读当前值（结算衰减后）
+        base_state = affection_state(now)
+        a = base_state["affinity"]
+        t = base_state["trust"]
+        s = base_state["trend"]
+
+        # 更新 S(t) = alpha * S_{t-1} + (1 - alpha) * E_t
+        s_new = round(AFFECTION_ALPHA * s + (1.0 - AFFECTION_ALPHA) * v, 3)
+        
+        # 更新 A(t) 与 T(t)（边际递减饱和上限）
+        if delta_a > 0:
+            margin = (100.0 - a) / 50.0  # 接近 100 增益递减
+            a = min(100.0, a + delta_a * max(0.2, margin))
+        else:
+            # 负向事件影响更深（负向权重更大）
+            a = max(0.0, a + delta_a * 1.25)
+
+        if delta_t > 0:
+            margin = (100.0 - t) / 50.0
+            t = min(100.0, t + delta_t * max(0.2, margin))
+        else:
+            t = max(0.0, t + delta_t * 1.3)
+
+        # 冲突标记
+        if conf == 1 and intensity >= 0.6:
+            c_new = True
+        elif v > 0.4 and intensity >= 0.5:
+            # 正面积极沟通可消解冲突
+            c_new = False
+        else:
+            c_new = base_state["conflict"]
+
+        aff_data = {
+            "affinity": round(a, 1),
+            "trust": round(t, 1),
+            "conflict": c_new,
+            "trend": s_new,
+            "updated": now
+        }
+        st["affection"] = aff_data
+        atomic_json(HOME / "persona.json", p)
+        return aff_data
+
+
+def emotion_timeline(limit: int = 50, all_events: bool = True) -> list:
+    """心情流水：取最近 limit 条情绪事件（支持包含手动 feel、认知评价、自动生成），
+    每条带时间、标签、强度、分类、极性、来源标记与简短原因——面板 emotion 页签的心情时间线用。
     """
-    rows = [r for r in emotion_events(limit=limit * 3) if r.get("genesis")]
+    all_rows = emotion_events(limit=limit * 3)
+    if not all_events:
+        rows = [r for r in all_rows if r.get("genesis")]
+    else:
+        rows = all_rows
     rows = rows[:limit]
-    return [
-        {
+    res = []
+    for r in rows:
+        why_str = str(r.get("why") or "")
+        # 如果是 OCC 或带有评价事件，把触发的真实上下文事件拼入，避免只留抽象分类
+        ev_ctx = ""
+        evaluation = r.get("evaluation")
+        if isinstance(evaluation, dict) and evaluation.get("event"):
+            ev_ctx = str(evaluation.get("event")).strip()
+        elif r.get("about"):
+            ev_ctx = str(r.get("about")).strip()
+        
+        if ev_ctx:
+            if why_str and not why_str.endswith(ev_ctx):
+                full_why = f"{why_str} (事由：{ev_ctx})"
+            else:
+                full_why = ev_ctx
+        else:
+            full_why = why_str
+
+        res.append({
             "ts": r.get("ts", 0),
             "time": fmt_time(r.get("ts", 0)) if _num(r.get("ts"), 0) else "",
             "label": r.get("emotion", ""),
             "intensity": round(_num(r.get("intensity"), 0), 2),
-            "category": r.get("category", ""),
-            "why": (r.get("why") or "")[:80],
+            "valence": round(_num(r.get("valence"), 0), 2),
+            "category": r.get("category", "") or emotion_group(r.get("emotion", "")),
+            "why": full_why[:160],
             "about": r.get("about", ""),
-        }
-        for r in rows
-    ]
+            "source": "auto" if r.get("genesis") else ("occ" if str(r.get("why", "")).startswith("OCC:") else "manual"),
+        })
+    return res
+
+

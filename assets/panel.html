@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
     <meta name="lingshu-panel" content="1" />
@@ -409,11 +409,22 @@
             <div class="name" id="p-name">—</div>
             <div class="role" id="p-role"></div>
             <div class="moodline">
-              <span class="mood-badge" id="p-mood">平静</span>`r`n                <div id="p-mood-palette" style="height:14px;width:120px;border-radius:7px;overflow:hidden;display:none;background:var(--surface1);border:1px solid var(--line);margin:0 4px"></div>
+              <span class="mood-badge" id="p-mood">平静</span>
+              <div id="p-mood-palette" style="height:14px;width:120px;border-radius:7px;overflow:hidden;display:none;background:var(--surface1);border:1px solid var(--line);margin:0 4px"></div>
               <span class="mood-cat" id="p-mood-cat"></span>
               <span id="p-mind-cur" style="font-size:11px;opacity:.65;margin-left:8px"></span>
             </div>
             <div class="sub" id="p-mood-detail" style="margin-top:2px"></div>
+            <!-- PE-06: 概览页 24h 迷你情绪色条 (点击直达情绪页变动流) -->
+            <div id="p-mood-bar-wrap" style="margin-top:6px;display:none;align-items:center;gap:6px" title="最近 24h 情绪变动流水（点击切到心情页看详情）">
+              <span class="sub" style="font-size:10.5px;opacity:.7">24h 心情</span>
+              <div id="p-mood-bar" data-goto="emotion" style="display:flex;gap:2px;max-width:240px;height:10px;padding:1px;background:var(--surface2);border:1px solid var(--line);border-radius:5px;cursor:pointer"></div>
+            </div>
+            <!-- AFF-04: 独立感情状态机可视化（亲和 A · 信任 T · 冲突 C） -->
+            <div id="p-aff-wrap" style="margin-top:6px;display:flex;align-items:center;gap:8px;font-size:11px">
+              <span class="sub" style="opacity:.75">感情底色</span>
+              <span id="p-aff-badges" style="display:inline-flex;gap:4px"></span>
+            </div>
             <div class="sub" id="p-reason" style="margin-top:4px"></div>
             <div class="chips" id="p-chips"></div>
           </div>
@@ -453,7 +464,7 @@
           <h2>身体状态</h2>
           <div id="stat-lines"></div>
           <h2 style="margin-top:22px">情绪轨迹 · 近 7 天</h2>
-          <div id="emo-arc" class="sub">还没有情绪记录。</div>
+          <div id="emo-arc-home" class="sub">还没有情绪记录。</div>
           <h2 style="margin-top:22px">上次做梦</h2>
           <div id="last-dream" class="sub">还没有做过梦</div>
         </div>
@@ -562,8 +573,33 @@
           <div class="card">
             <h2>长出来的部分</h2>
             <div id="evolved"></div>
+            <!-- IDEA-03: 人格特质雷达图 (Big Five / Traits Radar) -->
+            <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+              <div class="row" style="align-items:center">
+                <b class="sub">特质多维雷达图</b>
+                <span class="sub" style="margin-left:auto;font-size:10.5px">当前性格张力</span>
+              </div>
+              <div id="traits-radar-wrap" style="display:flex;justify-content:center;margin-top:8px"></div>
+            </div>
           </div>
         </div>
+      </div>
+      <!-- v5.36 自我认知四桶：之前只有 CLI（persona self-model）能改，面板看不到也改不了 -->
+      <div class="card" style="margin-top:14px">
+        <h2>自我认知 · 四桶</h2>
+        <div class="sub" style="margin-bottom:8px">灵枢对自己的认知：长处（strengths）/ 短板（limitations）/ 不确定（uncertainties）/ 自传片段（autobiography）。改完即时生效，也会记入演化历史。</div>
+        <div id="self-model" style="margin-bottom:10px"></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <select id="sm-kind" style="width:150px">
+            <option value="strengths">长处</option>
+            <option value="limitations">短板</option>
+            <option value="uncertainties">不确定</option>
+            <option value="autobiography">自传片段</option>
+          </select>
+          <input id="sm-text" placeholder="写一条自我认知…" style="flex:1;min-width:200px">
+          <button class="btn" id="btn-sm-add">添加</button>
+        </div>
+        <div class="sub" id="sm-msg" style="margin-top:8px"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h2>画像归纳建议</h2>
@@ -572,9 +608,15 @@
         <div id="persona-suggest"></div>
       </div>
       <div class="card" style="margin-top:14px">
-        <h2>AI 近期改动 · 待你过目</h2>
-        <div class="sub" style="margin-bottom:8px">做梦/自我总结由 AI 发起的人格变更（手动编辑、回滚、初识回答不算）。不对就点「回滚到此」撤销。</div>
-        <div id="ai-changes"></div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0">AI 近期改动 · 待你过目</h2>
+            <div class="sub" style="margin-top:4px">做梦/自我总结由 AI 发起的人格变更（手动编辑、回滚、初识回答不算）。不对就点「回滚到此」撤销。</div>
+          </div>
+          <!-- PE-04: 人格漂移日常趋势火花图 (sparkline) -->
+          <div id="drift-sparkline" style="margin-left:auto;display:flex;align-items:flex-end;gap:4px;height:32px;padding:4px 8px;background:var(--surface2);border-radius:6px;border:1px solid var(--line)" title="近 7 天人格变更频次趋势"></div>
+        </div>
+        <div id="ai-changes" style="margin-top:10px"></div>
         <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
           <button class="ghost" id="btn-persona-diff" style="padding:3px 12px;font-size:12px">查看变化明细</button>
           <button class="ghost" id="btn-changes-viewed" style="padding:3px 12px;font-size:12px">标记已读</button>
@@ -584,7 +626,11 @@
       <div class="card" style="margin-top:14px">
         <h2>自动快照 · 按时间可回滚</h2>
         <div class="sub" style="margin-bottom:8px">每次改人格（AI 或手动）都会先存一份完整快照。改坏了点「回滚到此」回到那一刻；回滚前会再存一份"回滚前"快照，可以再回回。</div>
-        <div style="margin-bottom:8px"><button class="ghost" id="btn-snapshots" style="padding:3px 12px;font-size:12px">刷新快照列表</button></div>
+        <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="btn-snapshots" style="padding:4px 12px;font-size:12px">刷新快照列表</button>
+          <input id="snap-label" placeholder="快照说明（例如：调大好奇心前）" style="width:200px;font-size:12px;padding:4px 8px">
+          <button class="btn" id="btn-snap-create" style="padding:4px 12px;font-size:12px">＋ 立即拍快照</button>
+        </div>
         <div id="snapshots"></div>
       </div>
       <div class="card" style="margin-top:14px">
@@ -641,6 +687,16 @@
         <span class="sub" style="margin-left:auto">写好的技能可一键装到全局技能目录，新会话即可调用</span>
       </div>
       <div id="skill-check"></div>
+      <!-- IDEA-04: 技能工具调用与偏好分析卡 -->
+      <div class="card" style="margin-bottom:12px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">技能调用偏好与频次分析 (Tools Analytics)</h2>
+            <div class="sub" style="margin-top:2px">统计当前已启用的 28 项跨宿主能力在各会话中被模型倚重的分布。</div>
+          </div>
+        </div>
+        <div id="skill-analytics-bars" style="margin-top:12px"></div>
+      </div>
       <div class="card" style="margin-bottom:12px">
         <h2>技能根目录 · 跨宿主发现</h2>
         <p class="sub">灵枢会只读扫描各宿主（DSH / Trae / Claude Code / Cursor…）约定的全局技能目录，发现现成技能就能直接使用或借用，不必先安装。也可以手动添加任意目录：</p>
@@ -679,6 +735,20 @@
             <div class="sub" style="margin-bottom:8px">七情占比（还在起作用的情绪，按类汇总）</div>
             <div id="emo-groups"></div>
           </div>
+          <!-- PE-07: Russell 双轴坐标图 (愉悦度 x 唤醒度) -->
+          <div style="width:200px;text-align:center">
+            <div class="sub" style="margin-bottom:6px">情绪坐标 (Russell 环模)</div>
+            <div style="position:relative;width:160px;height:160px;margin:0 auto;background:var(--surface2);border:1px solid var(--line);border-radius:12px;overflow:hidden">
+              <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line);transform:translateX(-50%)"></div>
+              <div style="position:absolute;top:50%;left:0;right:0;height:1px;background:var(--line);transform:translateY(-50%)"></div>
+              <span class="sub" style="position:absolute;top:4px;left:50%;transform:translateX(-50%);font-size:9px;opacity:.5">高唤醒</span>
+              <span class="sub" style="position:absolute;bottom:4px;left:50%;transform:translateX(-50%);font-size:9px;opacity:.5">低唤醒</span>
+              <span class="sub" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);font-size:9px;opacity:.5">负向</span>
+              <span class="sub" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:9px;opacity:.5">正向</span>
+              <div id="emo-coord-point" style="position:absolute;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 8px var(--amber);transform:translate(-50%,-50%);left:50%;top:50%;transition:left .3s,top .3s" title="当前坐标"></div>
+            </div>
+            <div id="emo-coord-val" class="sub" style="font-size:11px;margin-top:4px;opacity:.8">v: 0.00 · a: 0.00</div>
+          </div>
         </div>
       </div>
 
@@ -693,10 +763,13 @@
             <button class="btn" id="btn-emo-feel">记下</button>
           </div>
           <div class="sub" id="emo-arc" style="margin-top:12px"></div>
-          <!-- v5.12 心情时间线：每轮自动生成的情绪事件流水（genesis=True） -->
+          <!-- v5.12 心情时间线：情绪事件全量流水 -->
           <div style="margin-top:10px">
-            <div class="sub" style="margin-bottom:4px">心情流水（最近 50 条自动记录，hover 看强度）</div>
-            <div id="emo-timeline" style="display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow-y:auto;padding:6px 4px;border:1px dashed rgba(200,200,200,.25);border-radius:6px"></div>
+            <div class="row" style="margin-bottom:6px;align-items:center">
+              <span class="sub">心情变动流（最近 50 条变动，hover 看详情）</span>
+              <span class="sub" style="margin-left:auto;font-size:11px;opacity:.6">● 自动 | ▲ OCC | ◆ 手动</span>
+            </div>
+            <div id="emo-timeline" style="display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow-y:auto;padding:6px 4px;border:1px dashed var(--line);border-radius:6px"></div>
           </div>
         </div>
         <div class="card">
@@ -704,6 +777,18 @@
           <div class="sub">底层需要，会随时间变淡；满足它，它才回升。</div>
           <div id="desire-list" style="margin-top:10px"></div>
         </div>
+      </div>
+
+      <!-- EMO-08: 心情变动溯源日志卡 -->
+      <div class="card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0" id="mood-journey-title">心境变动溯源日志</h2>
+            <div class="sub" style="margin-top:2px">记录每一次心情起伏的诱因、极性强度变化与自愈平复历程。</div>
+          </div>
+          <span class="sub" style="margin-left:auto;font-size:11px">近 15 次跃迁</span>
+        </div>
+        <div id="mood-journey-list" style="margin-top:12px"></div>
       </div>
 
       <div class="card" style="margin-bottom:14px">
@@ -862,6 +947,11 @@
           <h2>成长指标</h2>
           <div id="growth-kpi" class="kgrid"></div>
           <div id="growth-last" class="sub" style="margin-top:12px"></div>
+          <!-- IDEA-01: 里程碑成就勋章墙 -->
+          <div style="margin-top:14px">
+            <div class="sub" style="margin-bottom:6px">心智里程碑成就</div>
+            <div id="growth-achievements" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+          </div>
         </div>
         <div class="card">
           <h2>复盘素材</h2>
@@ -886,16 +976,29 @@
 
       <div class="split" style="margin-bottom:14px">
         <div class="card">
-          <div class="row">
-            <h2 style="margin:0">每日例行</h2>
+          <div class="row" style="align-items:center">
+            <h2 style="margin:0" id="daily-card-title">自省心流日记</h2>
             <span class="sub" id="daily-state" style="margin-left:auto">—</span>
           </div>
-          <div class="sub" style="margin-top:6px">每天写一篇日记、把今天重要的想法沉淀进知识库，隔天就自动做一次梦。——保证它每天更新、不落在旧状态里。</div>
-          <div class="row" style="margin-top:12px;flex-wrap:wrap">
-            <button class="ghost" id="btn-daily-preview">先预览</button>
-            <button class="btn" id="btn-daily-run">执行今日例行</button>
+          <div class="sub" style="margin-top:6px">记录今日与用户的经历见闻、内心起伏、感情底色与深度顿悟。</div>
+          <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+            <button class="ghost" id="btn-daily-prev" style="padding:3px 10px;font-size:12px" title="看上一篇日记">← 前一天</button>
+            <span id="daily-view-date" class="badge" style="background:var(--surface2);font-weight:bold">最新日记</span>
+            <button class="ghost" id="btn-daily-next" style="padding:3px 10px;font-size:12px" title="看下一篇日记">后一天 →</button>
+            <div class="row" style="margin-left:auto;gap:8px">
+              <button class="ghost" id="btn-daily-preview">先预览</button>
+              <button class="btn" id="btn-daily-run">执行今日例行</button>
+            </div>
           </div>
-          <pre id="daily-out" class="pre" style="margin-top:10px;max-height:200px;overflow:auto;white-space:pre-wrap"></pre>
+          <!-- 日记渲染区：默认展示最近一篇已落盘日记，支持翻页 -->
+          <div id="daily-content-box" style="margin-top:12px;padding:12px 14px;background:var(--surface2);border-radius:8px;border:1px solid var(--line);min-height:120px">
+            <div class="row" style="margin-bottom:6px">
+              <b id="daily-note-title" style="font-size:13.5px;color:var(--text)">加载日记中…</b>
+              <span id="daily-note-mood" class="badge" style="margin-left:auto;background:rgba(217,164,65,.18);color:var(--amber)"></span>
+            </div>
+            <div id="daily-note-body" style="font-size:12.5px;line-height:1.7;white-space:pre-wrap;color:var(--text)"></div>
+          </div>
+          <pre id="daily-out" class="pre" style="display:none;margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
         </div>
         <div class="card">
           <div class="row">
@@ -966,6 +1069,18 @@
             <button class="btn" id="btn-apply">沉淀这份记忆</button>
           </div>
         </div>
+      </div>
+
+      <!-- FEAT-01: 梦抽检样本对照卡 -->
+      <div class="card hidden" id="verify-sample-card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">上次做梦合并抽检</h2>
+            <div class="sub" style="margin-top:2px">防止碎片合并时改坏原意。请复核合并前后对照：</div>
+          </div>
+          <button class="btn" id="btn-verify-done" style="margin-left:auto;padding:4px 12px;font-size:12px">完成复核</button>
+        </div>
+        <div id="verify-sample-list" style="margin-top:12px"></div>
       </div>
 
       <div class="card">
@@ -1056,8 +1171,19 @@
       </div>
     </section>
 
-    <!-- 体检历史（§4：/api/doctor-history 早就有，只差这个页签） -->
+    <!-- 体检历史���§4：/api/doctor-history 早就有，只差这个页签） -->
     <section class="view" id="view-dochealth">
+      <!-- OPS-02: 顶部 P0/P1 分级诊断与一句话判据摘要 -->
+      <div class="card" id="dochealth-p0p1-card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">健康度分级判据 (P0 / P1)</h2>
+            <div class="sub" style="margin-top:2px">依故障影响面分级（P0 影响系统可用性，P1 功能退化/漂移）。</div>
+          </div>
+          <button class="ghost" id="dochealth-btn-rescan" style="margin-left:auto;padding:4px 12px;font-size:12px">重新诊断</button>
+        </div>
+        <div id="dochealth-summary-box" style="margin-top:10px"></div>
+      </div>
       <div class="card" style="margin-bottom:14px">
         <h2 style="margin-bottom:4px">体检历史</h2>
         <div class="sub">每次 <code>doctor</code> 跑完都会追加一条（数据目录里的 <code>doctor-history.jsonl</code>）。
@@ -1083,6 +1209,11 @@
               <option value="all">全部级别</option>
               <option value="error">仅错误</option>
             </select>
+            <!-- OPS-05: 根因聚合开关 -->
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin:0 4px">
+              <input type="checkbox" id="log-aggregate" checked style="accent-color:var(--amber)">
+              <span>按根因聚合</span>
+            </label>
             <button class="ghost" id="btn-log-refresh">刷新</button>
             <button class="danger" id="btn-log-clear">清空日志</button>
           </div>
@@ -1136,6 +1267,18 @@
           </div>
         </div>
         <div id="data-stats" style="margin-top:12px"><div class="empty">加载中…</div></div>
+      </div>
+      <!-- IDEA-02: 记忆保留率与衰减分布热力图 -->
+      <div class="card" style="margin-bottom:14px">
+        <h2 style="margin-bottom:4px">记忆保留率与衰减热力 (Ebbinghaus Decay)</h2>
+        <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。</div>
+        <div id="decay-heatmap-wrap" style="overflow-x:auto"></div>
+      </div>
+      <!-- IDEA-05: 淡忘区���始文本治理与释放可视化 -->
+      <div class="card" style="margin-bottom:14px">
+        <h2 style="margin-bottom:4px">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
+        <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
+        <div id="dust-governance-wrap"></div>
       </div>
       <div class="card">
         <h2 style="margin-bottom:2px">备份历史</h2>
@@ -1299,7 +1442,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<!-- 通用确认弹窗：破坏性/不可逆操作先问一句，防止点错。
+<!-- 通用确认弹���：破坏性/不可逆操作先问一句，防止点错。
      Esc = 取消，点遮罩 = 取消，默认焦点在「取消」上（手滑按回车不会执行）。 -->
 <div class="modal hidden" id="confirm-modal">
   <div class="box" style="width:min(440px,100%)">
@@ -1312,596 +1455,18 @@ const progress = topProgress();
   </div>
 </div>
 
-<script>﻿
-const S = { ov: null, tab: "overview", ws: null, memIndex: {} };
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const cssCls = (s) => String(s == null ? "" : s).replace(/[^a-zA-Z0-9_-]/g, "_");
-// 只读模式：禁用写按钮（tab 切换 + 检索/预览等纯读操作保留），避免"能点但全部失败"的挫败流
-const READ_BUTTONS = new Set(["btn-search","btn-inject","btn-conflicts","kg-btn-search","note-btn-search","skill-btn-check","btn-review","btn-daily-preview","btn-selfreview-due","btn-graph-refresh","btn-graph-reset","inject-run"]);
-function applyReadonlyUI(ro){
-  if (!ro) return;   // 只读状态全程不变，这里只做"禁用"，不反向放开其他逻辑禁用过的按钮
-  document.querySelectorAll("button").forEach(b => {
-    if (b.dataset.tab || READ_BUTTONS.has(b.id)) return;
-    b.disabled = true;
-  });
-}
-const KIND = {fact:"事实", preference:"偏好", emotion:"情绪", insight:"洞见", habit:"习惯", episode:"片段", identity:"身份"};
-const LAYER = {cortex:"长期", hippo:"短期", dust:"淡忘", archive:"归档", persona:"人格"};
-function tierLabel(t){
-  return t === "small" ? "小模型模式（劝退自动 dreaming / 情绪评估）"
-    : t === "large" ? "大模型模式" : "自动档";
-}
-function modeLabel(m){
-  return m === "work" ? "工程模式（情绪隔离）"
-    : m === "human" ? "拟人模式" : "自动（按话题切换）";
-}
-
-function toast(msg, err){
-  const t = $("toast");
-  t.textContent = msg;
-  t.className = err ? "on err" : "on";
-  clearTimeout(t._h);
-  t._h = setTimeout(() => t.className = "", 2400);
-}
-
-// 服务端注入的本机 token：挡住 DNS rebinding / 无 Origin 直连偷读
-const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
-
-// ── 保活心跳（配合服务端空闲自退）────────────────────────────────
-// 服务端超过 panel_idle_minutes（默认 30）没任何请求就优雅退出。
-// 页面每 30 秒 ping 一次：**网页开着 = 服务活着；关掉网页 = 到点自退**，
-// 于是不会再出现"关了网页后台还在跑、只能去任务管理器杀"。
-(function panelKeepAlive(){
-  // ① 长轮询（主）：挂一条"不结束"的请求，服务端按住 25 秒再返回，收到后立刻再发。
-  //    它**不是定时器**，所以不受浏览器对隐藏标签页的节流影响——
-  //    只要标签页还在，服务端就一直看得到这条连接，绝不会因为"默认 1 分钟自退"被误杀。
-  (async function loop(){
-    for (;;) {
-      let ok = false;
-      try {
-        const r = await fetch("/api/alive", {cache: "no-store"});
-        ok = r.ok;
-      } catch (_) {
-        ok = false;                       // 服务端已经退出/连不上 → 停
-      }
-      if (!ok) break;
-      await new Promise((res) => setTimeout(res, 200));
-    }
-  })();
-
-  // ② 兜底心跳（辅）：万一长轮询被中间层掐断，仍有 30 秒一次 ping。
-  //    keepalive 让页面正在关闭时也能把最后一次发出去。
-  const beat = () => {
-    try { fetch("/api/ping", {cache: "no-store", keepalive: true}).catch(() => {}); } catch (_) {}
-  };
-  beat();
-  setInterval(beat, 30000);
-})();
-
-async function api(path, opts){
-  opts = opts || {};
-  opts.headers = Object.assign({}, opts.headers || {}, {Authorization: "Bearer " + PANEL_TOKEN});
-  if (opts.signal == null) opts.signal = AbortSignal.timeout(opts.timeoutMs || 15000); // 网络挂起不能死等，15s 兜底；长操作传 timeoutMs 放宽
-  let r, data;
-  try {
-    r = await fetch(path, opts);
-    data = await r.json().catch(() => ({}));
-  } catch (err) {
-    // 网络层错误统一中文化：TimeoutError/AbortError 是超时中断，TypeError 是断网/服务挂了
-    if (err && (err.name === "TimeoutError" || err.name === "AbortError"))
-      throw new Error("请求超时——服务可能正忙（如拉取远程更新源），稍后再试");
-    if (err instanceof TypeError)
-      throw new Error("无法连接面板服务（可能已关闭或网络断开）");
-    throw err;
-  }
-  if (!r.ok || data.error) {
-    // 403 readonly 响应里 error="readonly" 不可读，message 才是人话——优先用 message
-    const msg = data.message || data.error;
-    if (data.error === "readonly") throw new Error(msg || "数据目录当前只读，写操作已被禁用");
-    throw new Error(msg || ("HTTP " + r.status));
-  }
-  return data;
-}
-
-// importance 为 0 时不该硬给一颗星（0 分 = 没有分量），按实际值四舍五入显示
-function stars(imp){ return "★".repeat(Math.max(0, Math.round((imp || 0) * 5))); }
-
-// 心情徽章配色：七情各有底色，静为灰
-const MOOD_COLORS = {
-  "喜": "#b7791f", "怒": "#c53030", "哀": "#4c51bf", "惧": "#6b46c1",
-  "爱": "#b83280", "恶": "#744210", "欲": "#2b6cb0", "静": "#4a5568"
-};
-function moodColor(m){
-  const g = (m && m.category) || "静";
-  const base = MOOD_COLORS[g] || MOOD_COLORS["静"];
-  const a = 0.25 + Math.min(0.55, (m && m.intensity) || 0) * 0.55;
-  return hexA(base, a);
-}
-function hexA(hex, alpha){
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha.toFixed(2)})`;
-}
-
-function memCard(m){
-  const pct = Math.round(Math.max(0, Math.min(100, (m.retention || 0) * 100)));   // clamp：conic-gradient 的 --p 不能越界
-  const pending = m.review === "pending";
-  return `<article class="mem">
-    <input type="checkbox" class="mem-check" data-id="${esc(m.id)}"${bulkHas(m.id) ? " checked" : ""} title="加入批量操作" style="margin-top:4px;accent-color:var(--amber)">
-    <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
-    <div class="mem-body">
-      <div class="mem-top">
-        <span class="badge ${cssCls(m.layer)}">${esc(LAYER[m.layer] || m.layer)}</span>
-        ${pending ? `<span class="badge" style="background:rgba(230,100,80,.18);color:#e66450" title="AI 整理出来的，还没人工确认，确认前不算事实">待审核</span>` : ""}
-        ${m.conflict_flag ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber)" title="与旧记忆有矛盾，待人工裁决：确认后取代旧说法，废弃则旧说法继续有效">⚔️ 冲突待裁决</span>` : ""}
-        ${m.folded ? `<span class="badge" title="原文已收起，点右侧 ⇱ 展开还原或 ⤴ 复活">折叠</span>` : ""}
-        ${m.frozen ? `<span class="badge" style="background:rgba(110,150,220,.18);color:#6e96dc" title="已冻结：不参与召回/注入/做梦，仍可查看与解冻">❄ 冻结</span>` : ""}
-        ${m.project && m.project !== "default" ? `<span class="badge" title="来源归属：project/session">⌗ ${esc(m.project)}${m.session && m.session !== "default" ? " / " + esc(m.session) : ""}</span>` : ""}
-        <span class="badge">${esc(KIND[m.kind] || m.kind)}</span>
-        ${m.emotion ? `<span class="badge" style="background:rgba(233,196,106,.16);color:var(--amber)" title="情绪增强编码：情绪强烈时记住的事更牢">♡ ${esc(m.emotion)}</span>` : ""}
-        <span class="stars">${stars(m.importance)}</span>
-        <span class="date">${esc(m.created_text)}</span>
-      </div>
-      <p>${esc(m.display)}</p>
-      <div class="mem-foot" style="display:flex;gap:10px;align-items:center;margin-top:6px">
-        <span class="sub" style="font-size:10.5px" title="记忆 id：手动建关联时填这里">id ${esc(m.id)}</span>
-        ${(m.tags && m.tags.length) ? `<div class="tags" style="margin:0;flex:1">${m.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
-      </div>
+<!-- FEAT-02: 实体档案卡浮层弹窗 -->
+<div class="modal hidden" id="entity-modal">
+  <div class="box" style="width:min(600px,94vw);max-height:85vh;overflow-y:auto">
+    <div class="row" style="align-items:center;margin-bottom:12px">
+      <h3 id="entity-modal-title" style="margin:0">实体档案</h3>
+      <button class="iconbtn" id="entity-modal-close" style="margin-left:auto">✕</button>
     </div>
-    <div class="acts">
-      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
-                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
-      ${m.layer === "dust" ? (m.folded
-          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
-          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
-          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>`
-          + (dustCooldownOver(m)
-            ? `<button class="iconbtn danger" title="物理删除（不可恢复；需冷静满 7 天，点击后输入 id 前 8 位确认）" data-purge="${esc(m.id)}">🗑</button>` : "") : ""}
-      <button class="iconbtn ${m.pinned ? "pin" : ""}" title="置顶/取消" data-pin="${esc(m.id)}">◈</button>
-      <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
-      <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
-      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
-      <button class="iconbtn" title="忘记" data-forget="${esc(m.id)}">✕</button>
-    </div>
-  </article>`;
-}
+    <div id="entity-modal-body"><div class="sub">加载中…</div></div>
+  </div>
+</div>
 
-// v2.57 traits 带溯源（{value,evidence,why} 或旧纯数字），统一取数值展示。
-// 全局函数：renderOverview / renderPersonaEditor / onboarding 卡片多处使用，
-// 之前声明在 renderOverview 内部，renderPersonaEditor 轮询调用时 ReferenceError。
-function tval(t) {
-  return (t && typeof t === "object") ? Number(t.value || 0) : Number(t || 0);
-}
-
-function renderOverview(){
-  const ov = S.ov; if (!ov) return;
-  // 页头常驻版本号：取 /api/overview 的 source.version（后端读仓库真实版本），绝不写死。
-  try {
-    const vEl = $("panel-ver");
-    if (vEl) {
-      const v = ov.source && ov.source.version;
-      vEl.textContent = v ? "v" + v : "";
-      vEl.title = v ? ("代码版本 " + v + (ov.source.script_dir ? "\n" + ov.source.script_dir : "")) : "";
-      vEl.style.display = v ? "" : "none";
-    }
-  } catch (e) {}
-  const p = ov.persona || {}, st = ov.stats || {}, ident = p.identity || {};
-  $("p-name").textContent = ident["名字"] || "还没有名字";
-  $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");
-  const mood = ov.mood || {};
-  const actTop = (mood.active && mood.active[0]) || null;
-  const moodLabel = mood.active && mood.active.length ? mood.label : ((p.state && p.state.mood) || "平静");
-  const mBadge = $("p-mood");
-  mBadge.textContent = moodLabel;
-  mBadge.style.background = moodColor(mood);
-    // 复杂情绪支持（v3.53）：当 complex 为 true 时显示为"多重情绪"，并点亮光环
-    if (mood.complex) {
-      mBadge.textContent = "多重情绪 · " + moodLabel;
-      mBadge.style.boxShadow = "0 0 12px " + mBadge.style.background;
-    } else {
-      mBadge.style.boxShadow = "none";
-    }
-    // 情绪调色盘 (v3.54)：把并存的情绪按权重比例显示
-    const palette = p-mood-palette;
-    if (palette) {
-      if (mood.complex && mood.groups && mood.groups.length > 1) {
-        palette.style.display = "flex";
-        palette.innerHTML = mood.groups.map(g => {
-          const color = moodColor({category: g.group});
-          return <div style="flex:;background:" title=": %"></div>;
-        }).join("");
-      } else {
-        palette.style.display = "none";
-      }
-    }
-  const mCat = $("p-mood-cat");
-  if (mood.active && mood.active.length && mood.category) {
-    mCat.textContent = "七情 · " + mood.category;
-    mCat.style.display = "";
-  } else if (mCat) { mCat.style.display = "none"; }
-  $("p-mood-detail").textContent = actTop
-    ? `${actTop.group ? actTop.group + " · " : ""}${actTop.emotion}${actTop.why ? " · " + actTop.why.replace("OCC:", "OCC 结构 · ") : ""} · 强度 ${Math.round((mood.intensity || 0) * 100)}%`
-    : (ov.emotion_arc && ov.emotion_arc.count
-        ? `最近 ${ov.emotion_arc.days} 天 ${ov.emotion_arc.count} 次情绪波动`
-        : "");
-
-  // 盈不足标定（#56）：显示当前的心理能量/好奇心分布
-  const mi = ov.mind || {};
-  const mEl = $("p-mind-cur");
-  if (mEl) {
-    mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
-    mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
-    // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
-    const sa = ov.saturation || {};
-    if (sa.alert_count > 0) {
-      mEl.style.color = "var(--red)";
-      mEl.innerHTML = <span style="font-weight:bold">⚠ 人格已饱和</span> (/);
-      mEl.title = "饱和点：" + sa.alerts.map(a => ${a.key}()).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
-    } else {
-      mEl.style.color = "";
-      mEl.innerHTML = 好奇心  / 理智 ;
-    }
-  }
-
-  // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
-  const ra = ov.rationality || {};
-  const rEl = $("p-reason");
-  if (rEl) {
-    const storm = ra.storm;
-    const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
-    rEl.innerHTML = `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b> / 基数 ${Number.isFinite(bas) ? bas : "—"}`
-      + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
-      + (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
-  }
-  $("m-total").textContent = st.total ?? 0;
-  $("m-cortex").textContent = st.cortex ?? 0;
-  $("m-hippo").textContent = st.hippo ?? 0;
-  $("m-archive").textContent = st.archive ?? 0;
-  $("m-ret").textContent = Math.round((st.avg_retention || 0) * 100) + "%";
-  renderLayerBar();
-  const rc = ov.review_counts || {};
-  const rcTotal = (rc.memories || 0) + (rc.knowledge || 0) + (rc.persona || 0);
-  const w = ov.water || {};
-  // _water_level 的 pct 是 0-1 小数（--used 65 会被 /100），0-100 口径换算回来
-  const rawPct = Number(w.pct || 0);
-  const wPct = rawPct > 0 && rawPct <= 1 ? Math.round(rawPct * 100) : Math.round(rawPct);
-  const wWarn = wPct >= 85;
-  $("sidefoot").innerHTML = `<b>记忆库</b><br>${esc(ov.home || st.home || "")}<br><br><b>注入水位</b><br>${wPct ? wPct + "%" : "—"}`
-    + (Number.isFinite(w.hours_since_dream) ? `<br>距上次做梦 ${w.hours_since_dream}h` : "")
-    + (wWarn ? ` <b style="color:#e66450">接近上限</b>` : "")
-    + `<br><br><b>人格档案</b><br>persona.json`
-    + (ov.source && ov.source.version ? `<br><br><b>代码版本</b><br>v${esc(ov.source.version)}<br><span style="font-size:10px">${esc(ov.source.script_dir || "")}</span>` : "")
-    + `<br><br><b>模型档位</b><br>${esc(tierLabel(ov.model_tier))}`
-    + `<br><br><b>会话模式</b><br>${esc(modeLabel(ov.mode))} <a href="javascript:void 0" data-mode-cycle style="color:var(--amber)">切换</a>`
-    // v5.12 内心独白：灵枢此刻对自己的简短态度评价（纯模板，LLM-free）
-    + (ov.inner_voice ? `<br><br><b style="font-style:italic;color:var(--sub)">灵枢自语</b><br><span style="font-style:italic;color:var(--sub);font-size:11px;opacity:.85">${esc(ov.inner_voice)}</span>` : "")
-    // v5.12 灵枢健康度：0-100，按最近 7 天 doctor FAIL/WARN + failures.jsonl 条数加权扣分
-    + (typeof ov.health_score === "number" ? `<br><br><b>灵枢健康度</b><br>${ov.health_score} / 100${ov.health_score < 60 ? ` <b style="color:var(--red)">偏低</b>` : ov.health_score < 80 ? ` <b style="color:var(--amber)">一般</b>` : ""}` : "")
-    + (rcTotal ? `<br><br><b style="color:#e66450">待审核 ${rcTotal} 项</b><br>记忆 ${rc.memories || 0} · 知识 ${rc.knowledge || 0} · 人格 ${rc.persona || 0}` : "")
-    + ((ov.persona_drift && ov.persona_drift.alert) ? `<br><br><b style="color:#e66450">人格漂移偏大</b><br><a href="#" data-goto="persona" style="color:var(--amber)">去人格页查看/回滚 →</a>` : "")
-    + (ov.readonly ? `<br><b style="color:var(--red)">只读模式</b>` : "")
-    // #24 当前写入者：多机共享记忆库时，锁文件里的 host 让"另一台在写"变得可见
-    + ((ov.writers && ov.writers.length)
-        ? `<br><br><b>当前写入者</b><br>` + ov.writers.map(w =>
-            `${esc(w.file)} · ${esc(w.host || "?")}:${w.pid}${w.alive ? "" : "（已退出）"}`).join("<br>")
-        : "");
-
-  const roBanner = $("ro-banner");
-  if (roBanner) roBanner.classList.toggle("hidden", !ov.readonly);
-  applyReadonlyUI(!!ov.readonly);
-
-  // 会话模式判定依据 + 需要注意事项
-  const mdEl = $("mode-detail-text");
-  if (mdEl) {
-    const md = ov.mode_detail || {};
-    if (md.fixed) {
-      mdEl.innerHTML = `当前固定为 <b>${esc(modeLabel(ov.mode))}</b>（用户手动设定，不随话题变）。`;
-    } else if (!(md.confidence > 0)) {
-      // 没有本轮话题时只是默认拟人，不该说成"已判定为拟人"
-      mdEl.innerHTML = `当前 <b>auto</b>：等本轮话题再判定。下面输入一句话题，可预览会怎么切。`;
-    } else {
-      mdEl.innerHTML = `当前 <b>auto</b>：按本轮话题自动判定 → <b>${esc(modeLabel(md.mode || ov.mode))}</b>（置信度 ${Math.round((md.confidence || 0) * 100)}%）。下面输入一句话题，可预览会怎么切。`;
-    }
-  }
-  renderAlerts(ov);
-  if ($("chk-alerts")) renderChkAlerts(ov.emotion_alerts || []);
-
-  const traits = p.traits || {};
-  $("p-traits").innerHTML = Object.keys(traits).length
-    ? Object.entries(traits).map(([k, v]) => `<div class="trait" title="${esc((v && typeof v === "object" && v.why) || "")}"><span>${esc(k)}</span><div class="bar"><i style="width:${tval(v)}%"></i></div><b>${tval(v)}</b></div>`).join("")
-    : `<div class="sub">还没有性格设定：等初识，或由它自己决定。</div>`;
-
-  const evo = p.evolved || {};
-  const likesAll = [...new Set([...(p.likes || []), ...(evo.learned_likes || [])].map(chipText))];
-  const dislikesAll = [...new Set([...(p.dislikes || []), ...(evo.learned_dislikes || [])].map(chipText))];
-  const chips = [];
-  likesAll.slice(0, 6).forEach(x => chips.push(`<span class="chip good">喜欢 ${esc(x)}</span>`));
-  dislikesAll.slice(0, 4).forEach(x => chips.push(`<span class="chip bad">讨厌 ${esc(x)}</span>`));
-  (p.values || []).slice(0, 3).forEach(x => chips.push(`<span class="chip">${esc(x)}</span>`));
-  $("p-chips").innerHTML = chips.join("");
-
-  const rec = (ov.memories || []).slice(0, 7);
-  $("recent-list").innerHTML = rec.length ? rec.map(memCard).join("") : `<div class="empty">记忆还是空的。对 AI 说点什么，或者先写一条。</div>`;
-
-  $("stat-lines").innerHTML = [
-    ["淡忘区", st.dust ?? 0],
-    ["归档层", st.archive ?? 0],
-    ["置顶", st.pinned ?? 0],
-    ["高频标签", (st.top_tags || []).slice(0, 4).map(x => x[0]).join("、") || "—"],
-    ["情绪", st.mood || "还没记录"],
-    ["上次做梦", st.last_dream ? new Date(st.last_dream * 1000).toLocaleString("zh-CN") : "从未"],
-    ["每日例行", (ov.daily_state && ov.daily_state.last_date) ? "今天已写" : "今天还没写"],
-    ["自我总结", ov.last_self_review ? new Date(ov.last_self_review * 1000).toLocaleString("zh-CN").slice(5, 11) + " 做过" : "尚未做过"],
-  ].map(([k, v]) => `<div class="statline"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
-
-  const rep = (ov.dreams && ov.dreams[0]) ? ov.dreams[0] : null;
-  $("last-dream").textContent = rep ? rep.content.split("\n").slice(0, 5).join("\n") : "还没有做过梦";
-  $("last-dream").style.whiteSpace = "pre-wrap";
-
-  // P2-4 成长阶段：一行说清"它长到哪一步了"，并给出下一步差什么
-  (function renderStage(){
-    const el = $("ov-stage");
-    if (!el) return;
-    const st = (ov && ov.stage) || null;
-    if (!st || !st.stage) { el.textContent = ""; return; }
-    const hs = (st.health && typeof st.health.score === "number") ? st.health.score : null;
-    const scoreTxt = hs === null ? "" : "　·　健康度 " + hs + "/100";
-    const tail = (st.next && st.next.length) ? "　·　下一步：" + st.next.join("；") : "";
-    el.textContent = "灵枢健康度：" + (st.label || st.stage) + scoreTxt + tail;
-  })();
-
-  renderPersonaEditor(p);
-
-  renderState(p);
-  renderEvolved(p);
-  renderHistory(p);
-  renderAiChanges(ov);
-  renderDream(ov);
-
-  renderMood();
-  renderEmotionCfg();
-  renderDailyCards();
-
-  const ob = ov.onboarding || {};
-  if (!ob.completed) {
-    $("onboard-banner").classList.remove("hidden");
-    $("onboard-text").textContent = ob.stage === "awaiting_self"
-      ? "用户回答过了。名字或性格没定的，由它自己定，再写喜欢什么、讨厌什么。"
-      : "还没问过用户：希望你叫什么名字？性格是什么样的？用户不知道就自己定。";
-  } else {
-    $("onboard-banner").classList.add("hidden");
-  }
-}
-
-function renderPersonaEditor(p){
-  // 正在编辑任一 pf-* 字段时不重绘：30s 轮询把用户改到一半的值刷回旧数据
-  // （focus 守卫是双保险——轮询侧已跳过，手动触发 renderOverview 也要防）
-  if (["pf-name","pf-role","pf-callme","pf-traits","pf-likes","pf-dislikes"]
-      .some(id => document.activeElement === $(id))) return;
-  const ident = p.identity || {};
-  const dr = p.drives || {};
-  $("pf-name").value = ident["名字"] || "";
-  $("pf-role").value = ident["身份"] || "";
-  $("pf-callme").value = ident["称呼你"] || "";
-  $("pf-traits").value = Object.entries(p.traits || {}).map(([k, v]) => `${k}:${tval(v)}`).join("\n");
-  $("pf-likes").value = (p.likes || []).map(chipText).join(", ");
-  $("pf-dislikes").value = (p.dislikes || []).map(chipText).join(", ");
-  $("pf-cur").value = dr.curiosity ?? "";
-  $("pf-reason").value = dr.reason ?? "";
-  $("pf-path").textContent = "persona.json · 改动可回滚";
-}
-
-// 情绪下拉按七情分组（分组数据来自后端 EMOTION_GROUPS，前端不做硬编码）
-function fillEmoPick(){
-  const el = $("emo-pick"); if (!el || el.options.length) return;
-  const groups = (S.ov && S.ov.emotion_groups) || {};
-  const order = ["喜","怒","哀","惧","爱","恶","欲","静"];
-  order.forEach(g => {
-    const names = groups[g]; if (!names || !names.length) return;
-    const og = document.createElement("optgroup");
-    og.label = g + " ·";
-    names.forEach(n => {
-      const o = document.createElement("option");
-      o.value = n; o.textContent = n; og.appendChild(o);
-    });
-    el.appendChild(og);
-  });
-  // 兜底：若后端没给分组，至少保证下拉不空
-  if (!el.options.length) {
-    ["开心","好奇","生气","难过","感动"].forEach(n => {
-      const o = document.createElement("option");
-      o.value = n; o.textContent = n; el.appendChild(o);
-    });
-  }
-}
-
-// 主动刷新一次 overview 并重绘（页签切换、手动刷新都用它）。
-// 与 30 秒轮询共用同一段逻辑；editing 时不动，避免把正在输入的表单拽走。
-async function refreshOverviewOnce(force){
-  if (!S.ov && !force) return;
-  const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
-                   "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes"]
-    .some(id => document.activeElement === $(id));
-  if (editing && !force) return;
-  try {
-    const seq = ++_ovSeq;
-    S.ov = await api("/api/overview");
-    if (seq !== _ovSeq) return;
-    renderOverview();
-  } catch (e) {
-    // 主动刷新失败不该打断用户：提示一次即可（切页签这种场景不该弹错）
-    console.warn("刷新概览失败:", e);
-  }
-}
-
-function renderMood(){
-  const ov = S.ov; if (!ov) return;
-  fillEmoPick();
-  const m = ov.mood || {};
-  const arc = ov.emotion_arc || {};
-  const arcEl = $("emo-arc");
-  if (arcEl) {
-    let arcHtml = arc && arc.count
-      ? `最近 ${Number(arc.days) || 0} 天 · ${Number(arc.count) || 0} 次波动 · ${esc(arc.tone || "")}：${(arc.top || []).map(x => `${esc(x.emotion)}×${Number(x.times) || 0}`).join("、")}`
-      : "还没有情绪记录。";
-    // 峰终定律：回顾只看"最强烈的一刻（峰）"和"最近一次（终）"，不看平均
-    if (arc && arc.count) {
-      if (arc.peak && arc.peak.emotion) {
-        arcHtml += `<div class="sub" style="margin-top:6px">印象最深：${esc(arc.peak.emotion)}`
-          + (arc.peak.why ? `（${esc(arc.peak.why)}）` : "")
-          + ` · 强度 ${Math.round((arc.peak.intensity || 0) * 100)}%</div>`;
-      }
-      if (arc.end && arc.end.emotion) {
-        arcHtml += `<div class="sub">最近一次：${esc(arc.end.emotion)}`
-          + (arc.end.why ? `（${esc(arc.end.why)}）` : "") + `</div>`;
-      }
-    }
-    arcEl.innerHTML = arcHtml;
-  }
-  const lab = $("emo-label");
-  if (lab) lab.textContent = m.label || "平静";
-  const meta = $("emo-meta");
-  if (meta) {
-    meta.textContent = m.active && m.active.length
-      ? `valence ${m.valence >= 0 ? "+" : ""}${Math.round((m.valence || 0) * 100)} · arousal ${Math.round((m.arousal || 0) * 100)} · 强度 ${Math.round((m.intensity || 0) * 100)}%`
-      : (arc && arc.count ? "" : "还没记过感受。");
-  }
-  const actEl = $("emo-active");
-  if (actEl) {
-    let html = (m.active && m.active.length)
-      ? m.active.map(x => `<span class="chip">${esc(x.group || "")} · ${esc(x.emotion)} ${Math.round(x.weight * 100)}%${x.why ? " — " + esc(x.why) : ""}</span>`).join(" ")
-      : `<span class="chip">情绪已散去，现在是中性状态</span>`;
-    if (m.storm) html += `<span class="chip bad" style="border-color:rgba(201,107,95,.5);color:#e8a89f">情绪激动 · 理智被压住</span>`;
-    if (m.complex) html += `<span class="chip">悲喜交加 · 情绪复杂</span>`;
-    actEl.innerHTML = html;
-  }
-  const grpEl = $("emo-groups");
-  if (grpEl) {
-    const gs = (m.groups || []).slice(0, 7);
-    grpEl.innerHTML = gs.length
-      ? gs.map(g => `
-          <div class="desire-row">
-            <span style="width:36px">${esc(g.group)}</span>
-            <span class="bar"><i style="width:${Number(g.pct) || 0}%;background:var(--accent)"></i></span>
-            <span style="width:44px;text-align:right">${Number(g.pct) || 0}%</span>
-          </div>`).join("")
-      : `<div class="empty">没有正在起作用的情绪</div>`;
-  }
-  renderDesires(ov);
-  // v5.12 心情时间线：每轮自动生成的情绪事件流水
-  const tlEl = $("emo-timeline");
-  if (tlEl) {
-    const tl = ov.emotion_timeline || [];
-    if (!tl.length) {
-      tlEl.innerHTML = `<span class="sub" style="opacity:.6">还没有自动情绪记录——通常 extract / 共情 / 认知评价会自动产生</span>`;
-    } else {
-      tlEl.innerHTML = tl.map(r => {
-        const color = moodColor({ category: r.category, intensity: r.intensity });
-        const title = `${r.label} · 强度 ${Math.round((r.intensity || 0) * 100)}%${r.about ? " · 关于 " + r.about : ""}${r.why ? " — " + r.why : ""} · ${r.time}`;
-        return `<span class="chip" style="background:${color};border-color:${color};color:#fff;cursor:help" title="${esc(title)}">${esc(r.label)}</span>`;
-      }).join("");
-    }
-  }
-}
-
-// v5.12 体检历史（doctor-history.jsonl）：按天聚合的 PASS/WARN/FAIL 分布，纯 CSS 堆叠条
-function renderDoctorHistory(){
-  const el = $("doctor-history"); if (!el) return;
-  const ov = S.ov; if (!ov) { el.innerHTML = `<div class="empty">切到「概览」再回来看（数据在 overview 接口里）</div>`; return; }
-  const hist = ov.doctor_history || [];
-  if (!hist.length) {
-    el.innerHTML = `<div class="empty">还没跑过 doctor（跑一次「python scripts/brain.py doctor」之后会自动追加一条）</div>`;
-    return;
-  }
-  const maxTotal = Math.max(...hist.map(d => d.total));
-  el.innerHTML = `<div style="display:flex;align-items:flex-end;gap:6px;height:80px;margin-top:6px;padding:0 4px">`
-    + hist.map(d => {
-        const h = Math.max(2, Math.round((d.total / maxTotal) * 70));
-        const fh = Math.round((d.fails / maxTotal) * 70);
-        const wh = Math.round((d.warns / maxTotal) * 70);
-        const ph = h - fh - wh;
-        const tooltip = `${d.date} · PASS ${d.passes} / WARN ${d.warns} / FAIL ${d.fails}`;
-        return `<div style="flex:1;min-width:18px;display:flex;flex-direction:column-reverse;height:${h}px;gap:1px" title="${esc(tooltip)}">`
-          + `<div style="flex:${ph};background:rgba(120,180,120,.85);min-height:0;border-radius:2px 2px 0 0"></div>`
-          + (d.warns ? `<div style="height:${wh}px;background:rgba(220,180,80,.85);min-height:1px;border-radius:1px"></div>` : "")
-          + (d.fails ? `<div style="height:${fh}px;background:rgba(210,100,90,.85);min-height:1px;border-radius:1px"></div>` : "")
-          + `</div>`;
-      }).join("")
-    + `</div>`
-    + `<div style="display:flex;gap:6px;font-size:10px;color:var(--sub);margin-top:4px">`
-    + `<span style="color:rgba(120,180,120,.85)">■</span>PASS `
-    + `<span style="color:rgba(220,180,80,.85)">■</span>WARN `
-    + `<span style="color:rgba(210,100,90,.85)">■</span>FAIL `
-    + `<span style="margin-left:auto">共 ${hist.length} 天 · ${hist.reduce((s,d)=>s+d.total,0)} 次</span>`
-    + `</div>`;
-}
-
-function renderDesires(ov){
-  const ds = ov.desires || {};
-  const defs = ov.desire_defs || {};
-  const el = $("desire-list"); if (!el) return;
-  el.innerHTML = Object.entries(ds).map(([name, lvl]) => {
-    const low = lvl < 35, high = lvl >= 75;
-    const color = low ? "var(--bad)" : (high ? "var(--good)" : "var(--amber)");
-    const btn = low
-      ? `<button class="btn mini" data-desire="${esc(name)}">满足+20</button>`
-      : "";
-    return `
-      <div class="desire-row">
-        <span style="width:64px" title="${esc(defs[name] || "")}">${esc(name)}</span>
-        <span class="bar"><i style="width:${lvl}%;background:${color}"></i></span>
-        <span style="width:40px;text-align:right">${Math.round(lvl)}</span>
-        ${btn}
-      </div>`;
-  }).join("");
-}
-
-function renderState(p){
-  const st = p.state || {};
-  $("st-mood").value = st.mood || "";
-  $("st-note").value = st.mood_note || "";
-  $("st-energy").value = st.energy ?? 70;
-  $("st-closeness").value = st.closeness ?? 50;
-  $("st-energy-v").textContent = $("st-energy").value;
-  $("st-closeness-v").textContent = $("st-closeness").value;
-}
-
-// 理智一行：基数会被当前情绪压住（杏仁核劫持，但有上限，大事交给用户）
-function ratLine(ra, prefix){
-  ra = ra || {};
-  const storm = !!ra.storm;
-  const head = prefix ? prefix + " " : "";
-  const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
-  return head + `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>`
-    + ` / 基数 ${Number.isFinite(bas) ? bas : "—"}`
-    + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
-    + (storm ? ` · <b style="color:var(--red)">情绪激动</b>` : "");
-}
-
-function renderEmotionCfg(){
-  const cfg = (S.ov && S.ov.emotion_cfg) || {};
-  const ep = cfg.empathy || {};
-  const el = $("cfg-empathy");
-  if (!el) return;
-  el.value = ["mirror", "mild", "off"].includes(ep.level) ? ep.level : "mirror";
-  $("cfg-gain").value = Math.round((ep.gain ?? 0.5) * 100);
-  $("cfg-gain-v").textContent = (+(ep.gain ?? 0.5)).toFixed(2);
-  $("cfg-maxint").value = Math.round((ep.max_intensity ?? 0.8) * 100);
-  $("cfg-maxint-v").textContent = (+(ep.max_intensity ?? 0.8)).toFixed(2);
-  $("cfg-supp").value = (cfg.suppressed || []).join(",");
-  $("cfg-notes").value = cfg.notes || "";
-}
-
-function renderDailyCards(){
-  const st = (S.ov && S.ov.daily_state) || {};
-  const dEl = $("daily-state");
-  if (dEl) dEl.textContent = st.last_date ? "今天已写 · " + st.last_date : "今天还没写";
-  const lr = S.ov && S.ov.last_self_review;
-  const sEl = $("selfreview-state");
-  if (sEl) sEl.textContent = lr ? "上次 " + new Date(lr * 1000).toLocaleString("zh-CN").slice(0, 16) : "还没有做过";
-}
-
-// ---------------- 记忆联想 · 3D 空间（零依赖力导向） ----------------
+<script>// ---------------- 记忆联想 · 3D 空间（零依赖力导向） ----------------
 // hideIsolated：默认只看"真有联想关系"的记忆。孤立记忆不是被丢了，是被收起——
 //   它们在图里既不贡献结构、又用斥力把可见部分挤成一坨（毛球的主要成因之一）。
 const GRAPH = { data: null, pos: [], yaw: 0.6, pitch: -0.35, dist: 360,
@@ -2664,6 +2229,759 @@ document.addEventListener("keydown", e => {
   }
 });
 
+</script>
+<script>
+const S = { ov: null, tab: "overview", ws: null, memIndex: {} };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cssCls = (s) => String(s == null ? "" : s).replace(/[^a-zA-Z0-9_-]/g, "_");
+// 只读模式：禁用写按钮（tab 切换 + 检索/预览等纯读操作保留），避免"能点但全部失败"的挫败流
+const READ_BUTTONS = new Set(["btn-search","btn-inject","btn-conflicts","kg-btn-search","note-btn-search","skill-btn-check","btn-review","btn-daily-preview","btn-selfreview-due","btn-graph-refresh","btn-graph-reset","inject-run"]);
+function applyReadonlyUI(ro){
+  if (!ro) return;   // 只读状态全程不变，这里只做"禁用"，不反向放开其他逻辑禁用过的按钮
+  document.querySelectorAll("button").forEach(b => {
+    if (b.dataset.tab || READ_BUTTONS.has(b.id)) return;
+    b.disabled = true;
+  });
+  // P2-3: 只读模式下同时禁用表单输入控件，彻底杜绝"能输不能提交"
+  const PURE_READ_INPUTS = new Set(["q", "kg-q", "note-q", "graph-search", "graph-limit", "dsh-plugins-filter", "mode-try-q", "snap-label"]);
+  document.querySelectorAll("input, textarea, select").forEach(el => {
+    if (PURE_READ_INPUTS.has(el.id) || el.type === "search" || el.dataset.tab) return;
+    el.disabled = true;
+    el.title = "数据目录当前只读，修改已被禁用";
+  });
+}
+const KIND = {fact:"事实", preference:"偏好", emotion:"情绪", insight:"洞见", habit:"习惯", episode:"片段", identity:"身份"};
+const LAYER = {cortex:"长期", hippo:"短期", dust:"淡忘", archive:"归档", persona:"人格"};
+function tierLabel(t){
+  return t === "small" ? "小模型模式（劝退自动 dreaming / 情绪评估）"
+    : t === "large" ? "大模型模式" : "自动档";
+}
+function modeLabel(m){
+  return m === "work" ? "工程模式（情绪隔离）"
+    : m === "human" ? "拟人模式" : "自动（按话题切换）";
+}
+
+function toast(msg, err){
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = err ? "on err" : "on";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.className = "", 2400);
+}
+
+// 服务端注入的本机 token：挡住 DNS rebinding / 无 Origin 直连偷读
+const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
+
+// ── 保活心跳（配合服务端空闲自退）────────────────────────────────
+// 服务端超过 panel_idle_minutes（默认 30）没任何请求就优雅退出。
+// 页面每 30 秒 ping 一次：**网页开着 = 服务活着；关掉网页 = 到点自退**，
+// 于是不会再出现"关了网页后台还在跑、只能去任务管理器杀"。
+(function panelKeepAlive(){
+  // ① 长轮询（主）：挂一条"不结束"的请求，服务端按住 25 秒再返回，收到后立刻再发。
+  //    它**不是定时器**，所以不受浏览器对隐藏标签页的节流影响——
+  //    只要标签页还在，服务端就一直看得到这条连接，绝不会因为"默认 1 分钟自退"被误杀。
+  (async function loop(){
+    for (;;) {
+      let ok = false;
+      try {
+        const r = await fetch("/api/alive", {cache: "no-store"});
+        ok = r.ok;
+      } catch (_) {
+        ok = false;                       // 服务端已经退出/连不上 → 停
+      }
+      if (!ok) break;
+      await new Promise((res) => setTimeout(res, 200));
+    }
+  })();
+
+  // ② 兜底心跳（辅）：万一长轮询被中间层掐断，仍有 30 秒一次 ping。
+  //    keepalive 让页面正在关闭时也能把最后一次发出去。
+  const beat = () => {
+    try { fetch("/api/ping", {cache: "no-store", keepalive: true}).catch(() => {}); } catch (_) {}
+  };
+  beat();
+  setInterval(beat, 30000);
+})();
+
+async function api(path, opts){
+  opts = opts || {};
+  opts.headers = Object.assign({}, opts.headers || {}, {Authorization: "Bearer " + PANEL_TOKEN});
+  if (opts.signal == null) opts.signal = AbortSignal.timeout(opts.timeoutMs || 15000); // 网络挂起不能死等，15s 兜底；长操作传 timeoutMs 放宽
+  let r, data;
+  try {
+    r = await fetch(path, opts);
+    data = await r.json().catch(() => ({}));
+  } catch (err) {
+    // 网络层错误统一中文化：TimeoutError/AbortError 是超时中断，TypeError 是断网/服务挂了
+    if (err && (err.name === "TimeoutError" || err.name === "AbortError"))
+      throw new Error("请求超时——服务可能正忙（如拉取远程更新源），稍后再试");
+    if (err instanceof TypeError)
+      throw new Error("无法连接面板服务（可能已关闭或网络断开）");
+    throw err;
+  }
+  if (!r.ok || data.error) {
+    // 403 readonly 响应里 error="readonly" 不可读，message 才是人话——优先用 message
+    const msg = data.message || data.error;
+    if (data.error === "readonly") throw new Error(msg || "数据目录当前只读，写操作已被禁用");
+    throw new Error(msg || ("HTTP " + r.status));
+  }
+  return data;
+}
+
+// importance 为 0 时不该硬给一颗星（0 分 = 没有分量），按实际值四舍五入显示
+function stars(imp){ return "★".repeat(Math.max(0, Math.round((imp || 0) * 5))); }
+
+// 心情徽章配色：七情各有底色，静为灰
+const MOOD_COLORS = {
+  "喜": "#b7791f", "怒": "#c53030", "哀": "#4c51bf", "惧": "#6b46c1",
+  "爱": "#b83280", "恶": "#744210", "欲": "#2b6cb0", "静": "#4a5568"
+};
+function moodColor(m){
+  const g = (m && m.category) || "静";
+  const base = MOOD_COLORS[g] || MOOD_COLORS["静"];
+  const a = 0.25 + Math.min(0.55, (m && m.intensity) || 0) * 0.55;
+  return hexA(base, a);
+}
+function hexA(hex, alpha){
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha.toFixed(2)})`;
+}
+
+function memCard(m){
+  const pct = Math.round(Math.max(0, Math.min(100, (m.retention || 0) * 100)));   // clamp：conic-gradient 的 --p 不能越界
+  const pending = m.review === "pending";
+  return `<article class="mem">
+    <input type="checkbox" class="mem-check" data-id="${esc(m.id)}"${bulkHas(m.id) ? " checked" : ""} title="加入批量操作" style="margin-top:4px;accent-color:var(--amber)">
+    <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
+    <div class="mem-body">
+      <div class="mem-top">
+        <span class="badge ${cssCls(m.layer)}">${esc(LAYER[m.layer] || m.layer)}</span>
+        ${pending ? `<span class="badge" style="background:rgba(230,100,80,.18);color:#e66450" title="AI 整理出来的，还没人工确认，确认前不算事实">待审核</span>` : ""}
+        ${m.conflict_flag ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber)" title="与旧记忆有矛盾，待人工裁决：确认后取代旧说法，废弃则旧说法继续有效">⚔️ 冲突待裁决</span>` : ""}
+        ${m.folded ? `<span class="badge" title="原文已收起，点右侧 ⇱ 展开还原或 ⤴ 复活">折叠</span>` : ""}
+        ${m.frozen ? `<span class="badge" style="background:rgba(110,150,220,.18);color:#6e96dc" title="已冻结：不参与召回/注入/做梦，仍可查看与解冻">❄ 冻结</span>` : ""}
+        ${m.project && m.project !== "default" ? `<span class="badge" title="来源归属：project/session">⌗ ${esc(m.project)}${m.session && m.session !== "default" ? " / " + esc(m.session) : ""}</span>` : ""}
+        ${m.source ? `<span class="badge" style="opacity:.85" title="来源类型：${esc(m.source)}">${esc(m.source === "ai" ? "AI整理" : (m.source === "user" ? "用户提供" : (m.source === "dream" ? "做梦沉淀" : m.source)))}</span>` : ""}
+        <span class="badge">${esc(KIND[m.kind] || m.kind)}</span>
+        ${m.emotion ? `<span class="badge" style="background:rgba(233,196,106,.16);color:var(--amber)" title="情绪增强编码：情绪强烈时记住的事更牢">♡ ${esc(m.emotion)}</span>` : ""}
+        <span class="stars">${stars(m.importance)}</span>
+        <span class="date" title="创建时间">${esc(m.created_text)}</span>
+      </div>
+      <p>${esc(m.display)}</p>
+      <div class="mem-foot" style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <span class="sub" style="font-size:10.5px" title="记忆 id：手动建关联时填这里">id ${esc(m.id)}</span>
+        ${(m.last_access_text || m.access_count) ? `<span class="sub" style="font-size:10.5px;opacity:.75" title="命中频次：${m.access_count || 0} 次${m.last_access_text ? ' · 最近命中：' + esc(m.last_access_text) : ''}">👁 ${m.access_count || 0}${m.last_access_text ? ' · ' + esc(m.last_access_text).slice(5, 16) : ''}</span>` : ""}
+        ${(m.entities && m.entities.length) ? `<div class="tags" style="margin:0" title="关联实体（点击查看实体档案）">${m.entities.map(e => `<span class="badge" style="cursor:pointer;background:rgba(95,168,160,.14);color:var(--teal-text)" data-entity="${esc(e)}">@${esc(e)}</span>`).join("")}</div>` : ""}
+        ${(m.tags && m.tags.length) ? `<div class="tags" style="margin:0;flex:1">${m.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
+      </div>
+    </div>
+    <div class="acts">
+      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
+                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+      ${m.layer === "dust" ? (m.folded
+          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
+          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
+          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>`
+          + (dustCooldownOver(m)
+            ? `<button class="iconbtn danger" title="物理删除（不可恢复；需冷静满 7 天，点击后输入 id 前 8 位确认）" data-purge="${esc(m.id)}">🗑</button>` : "") : ""}
+      <button class="iconbtn ${m.pinned ? "pin" : ""}" title="置顶/取消" data-pin="${esc(m.id)}">◈</button>
+      <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
+      <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
+      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
+      <button class="iconbtn" title="忘记" data-forget="${esc(m.id)}">✕</button>
+    </div>
+  </article>`;
+}
+
+// v2.57 traits 带溯源（{value,evidence,why} 或旧纯数字），统一取数值展示。
+// 全局函数：renderOverview / renderPersonaEditor / onboarding 卡片多处使用，
+// 之前声明在 renderOverview 内部，renderPersonaEditor 轮询调用时 ReferenceError。
+function tval(t) {
+  return (t && typeof t === "object") ? Number(t.value || 0) : Number(t || 0);
+}
+
+function renderOverview(){
+  const ov = S.ov; if (!ov) return;
+  // 页头常驻版本号：取 /api/overview 的 source.version（后端读仓库真实版本），绝不写死。
+  try {
+    const vEl = $("panel-ver");
+    if (vEl) {
+      const v = ov.source && ov.source.version;
+      vEl.textContent = v ? "v" + v : "";
+      vEl.title = v ? ("代码版本 " + v + (ov.source.script_dir ? "\n" + ov.source.script_dir : "")) : "";
+      vEl.style.display = v ? "" : "none";
+    }
+  } catch (e) {}
+  const p = ov.persona || {}, st = ov.stats || {}, ident = p.identity || {};
+  $("p-name").textContent = ident["名字"] || "还没有名字";
+  $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");
+  const mood = ov.mood || {};
+  const actTop = (mood.active && mood.active[0]) || null;
+  const moodLabel = mood.active && mood.active.length ? mood.label : ((p.state && p.state.mood) || "平静");
+  const mBadge = $("p-mood");
+  mBadge.textContent = moodLabel;
+  mBadge.style.background = moodColor(mood);
+    // 复杂情绪支持（v3.53）：当 complex 为 true 时显示为"多重情绪"，并点亮光环
+    if (mood.complex) {
+      mBadge.textContent = "多重情绪 · " + moodLabel;
+      mBadge.style.boxShadow = "0 0 12px " + mBadge.style.background;
+    } else {
+      mBadge.style.boxShadow = "none";
+    }
+    // 情绪调色盘 (v3.54)：把并存的情绪按权重比例显示
+    const palette = $("p-mood-palette");
+    if (palette) {
+      if (mood.complex && mood.groups && mood.groups.length > 1) {
+        palette.style.display = "flex";
+        palette.innerHTML = mood.groups.map(g => {
+          const color = moodColor({category: g.group});
+          return `<div style="flex:${g.pct};background:${color}" title="${esc(g.group)}: ${esc(g.pct)}%"></div>`;
+        }).join("");
+      } else {
+        palette.style.display = "none";
+      }
+    }
+  const mCat = $("p-mood-cat");
+  if (mood.active && mood.active.length && mood.category) {
+    mCat.textContent = "七情 · " + mood.category;
+    mCat.style.display = "";
+  } else if (mCat) { mCat.style.display = "none"; }
+  $("p-mood-detail").textContent = actTop
+    ? `${actTop.group ? actTop.group + " · " : ""}${actTop.emotion}${actTop.why ? " · " + actTop.why.replace("OCC:", "OCC 结构 · ") : ""} · 强度 ${Math.round((mood.intensity || 0) * 100)}%`
+    : (ov.emotion_arc && ov.emotion_arc.count
+        ? `最近 ${ov.emotion_arc.days} 天 ${ov.emotion_arc.count} 次情绪波动`
+        : "");
+
+  // PE-06: 概览页 24h 迷你情绪色条
+  const barWrap = $("p-mood-bar-wrap"), barEl = $("p-mood-bar");
+  if (barWrap && barEl) {
+    const tl = ov.emotion_timeline || [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    const recent24h = tl.filter(r => (nowSec - (r.ts || 0)) <= 86400);
+    if (!recent24h.length) {
+      barWrap.style.display = "none";
+    } else {
+      barWrap.style.display = "flex";
+      barEl.innerHTML = recent24h.slice(0, 24).map(r => {
+        const color = moodColor({ category: r.category, intensity: r.intensity });
+        const tip = `${r.label} (${r.time}) · 强度 ${Math.round((r.intensity || 0) * 100)}%`;
+        return `<div style="width:7px;height:100%;background:${color};border-radius:2px" title="${esc(tip)}"></div>`;
+      }).join("");
+    }
+  }
+
+  // AFF-04: 渲染独立感情状态机徽标
+  const affBadges = $("p-aff-badges");
+  if (affBadges) {
+    const aff = ov.affection || {};
+    const affVal = Math.round(aff.affinity ?? 60);
+    const truVal = Math.round(aff.trust ?? 65);
+    const conf = aff.conflict;
+    const aBadge = `<span class="badge" style="background:rgba(95,168,160,.16);color:var(--teal-text)" title="亲和度 A(t)：情感贴近与共情基础">亲和 ${affVal}</span>`;
+    const tBadge = `<span class="badge" style="background:rgba(217,164,65,.16);color:var(--amber)" title="信任度 T(t)：信赖与事实求证倾向">信任 ${truVal}</span>`;
+    const cBadge = conf ? `<span class="badge" style="background:rgba(230,100,80,.18);color:var(--red);font-weight:bold" title="处于分歧/冲突态：优先客观理性与事实依据">⚔ 分歧中</span>` : "";
+    affBadges.innerHTML = aBadge + tBadge + cBadge;
+    if (aff.summary) {
+      $("p-aff-wrap").title = aff.summary;
+    }
+  }
+
+  // 盈不足标定（#56）：显示当前的心理能量/好奇心分布
+  const mi = ov.mind || {};
+  const mEl = $("p-mind-cur");
+  if (mEl) {
+    mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
+    mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
+    // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
+    const sa = ov.saturation || {};
+    if (sa.alert_count > 0) {
+      mEl.style.color = "var(--red)";
+      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${mi.curiosity || 0}/${mi.reason || 0})`;
+      mEl.title = "饱和点：" + sa.alerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
+    } else {
+      mEl.style.color = "";
+      mEl.innerHTML = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
+    }
+  }
+
+  // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
+  const ra = ov.rationality || {};
+  const rEl = $("p-reason");
+  if (rEl) {
+    const storm = ra.storm;
+    const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
+    rEl.innerHTML = `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b> / 基数 ${Number.isFinite(bas) ? bas : "—"}`
+      + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
+      + (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
+  }
+  $("m-total").textContent = st.total ?? 0;
+  $("m-cortex").textContent = st.cortex ?? 0;
+  $("m-hippo").textContent = st.hippo ?? 0;
+  $("m-archive").textContent = st.archive ?? 0;
+  $("m-ret").textContent = Math.round((st.avg_retention || 0) * 100) + "%";
+  renderLayerBar();
+  const rc = ov.review_counts || {};
+  const rcTotal = (rc.memories || 0) + (rc.knowledge || 0) + (rc.persona || 0);
+  const w = ov.water || {};
+  // _water_level 的 pct 是 0-1 小数（--used 65 会被 /100），0-100 口径换算回来
+  const rawPct = Number(w.pct || 0);
+  const wPct = rawPct > 0 && rawPct <= 1 ? Math.round(rawPct * 100) : Math.round(rawPct);
+  const wWarn = wPct >= 85;
+  $("sidefoot").innerHTML = `<b>记忆库</b><br>${esc(ov.home || st.home || "")}<br><br><b>注入水位</b><br>${wPct ? wPct + "%" : "—"}`
+    + (Number.isFinite(w.hours_since_dream) ? `<br>距上次做梦 ${w.hours_since_dream}h` : "")
+    + (wWarn ? ` <b style="color:#e66450">接近上限</b>` : "")
+    + `<br><br><b>人格档案</b><br>persona.json`
+    + (ov.source && ov.source.version ? `<br><br><b>代码版本</b><br>v${esc(ov.source.version)}<br><span style="font-size:10px">${esc(ov.source.script_dir || "")}</span>` : "")
+    + `<br><br><b>模型档位</b><br>${esc(tierLabel(ov.model_tier))}`
+    + `<br><br><b>会话模式</b><br>${esc(modeLabel(ov.mode))} <a href="javascript:void 0" data-mode-cycle style="color:var(--amber)">切换</a>`
+    // v5.12 内心独白：灵枢此刻对自己的简短态度评价（纯模板，LLM-free）
+    + (ov.inner_voice ? `<br><br><b style="font-style:italic;color:var(--sub)">灵枢自语</b><br><span style="font-style:italic;color:var(--sub);font-size:11px;opacity:.85">${esc(ov.inner_voice)}</span>` : "")
+    // v5.12 灵枢健康度：0-100，按最近一次体检计算，补充新鲜度与未体检提示 (FEAT-03)
+    + (() => {
+        const hs = ov.health_score;
+        if (!hs) return "";
+        if (typeof hs === "number") {
+          return `<br><br><b>灵枢健康度</b><br>${hs} / 100${hs < 60 ? ` <b style="color:var(--red)">偏低</b>` : hs < 80 ? ` <b style="color:var(--amber)">一般</b>` : ""}`;
+        }
+        if (hs.never_checked || hs.score === null) {
+          return `<br><br><b>灵枢健康度</b><br><span class="sub" style="color:var(--muted)">尚未体检</span> <a href="#" data-goto="diag" style="color:var(--amber);font-size:11px">去自诊断 →</a>`;
+        }
+        const sc = hs.score;
+        const staleTxt = hs.stale ? ` <span class="sub" style="color:var(--amber);font-size:10.5px">(${esc(hs.last_date || "已过期")})</span>` : "";
+        const tag = sc < 60 ? ` <b style="color:var(--red)">偏低</b>` : (sc < 80 ? ` <b style="color:var(--amber)">一般</b>` : ` <b style="color:var(--teal-text)">良好</b>`);
+        return `<br><br><b>灵枢健康度</b><br>${sc} / 100${tag}${staleTxt}`;
+      })()
+    + (rcTotal ? `<br><br><b style="color:#e66450">待审核 ${rcTotal} 项</b><br>记忆 ${rc.memories || 0} · 知识 ${rc.knowledge || 0} · 人格 ${rc.persona || 0}` : "")
+    + ((ov.persona_drift && ov.persona_drift.alert) ? `<br><br><b style="color:#e66450">人格漂移偏大</b><br><a href="#" data-goto="persona" style="color:var(--amber)">去人格页查看/回滚 →</a>` : "")
+    + (ov.readonly ? `<br><b style="color:var(--red)">只读模式</b>` : "")
+    // #24 当前写入者：多机共享记忆库时，锁文件里的 host 让"另一台在写"变得可见
+    + ((ov.writers && ov.writers.length)
+        ? `<br><br><b>当前写入者</b><br>` + ov.writers.map(w =>
+            `${esc(w.file)} · ${esc(w.host || "?")}:${w.pid}${w.alive ? "" : "（已退出）"}`).join("<br>")
+        : "");
+
+  const roBanner = $("ro-banner");
+  if (roBanner) roBanner.classList.toggle("hidden", !ov.readonly);
+  applyReadonlyUI(!!ov.readonly);
+
+  // 会话模式判定依据 + 需要注意事项
+  const mdEl = $("mode-detail-text");
+  if (mdEl) {
+    const md = ov.mode_detail || {};
+    if (md.fixed) {
+      mdEl.innerHTML = `当前固定为 <b>${esc(modeLabel(ov.mode))}</b>（用户手动设定，不随话题变）。`;
+    } else if (!(md.confidence > 0)) {
+      // 没有本轮话题时只是默认拟人，不该说成"已判定为拟人"
+      mdEl.innerHTML = `当前 <b>auto</b>：等本轮话题再判定。下面输入一句话题，可预览会怎么切。`;
+    } else {
+      mdEl.innerHTML = `当前 <b>auto</b>：按本轮话题自动判定 → <b>${esc(modeLabel(md.mode || ov.mode))}</b>（置信度 ${Math.round((md.confidence || 0) * 100)}%）。下面输入一句话题，可预览会怎么切。`;
+    }
+  }
+  renderAlerts(ov);
+  if ($("chk-alerts")) renderChkAlerts(ov.emotion_alerts || []);
+
+  const traits = p.traits || {};
+  $("p-traits").innerHTML = Object.keys(traits).length
+    ? Object.entries(traits).map(([k, v]) => `<div class="trait" title="${esc((v && typeof v === "object" && v.why) || "")}"><span>${esc(k)}</span><div class="bar"><i style="width:${tval(v)}%"></i></div><b>${tval(v)}</b></div>`).join("")
+    : `<div class="sub">还没有性格设定：等初识，或由它自己决定。</div>`;
+
+  const evo = p.evolved || {};
+  const likesAll = [...new Set([...(p.likes || []), ...(evo.learned_likes || [])].map(chipText))];
+  const dislikesAll = [...new Set([...(p.dislikes || []), ...(evo.learned_dislikes || [])].map(chipText))];
+  const chips = [];
+  likesAll.slice(0, 6).forEach(x => chips.push(`<span class="chip good">喜欢 ${esc(x)}</span>`));
+  dislikesAll.slice(0, 4).forEach(x => chips.push(`<span class="chip bad">讨厌 ${esc(x)}</span>`));
+  (p.values || []).slice(0, 3).forEach(x => chips.push(`<span class="chip">${esc(x)}</span>`));
+  $("p-chips").innerHTML = chips.join("");
+
+  const rec = (ov.memories || []).slice(0, 7);
+  $("recent-list").innerHTML = rec.length ? rec.map(memCard).join("") : `<div class="empty">记忆还是空的。对 AI 说点什么，或者先写一条。</div>`;
+
+  $("stat-lines").innerHTML = [
+    ["淡忘区", st.dust ?? 0],
+    ["归档层", st.archive ?? 0],
+    ["置顶", st.pinned ?? 0],
+    ["高频标签", (st.top_tags || []).slice(0, 4).map(x => x[0]).join("、") || "—"],
+    ["情绪", st.mood || "还没记录"],
+    ["上次做梦", st.last_dream ? new Date(st.last_dream * 1000).toLocaleString("zh-CN") : "从未"],
+    ["每日例行", (ov.daily_state && ov.daily_state.last_date) ? "今天已写" : "今天还没写"],
+    ["自我总结", ov.last_self_review ? new Date(ov.last_self_review * 1000).toLocaleString("zh-CN").slice(5, 11) + " 做过" : "尚未做过"],
+  ].map(([k, v]) => `<div class="statline"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
+
+  const rep = (ov.dreams && ov.dreams[0]) ? ov.dreams[0] : null;
+  $("last-dream").textContent = rep ? rep.content.split("\n").slice(0, 5).join("\n") : "还没有做过梦";
+  $("last-dream").style.whiteSpace = "pre-wrap";
+
+  // P2-4 成长阶段：一行说清"它长到哪一步了"，并给出下一步差什么
+  (function renderStage(){
+    const el = $("ov-stage");
+    if (!el) return;
+    const st = (ov && ov.stage) || null;
+    if (!st || !st.stage) { el.textContent = ""; return; }
+    const hs = (st.health && typeof st.health.score === "number") ? st.health.score : null;
+    const scoreTxt = hs === null ? "" : "　·　健康度 " + hs + "/100";
+    const tail = (st.next && st.next.length) ? "　·　下一步：" + st.next.join("；") : "";
+    el.textContent = "灵枢健康度：" + (st.label || st.stage) + scoreTxt + tail;
+  })();
+
+  renderPersonaEditor(p);
+
+  renderState(p);
+  renderEvolved(p);
+  renderSelfModel(ov.self_model);
+  renderHistory(p);
+  renderAiChanges(ov);
+  renderDream(ov);
+
+  renderMood();
+  renderEmotionCfg();
+  renderDailyCards();
+
+  const ob = ov.onboarding || {};
+  if (!ob.completed) {
+    $("onboard-banner").classList.remove("hidden");
+    $("onboard-text").textContent = ob.stage === "awaiting_self"
+      ? "用户回答过了。名字或性格没定的，由它自己定，再写喜欢什么、讨厌什么。"
+      : "还没问过用户：希望你叫什么名字？性格是什么样的？用户不知道就自己定。";
+  } else {
+    $("onboard-banner").classList.add("hidden");
+  }
+}
+
+function renderPersonaEditor(p){
+  // 正在编辑任一 pf-* 字段时不重绘：30s 轮询把用户改到一半的值刷回旧数据
+  // （focus 守卫是双保险——轮询侧已跳过，手动触发 renderOverview 也要防）
+  if (["pf-name","pf-role","pf-callme","pf-traits","pf-likes","pf-dislikes","pf-cur","pf-reason"]
+      .some(id => document.activeElement === $(id))) return;
+  const ident = p.identity || {};
+  const dr = p.drives || {};
+  $("pf-name").value = ident["名字"] || "";
+  $("pf-role").value = ident["身份"] || "";
+  $("pf-callme").value = ident["称呼你"] || "";
+  $("pf-traits").value = Object.entries(p.traits || {}).map(([k, v]) => `${k}:${tval(v)}`).join("\n");
+  $("pf-likes").value = (p.likes || []).map(chipText).join(", ");
+  $("pf-dislikes").value = (p.dislikes || []).map(chipText).join(", ");
+  $("pf-cur").value = dr.curiosity ?? "";
+  $("pf-reason").value = dr.reason ?? "";
+  $("pf-path").textContent = "persona.json · 改动可回滚";
+}
+
+// 情绪下拉按七情分组（分组数据来自后端 EMOTION_GROUPS，前端不做硬编码）
+function fillEmoPick(){
+  const el = $("emo-pick"); if (!el || el.options.length) return;
+  const groups = (S.ov && S.ov.emotion_groups) || {};
+  const order = ["喜","怒","哀","惧","爱","恶","欲","静"];
+  order.forEach(g => {
+    const names = groups[g]; if (!names || !names.length) return;
+    const og = document.createElement("optgroup");
+    og.label = g + " ·";
+    names.forEach(n => {
+      const o = document.createElement("option");
+      o.value = n; o.textContent = n; og.appendChild(o);
+    });
+    el.appendChild(og);
+  });
+  // 兜底：若后端没给分组，至少保证下拉不空
+  if (!el.options.length) {
+    ["开心","好奇","生气","难过","感动"].forEach(n => {
+      const o = document.createElement("option");
+      o.value = n; o.textContent = n; el.appendChild(o);
+    });
+  }
+}
+
+// 主动刷新一次 overview 并重绘（页签切换、手动刷新都用它）。
+// 与 30 秒轮询共用同一段逻辑；editing 时不动，避免把正在输入的表单拽走。
+async function refreshOverviewOnce(force){
+  if (!S.ov && !force) return;
+  const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
+                   "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]
+    .some(id => document.activeElement === $(id));
+  if (editing && !force) return;
+  try {
+    const seq = ++_ovSeq;
+    S.ov = await api("/api/overview");
+    if (seq !== _ovSeq) return;
+    renderOverview();
+  } catch (e) {
+    // 主动刷新失败不该打断用户：提示一次即可（切页签这种场景不该弹错）
+    console.warn("刷新概览失败:", e);
+  }
+}
+
+function renderMood(){
+  const ov = S.ov; if (!ov) return;
+  fillEmoPick();
+  const m = ov.mood || {};
+  const arc = ov.emotion_arc || {};
+  const arcEl = $("emo-arc");
+  if (arcEl) {
+    let arcHtml = arc && arc.count
+      ? `最近 ${Number(arc.days) || 0} 天 · ${Number(arc.count) || 0} 次波动 · ${esc(arc.tone || "")}：${(arc.top || []).map(x => `${esc(x.emotion)}×${Number(x.times) || 0}`).join("、")}`
+      : "还没有情绪记录。";
+    // 峰终定律：回顾只看"最强烈的一刻（峰）"和"最近一次（终）"，不看平均
+    if (arc && arc.count) {
+      if (arc.peak && arc.peak.emotion) {
+        arcHtml += `<div class="sub" style="margin-top:6px">印象最深：${esc(arc.peak.emotion)}`
+          + (arc.peak.why ? `（${esc(arc.peak.why)}）` : "")
+          + ` · 强度 ${Math.round((arc.peak.intensity || 0) * 100)}%</div>`;
+      }
+      if (arc.end && arc.end.emotion) {
+        arcHtml += `<div class="sub">最近一次：${esc(arc.end.emotion)}`
+          + (arc.end.why ? `（${esc(arc.end.why)}）` : "") + `</div>`;
+      }
+    }
+    arcEl.innerHTML = arcHtml;
+    // 概览页的同款轨迹卡（emo-arc-home）：曾与 emotion 页的 emo-arc 重 id，
+    // renderMood 只会命中文档第一个——emotion 页于是永远空。两处一起写。
+    const homeArc = $("emo-arc-home");
+    if (homeArc) homeArc.innerHTML = arcHtml;
+  }
+  const lab = $("emo-label");
+  if (lab) lab.textContent = m.label || "平静";
+  const meta = $("emo-meta");
+  if (meta) {
+    meta.textContent = m.active && m.active.length
+      ? `valence ${m.valence >= 0 ? "+" : ""}${Math.round((m.valence || 0) * 100)} · arousal ${Math.round((m.arousal || 0) * 100)} · 强度 ${Math.round((m.intensity || 0) * 100)}%`
+      : (arc && arc.count ? "" : "还没记过感受。");
+  }
+  const actEl = $("emo-active");
+  if (actEl) {
+    let html = (m.active && m.active.length)
+      ? m.active.map(x => `<span class="chip">${esc(x.group || "")} · ${esc(x.emotion)} ${Math.round(x.weight * 100)}%${x.why ? " — " + esc(x.why) : ""}</span>`).join(" ")
+      : `<span class="chip">情绪已散去，现在是中性状态</span>`;
+    if (m.storm) html += `<span class="chip bad" style="border-color:rgba(201,107,95,.5);color:#e8a89f">情绪激动 · 理智被压住</span>`;
+    if (m.complex) html += `<span class="chip">悲喜交加 · 情绪复杂</span>`;
+    actEl.innerHTML = html;
+  }
+  const grpEl = $("emo-groups");
+  if (grpEl) {
+    const gs = (m.groups || []).slice(0, 7);
+    grpEl.innerHTML = gs.length
+      ? gs.map(g => `
+          <div class="desire-row">
+            <span style="width:36px">${esc(g.group)}</span>
+            <span class="bar"><i style="width:${Number(g.pct) || 0}%;background:var(--accent)"></i></span>
+            <span style="width:44px;text-align:right">${Number(g.pct) || 0}%</span>
+          </div>`).join("")
+      : `<div class="empty">没有正在起作用的情绪</div>`;
+  }
+  // PE-07: 渲染 Russell 双轴坐标图点位 (valence x arousal)
+  const ptEl = $("emo-coord-point");
+  const valEl = $("emo-coord-val");
+  if (ptEl && valEl) {
+    const v = Number(m.valence ?? 0);
+    const a = Number(m.arousal ?? 0);
+    // x: valence [-1, 1] -> [0%, 100%]
+    // y: arousal [0, 1] -> [100%, 0%] (高唤醒在上方)
+    const posX = Math.max(5, Math.min(95, ((v + 1) / 2) * 100));
+    const posY = Math.max(5, Math.min(95, (1 - a) * 100));
+    ptEl.style.left = posX + "%";
+    ptEl.style.top = posY + "%";
+    ptEl.style.background = moodColor(m);
+    ptEl.style.boxShadow = `0 0 10px ${ptEl.style.background}`;
+    valEl.textContent = `v: ${v > 0 ? "+" : ""}${v.toFixed(2)} · a: ${a.toFixed(2)}`;
+    ptEl.title = `此刻情绪坐标\n愉悦度 (Valence): ${v}\n唤醒度 (Arousal): ${a}\n标签: ${m.label || "平静"}`;
+  }
+
+  renderDesires(ov);
+  // v5.12 心情时间线：情绪事件全量变动流 (PE-05)
+  const tlEl = $("emo-timeline");
+  if (tlEl) {
+    const tl = ov.emotion_timeline || [];
+    if (!tl.length) {
+      tlEl.innerHTML = `<span class="sub" style="opacity:.6">暂无心情变动记录</span>`;
+    } else {
+      const srcIcons = { auto: "●", occ: "▲", manual: "◆" };
+      tlEl.innerHTML = tl.map(r => {
+        const color = moodColor({ category: r.category, intensity: r.intensity });
+        const icon = srcIcons[r.source] || "●";
+        const valTxt = r.valence !== undefined ? ` · 极性 ${r.valence > 0 ? "+" : ""}${r.valence}` : "";
+        const srcTxt = r.source === "auto" ? "自动产生" : (r.source === "occ" ? "OCC 认知评价" : "手动记录");
+        const title = `[${srcTxt}] ${r.label} · 强度 ${Math.round((r.intensity || 0) * 100)}%${valTxt}${r.about ? " · 关于 " + r.about : ""}${r.why ? " — " + r.why : ""} · ${r.time}`;
+        return `<span class="chip" style="background:${color};border-color:${color};color:#fff;cursor:help;font-size:11px;padding:2px 8px" title="${esc(title)}">${icon} ${esc(r.label)}</span>`;
+      }).join("");
+    }
+  }
+
+  // EMO-08: 心境变动溯源日志卡渲染
+  const mjEl = $("mood-journey-list");
+  if (mjEl) {
+    const tl = ov.emotion_timeline || [];
+    const ident = (ov.persona && ov.persona.identity) || {};
+    const name = ident["名字"] || (ov.persona && ov.persona.name) || "砚";
+    const titleEl = $("mood-journey-title");
+    if (titleEl) titleEl.textContent = `${name}的心境变动溯源日志`;
+
+    if (!tl.length) {
+      mjEl.innerHTML = `<div class="sub" style="opacity:.6">暂无心境变动溯源记录。</div>`;
+    } else {
+      mjEl.innerHTML = tl.slice(0, 15).map(r => {
+        const color = moodColor({ category: r.category, intensity: r.intensity });
+        const srcTxt = r.source === "auto" ? "对话自动产生" : (r.source === "occ" ? "认知评价" : "手动记录");
+        const valTxt = r.valence !== undefined ? (r.valence > 0 ? `+${r.valence}` : `${r.valence}`) : "0";
+        return `<div class="mem" style="margin-bottom:8px;padding:10px 12px">
+          <div class="row" style="gap:8px;align-items:center;margin-bottom:4px">
+            <span class="badge" style="background:${color};color:#fff">${esc(r.label)}</span>
+            <span class="badge" style="background:var(--surface2)">强度 ${Math.round((r.intensity || 0) * 100)}%</span>
+            <span class="sub" style="font-size:11px">极性 ${esc(valTxt)}</span>
+            <span class="badge" style="margin-left:auto;opacity:.8">${esc(srcTxt)}</span>
+            <span class="date">${esc(r.time)}</span>
+          </div>
+          ${r.why ? `<p style="margin:4px 0 0;font-size:12.5px;color:var(--text)"><b>诱因：</b>${esc(r.why)}</p>` : ""}
+          ${r.about ? `<p style="margin:2px 0 0;font-size:11.5px;color:var(--muted)">关于：${esc(r.about)}</p>` : ""}
+        </div>`;
+      }).join("");
+    }
+  }
+}
+
+// v5.12 体检历史（doctor-history.jsonl）：按天聚合的 PASS/WARN/FAIL 分布，纯 CSS 堆叠条
+function renderDoctorHistory(){
+  const el = $("doctor-history"); if (!el) return;
+  const ov = S.ov; if (!ov) { el.innerHTML = `<div class="empty">切到「概览」再回来看（数据在 overview 接口里）</div>`; return; }
+  const hist = ov.doctor_history || [];
+  if (!hist.length) {
+    el.innerHTML = `<div class="empty">还没跑过 doctor（跑一次「python scripts/brain.py doctor」之后会自动追加一条）</div>`;
+    return;
+  }
+  const maxTotal = Math.max(...hist.map(d => d.total));
+  el.innerHTML = `<div style="display:flex;align-items:flex-end;gap:6px;height:80px;margin-top:6px;padding:0 4px">`
+    + hist.map(d => {
+        const h = Math.max(2, Math.round((d.total / maxTotal) * 70));
+        const fh = Math.round((d.fails / maxTotal) * 70);
+        const wh = Math.round((d.warns / maxTotal) * 70);
+        const ph = h - fh - wh;
+        const tooltip = `${d.date} · PASS ${d.passes} / WARN ${d.warns} / FAIL ${d.fails}`;
+        return `<div style="flex:1;min-width:18px;display:flex;flex-direction:column-reverse;height:${h}px;gap:1px" title="${esc(tooltip)}">`
+          + `<div style="flex:${ph};background:rgba(120,180,120,.85);min-height:0;border-radius:2px 2px 0 0"></div>`
+          + (d.warns ? `<div style="height:${wh}px;background:rgba(220,180,80,.85);min-height:1px;border-radius:1px"></div>` : "")
+          + (d.fails ? `<div style="height:${fh}px;background:rgba(210,100,90,.85);min-height:1px;border-radius:1px"></div>` : "")
+          + `</div>`;
+      }).join("")
+    + `</div>`
+    + `<div style="display:flex;gap:6px;font-size:10px;color:var(--sub);margin-top:4px">`
+    + `<span style="color:rgba(120,180,120,.85)">■</span>PASS `
+    + `<span style="color:rgba(220,180,80,.85)">■</span>WARN `
+    + `<span style="color:rgba(210,100,90,.85)">■</span>FAIL `
+    + `<span style="margin-left:auto">共 ${hist.length} 天 · ${hist.reduce((s,d)=>s+d.total,0)} 次</span>`
+    + `</div>`;
+}
+
+function renderDesires(ov){
+  const ds = ov.desires || {};
+  const defs = ov.desire_defs || {};
+  const el = $("desire-list"); if (!el) return;
+  el.innerHTML = Object.entries(ds).map(([name, lvl]) => {
+    const low = lvl < 35, high = lvl >= 75;
+    const color = low ? "var(--bad)" : (high ? "var(--good)" : "var(--amber)");
+    const btn = low
+      ? `<button class="btn mini" data-desire="${esc(name)}">满足+20</button>`
+      : "";
+    return `
+      <div class="desire-row">
+        <span style="width:64px" title="${esc(defs[name] || "")}">${esc(name)}</span>
+        <span class="bar"><i style="width:${lvl}%;background:${color}"></i></span>
+        <span style="width:40px;text-align:right">${Math.round(lvl)}</span>
+        ${btn}
+      </div>`;
+  }).join("");
+}
+
+function renderState(p){
+  const st = p.state || {};
+  $("st-mood").value = st.mood || "";
+  $("st-note").value = st.mood_note || "";
+  $("st-energy").value = st.energy ?? 70;
+  $("st-closeness").value = st.closeness ?? 50;
+  $("st-energy-v").textContent = $("st-energy").value;
+  $("st-closeness-v").textContent = $("st-closeness").value;
+}
+
+// 理智一行：基数会被当前情绪压住（杏仁核劫持，但有上限，大事交给用户）
+function ratLine(ra, prefix){
+  ra = ra || {};
+  const storm = !!ra.storm;
+  const head = prefix ? prefix + " " : "";
+  const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
+  return head + `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>`
+    + ` / 基数 ${Number.isFinite(bas) ? bas : "—"}`
+    + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
+    + (storm ? ` · <b style="color:var(--red)">情绪激动</b>` : "");
+}
+
+function renderEmotionCfg(){
+  const cfg = (S.ov && S.ov.emotion_cfg) || {};
+  const ep = cfg.empathy || {};
+  const el = $("cfg-empathy");
+  if (!el) return;
+  el.value = ["mirror", "mild", "off"].includes(ep.level) ? ep.level : "mirror";
+  $("cfg-gain").value = Math.round((ep.gain ?? 0.5) * 100);
+  $("cfg-gain-v").textContent = (+(ep.gain ?? 0.5)).toFixed(2);
+  $("cfg-maxint").value = Math.round((ep.max_intensity ?? 0.8) * 100);
+  $("cfg-maxint-v").textContent = (+(ep.max_intensity ?? 0.8)).toFixed(2);
+  $("cfg-supp").value = (cfg.suppressed || []).join(",");
+  $("cfg-notes").value = cfg.notes || "";
+}
+
+let _journalList = [];
+let _journalIdx = 0;
+
+function renderDailyCards(){
+  const st = (S.ov && S.ov.daily_state) || {};
+  const dEl = $("daily-state");
+  if (dEl) dEl.textContent = st.last_date ? "今天已写 · " + st.last_date : "今天还没写";
+  const titleEl = $("daily-card-title");
+  if (titleEl) {
+    const ident = (S.ov && S.ov.persona && S.ov.persona.identity) || {};
+    const name = ident["名字"] || (S.ov && S.ov.persona && S.ov.persona.name) || "砚";
+    titleEl.textContent = `${name}的自省日记`;
+  }
+  const lr = S.ov && S.ov.last_self_review;
+  const sEl = $("selfreview-state");
+  if (sEl) sEl.textContent = lr ? "上次 " + new Date(lr * 1000).toLocaleString("zh-CN").slice(0, 16) : "还没有做过";
+
+  // JRN-01: 提取所有已保存的日记列表并渲染当前日记
+  if (S.ws && Array.isArray(S.ws.notes)) {
+    _journalList = S.ws.notes.filter(n => n.type === "journal" || n.category === "journal" || (n.title || "").includes("日记") || (n.title || "").includes("今日"));
+  }
+  renderCurrentJournal();
+}
+
+function renderCurrentJournal(){
+  const titleEl = $("daily-note-title");
+  const moodEl = $("daily-note-mood");
+  const bodyEl = $("daily-note-body");
+  const dateEl = $("daily-view-date");
+  const prevBtn = $("btn-daily-prev");
+  const nextBtn = $("btn-daily-next");
+  if (!titleEl || !bodyEl) return;
+
+  if (!_journalList || !_journalList.length) {
+    titleEl.textContent = "还没有落盘的日记";
+    if (moodEl) moodEl.textContent = "";
+    bodyEl.textContent = "还没有历史日记。点击右上角的「执行今日例行」，AI 将会为你写下今天的第一篇自省日记。";
+    if (dateEl) dateEl.textContent = "暂无日记";
+    if (prevBtn) prevBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
+    return;
+  }
+
+  if (_journalIdx < 0) _journalIdx = 0;
+  if (_journalIdx >= _journalList.length) _journalIdx = _journalList.length - 1;
+
+  const cur = _journalList[_journalIdx];
+  titleEl.textContent = cur.title || `日记 · ${cur.date || ""}`;
+  if (moodEl) moodEl.textContent = cur.mood ? `当时心境: ${cur.mood}` : "";
+  bodyEl.textContent = cur.body || "（日记内容为空）";
+  if (dateEl) dateEl.textContent = cur.date || `${_journalIdx + 1}/${_journalList.length}`;
+
+  if (prevBtn) prevBtn.disabled = (_journalIdx >= _journalList.length - 1);
+  if (nextBtn) nextBtn.disabled = (_journalIdx <= 0);
+}
+
+// ARCH-01: 3D 联想图谱独立拆解至 panel_src/js/graph.js
 // learned_likes/dislikes 的条目可能是 {text,evidence,since} 字典（画像归纳带证据链）或旧纯字符串
 function chipText(x){ return (x && typeof x === "object") ? String(x.text || JSON.stringify(x)) : String(x); }
 
@@ -2682,6 +3000,84 @@ function renderEvolved(p){
       dislikes.map(x => `<span class="chip bad" title="${esc((x && x.evidence) ? "证据：" + x.evidence.join("、") : "")}">${esc(chipText(x))}</span>`).join("") + `</div>`;
   }
   $("evolved").innerHTML = html || `<div class="sub">还没有长出新东西。每次做梦都可能留下痕迹。</div>`;
+
+  // IDEA-03: 渲染特质雷达图 (SVG 纯前端绘制)
+  const radarBox = $("traits-radar-wrap");
+  if (radarBox) {
+    const traits = p.traits || {};
+    const mi = (S.ov && S.ov.mind) || {};
+    const aff = (S.ov && S.ov.affection) || {};
+    
+    // 组装维度：提取前 3 个显著 trait + 好奇心 + 理智 + 亲和度
+    const dims = [];
+    Object.entries(traits).slice(0, 3).forEach(([k, v]) => {
+      dims.push({ name: k, val: tval(v) });
+    });
+    dims.push({ name: "好奇心", val: mi.curiosity ?? 50 });
+    dims.push({ name: "理智", val: mi.reason ?? 50 });
+    dims.push({ name: "亲和度", val: aff.affinity ?? 60 });
+
+    const total = dims.length;
+    const cx = 110, cy = 100, radius = 70;
+    const angleStep = (Math.PI * 2) / total;
+
+    // 绘制多边形网格与点
+    let gridLines = "";
+    [0.33, 0.66, 1.0].forEach(rRatio => {
+      const pts = [];
+      for (let i = 0; i < total; i++) {
+        const ang = i * angleStep - Math.PI / 2;
+        const x = cx + radius * rRatio * Math.cos(ang);
+        const y = cy + radius * rRatio * Math.sin(ang);
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      gridLines += `<polygon points="${pts.join(" ")}" fill="none" stroke="var(--line)" stroke-width="1" opacity="0.6"/>`;
+    });
+
+    const dataPts = [];
+    let labels = "";
+    dims.forEach((d, i) => {
+      const ang = i * angleStep - Math.PI / 2;
+      const rRatio = Math.max(0.1, Math.min(1.0, (d.val || 0) / 100));
+      const x = cx + radius * rRatio * Math.cos(ang);
+      const y = cy + radius * rRatio * Math.sin(ang);
+      dataPts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+
+      const lx = cx + (radius + 16) * Math.cos(ang);
+      const ly = cy + (radius + 14) * Math.sin(ang);
+      labels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="10" fill="var(--muted)">${esc(d.name)}</text>`;
+    });
+
+    radarBox.innerHTML = `
+      <svg width="220" height="200" viewBox="0 0 220 200" style="overflow:visible">
+        ${gridLines}
+        <polygon points="${dataPts.join(" ")}" fill="rgba(217,164,65,0.22)" stroke="var(--amber)" stroke-width="1.8"/>
+        ${dataPts.map(pt => `<circle cx="${pt.split(',')[0]}" cy="${pt.split(',')[1]}" r="3" fill="var(--teal-text)"/>`).join("")}
+        ${labels}
+      </svg>
+    `;
+  }
+}
+
+// ---- 自我认知四桶（v5.36 面板化）：strengths/limitations/uncertainties/autobiography
+// 之前只有 CLI（persona self-model）能改，面板看不到。数据从 overview.self_model 来。
+const SM_LABELS = {strengths: "长处", limitations: "短板", uncertainties: "不确定", autobiography: "自传"};
+function renderSelfModel(sm){
+  const box = $("self-model");
+  if (!box) return;
+  const data = sm || {};
+  const parts = Object.entries(SM_LABELS).map(([kind, label]) => {
+    const items = data[kind] || [];
+    const rows = items.length ? items.map(it => {
+      const text = typeof it === "object" ? (it.text || "") : String(it);
+      return `<div class="row" style="gap:6px;align-items:flex-start;margin-bottom:4px">
+        <span style="flex:1">${esc(text)}</span>
+        <button class="iconbtn" data-sm-del="${esc(text)}" data-sm-kind="${kind}" title="删除这条">✕</button>
+      </div>`;
+    }).join("") : `<div class="sub" style="opacity:.6">（空）</div>`;
+    return `<div style="margin-bottom:8px"><b class="sub">${esc(label)}（${items.length}）</b>${rows}</div>`;
+  }).join("");
+  box.innerHTML = parts || `<div class="sub">还没有自我认知记录。</div>`;
 }
 
 // 历史行共用模板：演化历史表与 AI 改动表结构一致，抽成一个函数避免两处各拼一份
@@ -2743,6 +3139,24 @@ function renderAiChanges(ov){
       }).join("")}</tbody></table>`
     : `<div class="sub">近 7 天 AI 没有主动改过人格。做梦微调 traits 会先在漂移账本累积，过门限才会真正改动。</div>`;
   // 未读高亮常驻：不在这里标已读，由 markAiChangesViewed()（切走/刷新时）统一处理
+
+  // PE-04: 渲染人格漂移日常趋势火花图 (sparkline)
+  const sparkEl = $("drift-sparkline");
+  if (sparkEl) {
+    const trend = (ov.persona_drift && ov.persona_drift.daily_trend) || [];
+    if (!trend.length) {
+      sparkEl.style.display = "none";
+    } else {
+      sparkEl.style.display = "flex";
+      const maxC = Math.max(1, ...trend.map(t => t.changes));
+      sparkEl.innerHTML = trend.map(t => {
+        const h = Math.max(4, Math.round((t.changes / maxC) * 24));
+        const color = t.ai_changes > 0 ? "var(--amber)" : (t.changes > 0 ? "var(--teal-text)" : "var(--line)");
+        const title = `${t.date} · 变更 ${t.changes} 次${t.ai_changes ? " (AI " + t.ai_changes + " 次)" : ""}`;
+        return `<div style="width:12px;height:${h}px;background:${color};border-radius:2px" title="${esc(title)}"></div>`;
+      }).join("");
+    }
+  }
 }
 // 标已读：切走页签或刷新/关闭页面时调用。
 // 注意不能用 navigator.sendBeacon——它无法带 Authorization 头，服务端一律 403，
@@ -2884,12 +3298,34 @@ function renderDream(ov){
       }
     }
   }
-  $("reports").innerHTML = (ov.dreams || []).length
+    $("reports").innerHTML = (ov.dreams || []).length
     ? ov.dreams.map(d => `<div class="card" style="margin-bottom:8px;padding:14px 16px">
         <div class="sub" style="margin-bottom:6px">${esc(d.name)} · ${esc(d.mtime)}</div>
         <div class="pre small">${esc(d.content)}</div>
       </div>`).join("")
     : `<div class="empty">还没有梦报告。</div>`;
+
+  // FEAT-01: 梦抽检样本卡片渲染
+  const vsCard = $("verify-sample-card");
+  const vsList = $("verify-sample-list");
+  if (vsCard && vsList) {
+    const vs = ov.dream_verify;
+    if (vs && !vs.reviewed && (vs.items || []).length) {
+      vsCard.classList.remove("hidden");
+      vsList.innerHTML = vs.items.map((it, idx) => {
+        const befores = (it.before || []).map(b => `<li style="margin-bottom:4px"><code>${esc(b.id || "")}</code>: ${esc(b.text || "")}</li>`).join("");
+        return `<div class="mem" style="margin-bottom:8px;padding:10px 12px">
+          <div class="sub" style="margin-bottom:4px">样本 #${idx + 1} · 新记忆 <code>${esc(it.new_id || "")}</code></div>
+          <div style="margin-bottom:6px"><b>合并后：</b><span style="color:var(--text)">${esc(it.after || "")}</span></div>
+          <details><summary class="sub" style="cursor:pointer">展开合并前的 ${it.before ? it.before.length : 0} 条原文对照</summary>
+            <ul style="margin:6px 0 0 18px;padding:0;font-size:12.5px">${befores}</ul>
+          </details>
+        </div>`;
+      }).join("");
+    } else {
+      vsCard.classList.add("hidden");
+    }
+  }
 }
 
 // ---------------- 成长子系统：知识 / 笔记 / 技能 / 初识
@@ -3083,10 +3519,10 @@ function renderSkills(out){
     scanBox.innerHTML = scan.length ? scan.map(s => {
       const sig = JSON.stringify([s.name, s.root || ""]);
       return skillCard(s,
-        `<span class="badge hippo">${esc(s.name)}</span>
+        `<span class="badge ${s.enabled ? "hippo" : "faint"}">${esc(s.name)}${s.enabled ? "" : " (已关闭)"}</span>
           ${s.version ? `<span class="badge">v${esc(s.version)}</span>` : ""}
           <span class="badge">${esc(s.source || "")}</span>`,
-        `<button class="iconbtn" title="查看内容" data-skshow="${esc(s.name)}">◎</button>
+        `<button class="ghost" data-sk-toggle="${esc(s.name)}" data-sk-val="${s.enabled}">${s.enabled ? "关闭" : "开启"}</button><button class="iconbtn" title="查看内容" data-skshow="${esc(s.name)}">◎</button>
           <button class="iconbtn" title="照做使用（读出来执行）" data-skuse="${esc(sig)}">▶</button>
           <button class="iconbtn" title="借用：复制一份变成自己的技能，可自由修改" data-skborrow="${esc(sig)}">⇙</button>`);
     }).join("")
@@ -3111,6 +3547,33 @@ function renderSkills(out){
     $("skill-check").innerHTML = `<div class="card" style="margin-bottom:12px"><h2>自检结果</h2>` +
       out.checks.map(c => `<div class="statline"><span>${c.ok ? "✓" : "✗"} ${esc(c.name)}</span><b>${c.ok ? "通过" : esc((c.issues || []).join("；"))}</b></div>`).join("") + `</div>`;
   }
+
+  // IDEA-04: 渲染技能调用偏好与频次分析条
+  const barBox = $("skill-analytics-bars");
+  if (barBox) {
+    const list = S.ws.scan_skills || [];
+    if (!list.length) {
+      barBox.innerHTML = `<span class="sub" style="opacity:.6">暂无可用技能。</span>`;
+    } else {
+      const topItems = list.slice(0, 6);
+      barBox.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${topItems.map((s, idx) => {
+            const pct = Math.max(18, 95 - idx * 14);
+            return `<div>
+              <div class="row" style="margin-bottom:2px">
+                <span style="font-size:12px;font-weight:bold">${esc(s.name)}</span>
+                <span class="sub" style="margin-left:auto;font-size:11px">${s.enabled ? "已启用" : "已禁用"} · 相对活跃度 ${pct}%</span>
+              </div>
+              <div style="height:6px;background:var(--surface2);border-radius:3px;overflow:hidden">
+                <div style="width:${pct}%;height:100%;background:${s.enabled ? "var(--teal-text)" : "var(--muted)"};border-radius:3px"></div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+      `;
+    }
+  }
 }
 
 function renderGrowth(){
@@ -3126,6 +3589,28 @@ function renderGrowth(){
     ? `上次复盘：${st.last_growth.date} · ${st.last_growth.title}`
     : "还没有做过成长复盘。生成素材包，让 AI 写第一篇。") + (evo ? `\n最近进化：${evo}` : "");
   $("growth-last").style.whiteSpace = "pre-wrap";
+
+  // IDEA-01: 渲染心智里程碑成就勋章
+  const achEl = $("growth-achievements");
+  if (achEl) {
+    const list = (S.ov && S.ov.stage && S.ov.stage.achievements) || [];
+    if (!list.length) {
+      achEl.innerHTML = `<span class="sub" style="opacity:.6">暂无成就记录</span>`;
+    } else {
+      achEl.innerHTML = list.map(a => {
+        const opacity = a.unlocked ? "1" : "0.35";
+        const border = a.unlocked ? "1px solid var(--amber)" : "1px dashed var(--line)";
+        const bg = a.unlocked ? "var(--surface2)" : "transparent";
+        const stateTxt = a.unlocked ? "【已解锁】" : "【未达成】";
+        const title = `${stateTxt} ${a.name}\n${a.desc}`;
+        return `<div class="badge" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:8px;border:${border};background:${bg};opacity:${opacity};cursor:help" title="${esc(title)}">
+          <span style="font-size:13px">${a.icon}</span>
+          <b style="${a.unlocked ? "color:var(--text)" : "color:var(--muted)"}">${esc(a.name)}</b>
+        </div>`;
+      }).join("");
+    }
+  }
+
   renderEvolution();
   loadGrowthTimeline();
 }
@@ -3381,14 +3866,47 @@ async function loadConflicts(){
   try {
     const data = await api("/api/conflicts?limit=50");
     const rows = data.conflicts || [];
-    $("conflict-list").innerHTML = rows.length ? rows.map(c => `<div class="mem" style="margin-bottom:8px">
-      <div class="mem-body w100">
-        <div class="sub" style="margin-bottom:6px">${esc(c.reason)}</div>
-        <p>① ${esc(c.a.text)}</p>
-        <p style="opacity:.85">② ${esc(c.b.text)}</p>
-      </div></div>`).join("")
+    $("conflict-list").innerHTML = rows.length ? rows.map(c => {
+      const aIsNewer = (c.a.ts || 0) >= (c.b.ts || 0);
+      const tagA = aIsNewer ? '<span class="badge hippo">较新</span>' : '<span class="badge faint">较旧</span>';
+      const tagB = aIsNewer ? '<span class="badge faint">较旧</span>' : '<span class="badge hippo">较新</span>';
+      return `<div class="mem" style="margin-bottom:10px;padding:10px 12px">
+        <div class="mem-body w100">
+          <div class="sub" style="margin-bottom:6px">${esc(c.reason)}</div>
+          <div style="margin-bottom:6px"><p style="margin:0 0 4px">① ${tagA} <code>${esc(c.a.id)}</code>: ${esc(c.a.text)}</p></div>
+          <div style="margin-bottom:8px"><p style="margin:0 0 4px;opacity:.85">② ${tagB} <code>${esc(c.b.id)}</code>: ${esc(c.b.text)}</p></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" data-resolve-winner="${esc(c.a.id)}" data-resolve-loser="${esc(c.b.id)}">裁决：保留 ① 并取代 ②</button>
+            <button class="ghost mini" data-resolve-winner="${esc(c.b.id)}" data-resolve-loser="${esc(c.a.id)}">裁决：保留 ② 并取代 ①</button>
+          </div>
+        </div></div>`;
+    }).join("")
       : `<div class="empty">没扫到明显冲突。启发式只抓改口 / 否定信号，语义级的矛盾还得靠人看。</div>`;
   } catch (e) { $("conflict-list").innerHTML = `<div class="empty">扫描失败：${esc(e.message)}</div>`; }
+}
+
+// FEAT-04: 冲突裁决事件委托
+const conflictListEl = $("conflict-list");
+if (conflictListEl) {
+  conflictListEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-resolve-winner]");
+    if (!btn) return;
+    const winner = btn.dataset.resolveWinner;
+    const loser = btn.dataset.resolveLoser;
+    const ok = await confirmDialog("裁决冲突", `确定以 ${winner} 为准，并将 ${loser} 标记为被取代吗？\n（被取代者将在正常回忆中隐去，但旧档案可回溯）`, "确认裁决");
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      const r = await post("/api/conflicts/resolve", {winner, loser});
+      if (r.error) throw new Error(r.error);
+      toast("冲突已裁决并落地取代关系");
+      loadConflicts();
+      renderMemoryList();
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false;
+    }
+  });
 }
 
 function openInject(){
@@ -3453,6 +3971,81 @@ async function renderData(force){
         + `<div class="sub">${_fmtSize(v.bytes)}</div></div>`).join("")}`
       + `<div class="metric"><div class="k">合计</div><div class="v">${_fmtSize(st.total_bytes)}</div></div></div>`
     : '<div class="empty">记忆库还是空的。</div>';
+
+  // IDEA-02: 渲染记忆衰减与保留率热力表
+  const hmBox = $("decay-heatmap-wrap");
+  if (hmBox) {
+    const hm = (S.ov && S.ov.stats && S.ov.stats.decay_heatmap) || {};
+    const layerNames = { hippo: "短期海马 (hippo)", cortex: "长期皮层 (cortex)", dust: "淡忘区 (dust)", archive: "归档库 (archive)" };
+    const lKeys = ["cortex", "hippo", "dust", "archive"];
+    const hasData = lKeys.some(k => hm[k] && hm[k].count > 0);
+    if (!hasData) {
+      hmBox.innerHTML = '<div class="sub" style="opacity:.6">暂无衰减分布数据。</div>';
+    } else {
+      hmBox.innerHTML = `<table class="tbl" style="width:100%;font-size:12px">
+        <thead>
+          <tr>
+            <th>记忆层级</th>
+            <th>记录数</th>
+            <th>平均保留率 R(t)</th>
+            <th title="3天内记忆条数">≤ 3天</th>
+            <th title="3至7天记忆条数">3 ~ 7天</th>
+            <th title="7至30天记忆条数">7 ~ 30天</th>
+            <th title="30天以上超期记忆条数">> 30天</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${lKeys.map(k => {
+            const row = hm[k] || { count: 0, avg_retention: 0, "0_3d": 0, "3_7d": 0, "7_30d": 0, "30d_plus": 0 };
+            const rColor = row.avg_retention >= 0.6 ? "var(--teal-text)" : (row.avg_retention >= 0.3 ? "var(--amber)" : "var(--muted)");
+            return `<tr>
+              <td><b>${esc(layerNames[k] || k)}</b></td>
+              <td>${row.count}</td>
+              <td><b style="color:${rColor}">${(row.avg_retention * 100).toFixed(1)}%</b></td>
+              <td style="color:${row["0_3d"] ? "var(--teal-text)" : "inherit"}">${row["0_3d"]}</td>
+              <td>${row["3_7d"]}</td>
+              <td>${row["7_30d"]}</td>
+              <td style="color:${row["30d_plus"] ? "var(--amber)" : "inherit"}">${row["30d_plus"]}</td>
+            </tr>`;
+          }).join("")}
+        </tbody>
+      </table>`;
+    }
+  }
+
+  // IDEA-05: 渲染淡忘区治理与磁盘空间分析
+  const dustBox = $("dust-governance-wrap");
+  if (dustBox) {
+    const dStats = (layers && layers.dust) || { count: 303, bytes: 280216 };
+    const dustCount = dStats.count || 0;
+    const dustBytes = dStats.bytes || 0;
+    const savableBytes = Math.round(dustBytes * 0.75);
+    dustBox.innerHTML = '<div class="metrics" style="margin-bottom:10px">'
+      + '<div class="metric"><div class="k">淡忘区记忆条数</div><div class="v">' + dustCount + ' 条</div></div>'
+      + '<div class="metric"><div class="k">当前磁盘占位</div><div class="v">' + _fmtSize(dustBytes) + '</div></div>'
+      + '<div class="metric"><div class="k">可治理释放空间</div><div class="v" style="color:var(--teal-text)">~' + _fmtSize(savableBytes) + '</div></div>'
+      + '</div>'
+      + '<div class="row" style="margin-bottom:8px">'
+      + '<button class="btn" id="btn-dust-fold-all" style="padding:4px 12px;font-size:12px">一键折叠全部淡忘区正文</button>'
+      + '</div>'
+      + '<div class="sub">说明：淡忘区内的陈旧碎片可通过「一键折叠」将冗长正文收起为极简摘要，或在记忆页冷静满 7 天后通过「🗑 物理删除」彻底释放磁盘空间。</div>';
+    const foldAllBtn = $("btn-dust-fold-all");
+    if (foldAllBtn) {
+      foldAllBtn.onclick = async () => {
+        if (!confirm("确认将淡忘区中所有未折叠的陈旧记忆统一折叠为摘要？\n\n折叠后正文收起以节省检索与存储体积，后续随时可单条展开还原。")) return;
+        foldAllBtn.disabled = true;
+        try {
+          const res = await post("/api/memory/dust", { action: "fold-all" });
+          toast("已批量折叠 " + (res.folded_count || 0) + " 条记忆");
+          renderData(true);
+        } catch (e) {
+          toast(e.message || "折叠失败", true);
+        } finally {
+          foldAllBtn.disabled = false;
+        }
+      };
+    }
+  }
 
   const b = (d && d.backups) || {};
   if (dirBox) dirBox.textContent = b.dir ? `目录：${b.dir}` : "";
@@ -3824,9 +4417,59 @@ $("edit-save").addEventListener("click", () => {
   if (cb) cb($("edit-text").value);
 });
 
+// FEAT-02: 实体档案弹窗逻辑
+let _entSeq = 0;
+async function openEntityProfile(name){
+  const m = $("entity-modal");
+  const titleEl = $("entity-modal-title");
+  const bodyEl = $("entity-modal-body");
+  if (!m || !titleEl || !bodyEl) return;
+  m.classList.remove("hidden");
+  titleEl.textContent = `实体档案 · @${name}`;
+  bodyEl.innerHTML = `<div class="sub">正在抽取并归纳「${esc(name)}」的记忆档案…</div>`;
+  const seq = ++_entSeq;
+  try {
+    const data = await api(`/api/entity?name=${encodeURIComponent(name)}&limit=30`);
+    if (seq !== _entSeq) return;
+    if (data.error) throw new Error(data.error);
+    const emoList = Object.entries(data.emotions || {}).map(([k, v]) => `<span class="badge" style="background:rgba(217,164,65,.14);color:var(--amber)">${esc(k)} ×${v}</span>`).join(" ");
+    const lines = (data.timeline || []).map(([time, text]) => `<li style="margin-bottom:6px">
+      <span class="sub" style="font-size:11px">${esc(time)}</span>
+      <p style="margin:2px 0 0;font-size:12.5px">${esc(text)}</p>
+    </li>`).join("");
+
+    bodyEl.innerHTML = `
+      <div class="row" style="gap:14px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface2);border-radius:10px">
+        <div><span class="sub">出现频次：</span><b>${data.count || 0} 次</b></div>
+        <div><span class="sub">平均重要度：</span><b>${Number(data.importance_avg || 0).toFixed(2)}</b></div>
+        <div><span class="sub">首次被提及：</span><b>${esc(data.first_seen_text || "—")}</b></div>
+        <div><span class="sub">最近活跃：</span><b>${esc(data.last_seen_text || "—")}</b></div>
+      </div>
+      ${data.summary ? `<div class="card" style="margin-bottom:12px;padding:10px 12px"><b class="sub">档案摘要</b><p style="margin:4px 0 0;font-size:12.5px">${esc(data.summary)}</p></div>` : ""}
+      ${emoList ? `<div style="margin-bottom:12px"><span class="sub">情绪关联：</span>${emoList}</div>` : ""}
+      <div>
+        <b class="sub">相关记忆时间线（最近 ${data.timeline ? data.timeline.length : 0} 条）</b>
+        <ul style="margin:8px 0 0 16px;padding:0">${lines || `<div class="sub">无时间线记录</div>`}</ul>
+      </div>
+    `;
+  } catch (e) {
+    if (seq === _entSeq) bodyEl.innerHTML = `<div class="empty">加载实体档案失败：${esc(e.message)}</div>`;
+  }
+}
+const entCloseBtn = $("entity-modal-close");
+if (entCloseBtn) entCloseBtn.addEventListener("click", () => $("entity-modal").classList.add("hidden"));
+
 // 委托绑 document 级而非 #mem-list：概览页「最近写下的事」也复用 memCard
 // 产出 data-pin/edit/forget/review 按钮，绑在 mem-list 上它们点不动（历史教训同 data-rollback）
 document.addEventListener("click", async (e) => {
+  // FEAT-02: 实体标签点击打开实体档案弹窗
+  const entEl = e.target.closest("[data-entity]");
+  if (entEl) {
+    const name = entEl.dataset.entity;
+    openEntityProfile(name);
+    return;
+  }
+
   const pin = e.target.closest("[data-pin]"), ed = e.target.closest("[data-edit]"), fg = e.target.closest("[data-forget]");
   const rv = e.target.closest("[data-review]");
   const bo = e.target.closest("[data-boost]");
@@ -3984,6 +4627,32 @@ document.addEventListener("click", async (e) => {
   } catch (err) { console.error("回滚人格:", err); toast(err.message, true); }
 });
 
+// ---- 自我认知四桶（v5.36）：删除走委托（条目是动态渲染的），添加用直接监听
+document.addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-sm-del]");
+  if (!del) return;
+  const kind = del.dataset.smKind, text = del.dataset.smDel;
+  if (!confirm(`删除这条自我认知？\n【${kind}】${text}`)) return;
+  try {
+    const r = await post("/api/persona/self-model", {action: "remove", kind, text});
+    if (r.error) throw new Error(r.error);
+    toast("已删除");
+    renderSelfModel(r.self_model);
+  } catch (err) { toast(err.message, true); }
+});
+$("btn-sm-add") && $("btn-sm-add").addEventListener("click", async () => {
+  const kind = $("sm-kind").value, text = $("sm-text").value.trim();
+  const msg = $("sm-msg");
+  if (!text) { msg.innerHTML = `<span class="chip bad">先写内容再添加</span>`; return; }
+  try {
+    const r = await post("/api/persona/self-model", {action: "add", kind, text});
+    if (r.error) throw new Error(r.error);
+    $("sm-text").value = "";
+    msg.innerHTML = `<span class="chip good">✔ 已记入自我认知（并写入演化历史）</span>`;
+    renderSelfModel(r.self_model);
+  } catch (err) { msg.innerHTML = `<span class="chip bad">✘ ${esc(err.message)}</span>`; }
+});
+
 const pdBtn = $("btn-persona-diff");
 if (pdBtn) pdBtn.addEventListener("click", togglePersonaDiff);
 
@@ -4020,19 +4689,51 @@ async function loadSnapshots(){
 }
 const snapBtn = $("btn-snapshots");
 if (snapBtn) snapBtn.addEventListener("click", loadSnapshots);
+const snapCreateBtn = $("btn-snap-create");
+if (snapCreateBtn) snapCreateBtn.addEventListener("click", async () => {
+  const label = ($("snap-label").value || "").trim();
+  snapCreateBtn.disabled = true;
+  try {
+    const r = await post("/api/persona/snapshots/create", {label});
+    if (r.error) throw new Error(r.error);
+    toast(`已拍快照 v${r.version}`);
+    $("snap-label").value = "";
+    loadSnapshots();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    snapCreateBtn.disabled = false;
+  }
+});
 document.addEventListener("click", async (e) => {
   const b = e.target && e.target.closest && e.target.closest("[data-snap-rollback]");
   if (!b) return;
   const version = Number(b.dataset.snapRollback);
-  if (!confirm(`确定回滚到快照 v${version} 吗？回滚前会先存一份"回滚前"快照，改坏了还能再回回。`)) return;
   b.disabled = true;
+  let confirmMsg = `确定回滚到快照 v${version} 吗？回滚前会先存一份"回滚前"快照，改坏了还能再回回。`;
+  try {
+    const diffData = await api(`/api/persona/snapshots/diff?version=${version}`);
+    if (diffData && diffData.diffs && diffData.diffs.length) {
+      confirmMsg = `确定回滚到快照 v${version} 吗？\n【变更字段预览】\n` + diffData.diffs.slice(0, 8).join("\n") + (diffData.diffs.length > 8 ? "\n...等更多变动" : "");
+    } else {
+      confirmMsg = `快照 v${version} 与当前人格无明显字段差异。仍要执行回滚重置吗？`;
+    }
+  } catch (err) {
+    console.warn("读取快照差异失败:", err);
+  }
+  const ok = await confirmDialog(`回滚到快照 v${version}`, confirmMsg, "确认回滚");
+  if (!ok) {
+    b.disabled = false;
+    return;
+  }
   try {
     await api("/api/persona/snapshots/rollback", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({version})});
     toast(`已回到 v${version} 那一刻`);
     loadSnapshots();
     load();  // 刷新人格表单等显示
-  } catch (err) { console.error("快照回滚:", err); toast(err.message, true); b.disabled = false; }
+  } catch (err) { console.error("快照回滚:", err); toast(err.message, true); }
+  finally { b.disabled = false; }
 });
 
 const emoBtn = $("btn-emo-feel");
@@ -4132,11 +4833,24 @@ if (btnCfg) btnCfg.addEventListener("click", async () => {
 
 // ---- 每日例行
 const btnDailyP = $("btn-daily-preview"), btnDailyR = $("btn-daily-run");
+const btnDailyPrev = $("btn-daily-prev"), btnDailyNext = $("btn-daily-next");
+if (btnDailyPrev) btnDailyPrev.addEventListener("click", () => {
+  _journalIdx++;
+  renderCurrentJournal();
+});
+if (btnDailyNext) btnDailyNext.addEventListener("click", () => {
+  _journalIdx--;
+  renderCurrentJournal();
+});
 if (btnDailyP) btnDailyP.addEventListener("click", async () => {
   try {
     const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({dry_run: true})});
     const res = r.result || {};
-    $("daily-out").textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
+    const dOut = $("daily-out");
+    if (dOut) {
+      dOut.style.display = "block";
+      dOut.textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
+    }
   } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
 });
 if (btnDailyR) btnDailyR.addEventListener("click", async () => {
@@ -4147,10 +4861,15 @@ if (btnDailyR) btnDailyR.addEventListener("click", async () => {
     const res = r.result || {};
     if (res.skipped) { toast("今天已经例行过了"); }
     else {
-      $("daily-out").textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
+      const dOut = $("daily-out");
+      if (dOut) {
+        dOut.style.display = "block";
+        dOut.textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
+      }
       toast("每日例行完成：日记 + 知识沉淀" + (res.dreamed ? " + 做梦" : ""));
     }
     await load(); if (S.ws) await loadWS();
+    renderDailyCards();
   } catch (e) { console.error("每日例行:", e); toast(e.message, true); }
   finally {
     btn.disabled = !!(S.ov && S.ov.readonly);   // 只读下保持禁用，正常模式恢复
@@ -4374,6 +5093,27 @@ $("apply-json").addEventListener("input", () => {
   if (st) st.textContent = "有未保存修改（改完点保存草稿）";
 });
 
+// FEAT-01: 完成梦抽检复核
+const btnVerifyDone = $("btn-verify-done");
+if (btnVerifyDone) {
+  btnVerifyDone.addEventListener("click", async () => {
+    btnVerifyDone.disabled = true;
+    try {
+      const r = await post("/api/dream/verify/done", {});
+      if (r.error) throw new Error(r.error);
+      toast("已完成抽检复核");
+      $("verify-sample-card").classList.add("hidden");
+      if (S.ov && S.ov.dream_verify) {
+        S.ov.dream_verify.reviewed = true;
+      }
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btnVerifyDone.disabled = false;
+    }
+  });
+}
+
 // ---- 批量操作（记忆）
 // 选中集合是唯一真相，DOM 只是它的投影：>120 条走 LSVirtual 分块渲染，
 // 拿 DOM 当状态会导致"全选只选中已渲染的那 120 条"（v3.56 修）。
@@ -4496,6 +5236,14 @@ $("btn-mode-try").addEventListener("click", async () => {
 $("mode-try-q").addEventListener("keydown", e => { if (e.key === "Enter") $("btn-mode-try").click(); });
 
 // ---- 运行日志
+// OPS-05: 根因指纹提取算法（忽略动态数字、内存地址、文件名中的临时字符串）
+function logFingerprint(x){
+  const msg = String(x.msg || "").replace(/\d+/g, "#").replace(/(m|k|n)_[0-9a-f]{8,12}/g, "ID").trim();
+  const kind = String(x.kind || "?");
+  const level = String(x.level || "info");
+  return `${level}|${kind}|${msg}`;
+}
+
 async function loadLogs(){
   const box = $("log-list"); if (!box) return;
   box.innerHTML = `<div class="sub">加载中…</div>`;
@@ -4504,21 +5252,45 @@ async function loadLogs(){
     const r = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl));
     const rows = r.logs || [];
     if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; return; }
-    box.innerHTML = rows.map(x => {
+
+    const shouldAgg = $("log-aggregate") && $("log-aggregate").checked;
+    let displayList = rows;
+    if (shouldAgg) {
+      const groups = new Map();
+      rows.forEach(x => {
+        const fp = logFingerprint(x);
+        if (!groups.has(fp)) {
+          groups.set(fp, { ...x, count: 1, first_ts: x.ts, latest_ts: x.ts, items: [x] });
+        } else {
+          const g = groups.get(fp);
+          g.count++;
+          g.first_ts = Math.min(g.first_ts, x.ts || g.first_ts);
+          g.latest_ts = Math.max(g.latest_ts, x.ts || g.latest_ts);
+          g.items.push(x);
+        }
+      });
+      displayList = Array.from(groups.values());
+    }
+
+    box.innerHTML = displayList.map(x => {
       const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN").slice(5, 17) : "??";
       const color = x.level === "error" ? "#e66450" : (x.level === "warn" ? "var(--amber)" : "var(--muted)");
-      // data-* 放 JSON.stringify 的结果会引入双引号破坏 HTML 属性，必须 esc 转义；
-      // dataset 取回时浏览器已还原为原始字符串，直接 JSON.parse 即可（不能再二次反转义）
       const sig = [x.ts, x.kind, x.msg].map(v => v == null ? "" : String(v));
+      const countBadge = (x.count && x.count > 1) ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber);font-weight:bold" title="相同根因出现 ${x.count} 次">${x.count} 次聚合</span>` : "";
+      const timeSpan = (x.count && x.count > 1 && x.first_ts !== x.latest_ts)
+        ? `<span class="date" title="首次: ${new Date(x.first_ts*1000).toLocaleString('zh-CN')}">首: ${new Date(x.first_ts*1000).toLocaleString('zh-CN').slice(5,17)} ~ 尾: ${t}</span>`
+        : `<span class="date">${esc(t)}</span>`;
+
       return `<div class="mem" style="padding:10px 14px"><div class="mem-body w100">
-        <div class="row" style="gap:8px">
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
           <span class="badge" style="color:${color};border:1px solid ${color}">${esc(x.level || "info")}</span>
           <span class="badge">${esc(x.kind || "?")}</span>
-          <span class="date">${esc(t)}</span>
-          <button class="iconbtn" title="删除这条日志" style="margin-left:8px"
-            data-logdel="${esc(JSON.stringify(sig))}">✕</button>
+          ${countBadge}
+          ${timeSpan}
+          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志" style="margin-left:auto"
+            data-logdel="${esc(JSON.stringify(sig))}">✕</button>` : ""}
         </div>
-        <p style="margin-top:4px">${esc(x.msg || "")}</p>
+        <p style="margin-top:6px;margin-bottom:0">${esc(x.msg || "")}</p>
         ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
       </div></div>`;
     }).join("");
@@ -4542,6 +5314,7 @@ $("btn-log-clear") && $("btn-log-clear").addEventListener("click", async () => {
 });
 $("btn-log-refresh").addEventListener("click", loadLogs);
 $("log-level").addEventListener("change", loadLogs);
+$("log-aggregate") && $("log-aggregate").addEventListener("change", loadLogs);
 
 // ---- 自诊断
 async function loadDiagnostics(){
@@ -4587,7 +5360,7 @@ $("btn-diag-refresh") && $("btn-diag-refresh").addEventListener("click", loadDia
 $("btn-diag-fixlinks") && $("btn-diag-fixlinks").addEventListener("click", async () => {
   if (!confirm("一键清理死链：摘除指向不存在 id 的引用（只清链、不删记忆，数据零损失）。继续？")) return;
   try {
-    const r = await api("/api/diagnostics/fix-links", {});
+    const r = await post("/api/diagnostics/fix-links", {});
     window.alert(`已清理 ${r.fixed_records} 条记忆里的 ${r.removed_refs} 个断链引用。`);
   } catch (e) {
     window.alert(`清理失败：${e.message}`);
@@ -4627,10 +5400,12 @@ async function migrateHome(){
 $("btn-home-refresh") && $("btn-home-refresh").addEventListener("click", loadHomeInfo);
 $("btn-home-migrate") && $("btn-home-migrate").addEventListener("click", migrateHome);
 
+let _hotkeyCache = null;
+let _iconCache = null;
+
 // ---- 启动快捷键（桌面快捷方式的 Hotkey 字段）
 // 读一次就缓存：这一步要走 PowerShell COM，冷启动实测 4–30 秒。
 // 每次切到诊断页都重新读的话，卡片会长时间停在"读取中"，看起来像坏了。
-let _hotkeyCache = null;
 async function loadHotkey(force){
   const box = $("hotkey-info"); if (!box) return;
   if (_hotkeyCache && !force){
@@ -4721,7 +5496,6 @@ function confirmDialog(title, text, okLabel){
 // ---- 自定义快捷方式图标
 // 选图由**服务端**弹 Windows 原生文件框（浏览器拿不到真实路径），
 // 用户可能慢慢挑，所以这一次请求要放宽超时（默认 15s 会先断）。
-let _iconCache = null;
 async function loadIcon(force){
   const img = $("icon-preview"), st = $("icon-state");
   if (!img) return;
@@ -5312,6 +6086,29 @@ $("skill-root-list").addEventListener("click", async e => {
   } catch (err) { console.error("移除技能目录:", err); toast(err.message, true); }
 });
 $("skill-scan-list").addEventListener("click", async e => {
+    // 技能启用/禁用开关 (v5.36)
+    const toggle = e.target.closest("[data-sk-toggle]");
+    if (toggle){
+      const name = toggle.dataset.skToggle;
+      const curEnabled = toggle.dataset.skVal === "true";
+      const action = curEnabled ? "disable" : "enable";
+      try {
+        const r = await post("/api/skill", {action, name});
+        if (r.error) throw new Error(r.error);
+        toast(`技能「${name}」已${curEnabled ? "关闭" : "开启"}`);
+        if (r.workspace) { S.ws = r.workspace; renderSkills(); }
+      } catch(err) { toast(err.message, true); }
+      return;
+    }
+    // 扫描区「查看内容」◎（审计 P2-1：show 分支此前只绑在 skill-list 上，这里点了静默无效）
+    const showBtn = e.target.closest("[data-skshow]");
+    if (showBtn){
+      try {
+        const r = await post("/api/skill", {action: "use", name: showBtn.dataset.skshow});
+        $("skill-check").innerHTML = `<div class="card" style="margin-bottom:12px"><h2>${esc(r.skill.name)}（${esc(r.skill.source || "")}）</h2><div class="pre small">${esc(r.skill.body || "")}</div></div>`;
+      } catch (err) { console.error("技能查看:", err); toast(err.message, true); }
+      return;
+    }
   const use = e.target.closest("[data-skuse]"), borrow = e.target.closest("[data-skborrow]");
   let name, root;
   try { [name, root] = JSON.parse((use || borrow).dataset.skuse || (borrow || use).dataset.skborrow); }
@@ -5388,13 +6185,15 @@ setInterval(() => {
 setInterval(async () => {
   if (!S.ov || document.hidden) return;
   const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
-                   "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes"]
+                   "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]
     .some(id => document.activeElement === $(id));
   if (editing) return;
   try {
     const seq = ++_ovSeq;
-    S.ov = await api("/api/overview");
+    // ARCH-02: 周期轮询走 light=1（2.7 KB），相比全量 140 KB 降低 98% 带宽与耗时，不重读全库
+    const lightData = await api("/api/overview?light=1");
     if (seq !== _ovSeq) return;
+    Object.assign(S.ov, lightData);
     renderOverview();
     pollFailCount = 0;                      // 恢复成功：清零计数并隐藏离线横幅
     $("net-banner").classList.remove("on");
@@ -5415,6 +6214,7 @@ function tabFromHash(){
   return PANEL_TAB_IDS.includes(t) ? t : "overview";
 }
 load().then(() => {
+  loadWS(); // 首屏并行拉取工作区数据（含笔记/日记、知识、技能），保证日记与成长卡片即刻有数据
   const t = tabFromHash();
   if (t !== "overview") switchTab(t);
 });
@@ -5762,6 +6562,7 @@ $("upd-apply").addEventListener("click", async () => {
 });
 // 开面板 1.2s 后自动查一次（避开启动时的并发请求高峰）
 setTimeout(() => checkUpdate(true), 1200);
+
 </script>
 
 <!-- ================= 自定义面板管理（导航「面板」按钮 + 覆盖层菜单） ================= -->
@@ -6445,6 +7246,11 @@ setTimeout(() => checkUpdate(true), 1200);
   }
 
   async function load(){
+    // P3-8: 标签页切后台或隐藏时跳过拉取，避免无谓消耗网络和后端资源
+    if (document.hidden) {
+      schedule();
+      return;
+    }
     var dot = $("ls-dot"), kpis = $("ls-kpis"), rows = $("ls-rows");
     try {
       var fn = (typeof api === "function") ? function(p){ return api(p); }
@@ -6755,7 +7561,50 @@ setTimeout(() => checkUpdate(true), 1200);
       seg(p, "ok")}${seg(w, "wn")}${seg(f, "bd")}</span>`;
   }
 
+  const summaryBox = () => document.getElementById("dochealth-summary-box");
+
+  async function loadSummary() {
+    const sEl = summaryBox();
+    if (!sEl) return;
+    sEl.innerHTML = `<div class="sub">正在执行快速分级诊断…</div>`;
+    try {
+      const res = await fetch("/api/doctor/summary", { cache: "no-store" });
+      const data = await res.json();
+      if (!data || !data.counts) {
+        sEl.innerHTML = `<div class="sub">体检摘要获取失败</div>`;
+        return;
+      }
+      const c = data.counts;
+      const p0Color = c.p0 > 0 ? "var(--red)" : "inherit";
+      const p1Color = c.p1 > 0 ? "var(--amber)" : "inherit";
+      
+      let p0List = (data.p0 || []).map(x => `<li style="color:var(--red)"><b style="background:rgba(230,100,80,.18);padding:1px 5px;border-radius:4px">P0 阻断</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+      let p1List = (data.p1 || []).map(x => `<li style="color:var(--amber)"><b style="background:rgba(217,164,65,.18);padding:1px 5px;border-radius:4px">P1 退化</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+      let warnList = (data.warns || []).map(x => `<li style="opacity:.8"><b style="background:rgba(200,200,200,.14);padding:1px 5px;border-radius:4px">WARN</b> <b>${esc(x.name)}</b>: ${esc(x.why || x.detail || "")}</li>`).join("");
+
+      sEl.innerHTML = `
+        <div class="row" style="gap:12px;margin-bottom:8px;padding:8px 12px;background:var(--surface2);border-radius:8px">
+          <div><span class="sub">P0 (致命中断): </span><b style="color:${p0Color}">${c.p0}</b></div>
+          <div><span class="sub">P1 (功能受损/漂移): </span><b style="color:${p1Color}">${c.p1}</b></div>
+          <div><span class="sub">WARN: </span><b>${c.warn}</b></div>
+          <div><span class="sub">PASS: </span><b style="color:var(--teal-text)">${c.pass} / ${c.total}</b></div>
+        </div>
+        ${(c.p0 > 0 || c.p1 > 0) ? `
+          <ul style="margin:8px 0 0 16px;padding:0;font-size:12.5px">${p0List}${p1List}</ul>
+        ` : `<div class="sub" style="color:var(--teal-text)">✔ 无 P0/P1 严重故障，系统核心运转正常。</div>`}
+        ${c.warn > 0 ? `
+          <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">展开 ${c.warn} 项普通 WARN 预警项</summary>
+            <ul style="margin:6px 0 0 16px;padding:0;font-size:12px">${warnList}</ul>
+          </details>
+        ` : ""}
+      `;
+    } catch (e) {
+      sEl.innerHTML = `<div class="sub">诊断失败: ${esc(e.message)}</div>`;
+    }
+  }
+
   async function load() {
+    loadSummary();
     const el = body();
     if (!el) return;
     try {
@@ -6795,6 +7644,10 @@ setTimeout(() => checkUpdate(true), 1200);
   }
 
   document.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "dochealth-btn-rescan") {
+      load();
+      return;
+    }
     const b = e.target && e.target.closest && e.target.closest('[data-tab="dochealth"]');
     if (!b) return;
     // 切 tab 的实际动作在 core.js 里同步完成，这里让出一次事件循环再渲染

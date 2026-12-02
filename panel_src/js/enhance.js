@@ -163,6 +163,11 @@
   }
 
   async function load(){
+    // P3-8: 标签页切后台或隐藏时跳过拉取，避免无谓消耗网络和后端资源
+    if (document.hidden) {
+      schedule();
+      return;
+    }
     var dot = $("ls-dot"), kpis = $("ls-kpis"), rows = $("ls-rows");
     try {
       var fn = (typeof api === "function") ? function(p){ return api(p); }

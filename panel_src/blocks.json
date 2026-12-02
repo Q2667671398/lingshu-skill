@@ -12,6 +12,11 @@
   {
     "kind": "script",
     "open": "<script>",
+    "file": "js/graph.js"
+  },
+  {
+    "kind": "script",
+    "open": "<script>",
     "file": "js/core.js"
   },
   {

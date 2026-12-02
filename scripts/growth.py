@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """灵枢 成长子系统：知识库 / 笔记日志 / 技能自编辑
 
@@ -3696,20 +3696,36 @@ def _tag_coverage() -> float:
 
 def health_score(passed: int = 0, warned: int = 0, failed: int = 0,
                  failures_7d: int | None = None) -> dict:
-    """健康度分数（0~100）+ 扣分明细。参数没给就取最近一次体检历史。"""
+    """健康度分数（0~100）+ 扣分明细与新鲜度（FEAT-03）。"""
     if failures_7d is None:
         failures_7d = _recent_failures(7)
+    last_ts = None
+    last_date = ""
+    has_run = False
     if not (passed or warned or failed):
         hist = [r for r in doctor_history() if str(r.get("kind") or "doctor") == "doctor"]
         if hist:
             last = hist[-1]
+            has_run = True
             passed = int(last.get("pass") or 0)
             warned = int(last.get("warn") or 0)
             failed = int(last.get("fail") or 0)
+            last_ts = float(last.get("ts") or 0) if last.get("ts") else None
+            last_date = str(last.get("date") or "")
+    if not has_run and not (passed or warned or failed):
+        # 从未体检过：不假装成 100 分健康
+        return {
+            "score": None, "never_checked": True, "pass": 0, "warn": 0, "fail": 0,
+            "failures_7d": int(failures_7d), "stale": True, "last_date": "", "last_ts": None,
+            "deduct": {"fail": 0, "warn": 0, "failures": int(failures_7d) // 5}
+        }
     score = 100 - int(failed) * 10 - int(warned) * 3 - int(failures_7d) // 5
     score = max(0, min(100, score))
-    return {"score": score, "pass": int(passed), "warn": int(warned),
-            "fail": int(failed), "failures_7d": int(failures_7d),
+    # 体检数据超过 2 天未更新视为 stale 过期
+    stale = (brain.now_ts() - last_ts > 2 * brain.DAY) if last_ts else False
+    return {"score": score, "never_checked": False, "pass": int(passed), "warn": int(warned),
+            "fail": int(failed), "failures_7d": int(failures_7d), "stale": stale,
+            "last_date": last_date, "last_ts": last_ts,
             "deduct": {"fail": int(failed) * 10, "warn": int(warned) * 3,
                        "failures": int(failures_7d) // 5}}
 
@@ -3781,10 +3797,38 @@ def stage_state() -> dict:
         _health = health_score(failures_7d=fails)
     except Exception:  # noqa: BLE001
         _health = None
+
+    # IDEA-01: 成就系统 (Milestones) 自动计算
+    achievements = _calculate_milestones(doc_runs, self_reviews, fails, cov)
+
     return {"stage": stage, "doctor_runs": doc_runs, "self_reviews": self_reviews,
             "failures_7d": fails, "coverage": round(cov, 3),
             "drift_fixed": drift_fixed, "next": need, "label": label,
-            "health": _health}
+            "health": _health, "achievements": achievements}
+
+
+def _calculate_milestones(doc_runs: int, self_reviews: int, fails: int, cov: float) -> list:
+    """计算系统心智成长里程碑奖章。"""
+    try:
+        import memory as _m
+        mem_cnt = len(_m.load_all())
+    except Exception:
+        mem_cnt = 0
+    try:
+        skills_cnt = len(scan_skills())
+    except Exception:
+        skills_cnt = 0
+
+    defs = [
+        {"id": "first_words", "name": "初识啼鸣", "icon": "🌱", "desc": "初建记忆档案并开启相伴旅程", "unlocked": mem_cnt >= 1},
+        {"id": "hundred_mems", "name": "百记聚沙", "icon": "📚", "desc": "记忆库积累超过 100 条生活与事实印记", "unlocked": mem_cnt >= 100},
+        {"id": "five_hundred_mems", "name": "千丝成网", "icon": "🕸️", "desc": "记忆库超过 500 条，关联形成繁密思维网", "unlocked": mem_cnt >= 500},
+        {"id": "doctor_master", "name": "千锤百炼", "icon": "🛡️", "desc": "执行健康体检与自查超过 30 次", "unlocked": doc_runs >= 30},
+        {"id": "deep_reflection", "name": "深省明心", "icon": "🪞", "desc": "完成自我复盘与自省总结超过 3 次", "unlocked": self_reviews >= 3},
+        {"id": "tool_collector", "name": "万象纳身", "icon": "⚙️", "desc": "发现并挂载跨宿主工具能力超过 10 项", "unlocked": skills_cnt >= 10},
+        {"id": "high_order", "name": "秩序井然", "icon": "✨", "desc": "记忆结构化标签覆盖率达到 40% 以上", "unlocked": cov >= 0.40},
+    ]
+    return defs
 
 
 def release_drift() -> dict:
@@ -4119,7 +4163,9 @@ def scan_skills(root_filter: str | None = None) -> list:
                 meta, body = parse_frontmatter(p.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError):
                 meta, body = {}, ""
-            enabled = reg.get(name, {}).get("enabled", True)
+            # 注册表键是 _require_slug 归一化后的（set_skill_enabled 写入口径），
+            # 目录名含大写/下划线时按原文查会静默 miss（审计 P2：键名口径不一）。
+            enabled = reg.get(_require_slug(name), {}).get("enabled", True)
             out.append({
                 "name": meta.get("name") or name,
                 "dir": name,
@@ -4767,6 +4813,7 @@ def _run(argv=None) -> int:
     a = ss.add_parser("scan", help="扫描所有技能根目录，列出跨宿主可用的技能")
     a.add_argument("--root", default=None, help="只看某个目录/标签")
     a.add_argument("--json", action="store_true")
+    a.add_argument("--enabled-only", action="store_true", help="只列出当前已启用且会注入上下文的技能（OPS-04）")
 
     # ---- 扩展模块（AI 自己写的可执行钩子，数据目录，更新永不覆盖）
     p = sub.add_parser("ext", help="扩展模块：自己写的可执行钩子（inject / run），更新技能永不覆盖")
@@ -5231,6 +5278,8 @@ def _run(argv=None) -> int:
             return 0
         if args.act == "scan":
             rows = scan_skills(getattr(args, "root", None))
+            if getattr(args, "enabled_only", False):
+                rows = [r for r in rows if r.get("enabled", True)]
             if args.json:
                 print(json.dumps(rows, ensure_ascii=False, indent=2))
             elif not rows:

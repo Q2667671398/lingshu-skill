@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
     <meta name="lingshu-panel" content="1" />
@@ -91,11 +91,22 @@
             <div class="name" id="p-name">—</div>
             <div class="role" id="p-role"></div>
             <div class="moodline">
-              <span class="mood-badge" id="p-mood">平静</span>`r`n                <div id="p-mood-palette" style="height:14px;width:120px;border-radius:7px;overflow:hidden;display:none;background:var(--surface1);border:1px solid var(--line);margin:0 4px"></div>
+              <span class="mood-badge" id="p-mood">平静</span>
+              <div id="p-mood-palette" style="height:14px;width:120px;border-radius:7px;overflow:hidden;display:none;background:var(--surface1);border:1px solid var(--line);margin:0 4px"></div>
               <span class="mood-cat" id="p-mood-cat"></span>
               <span id="p-mind-cur" style="font-size:11px;opacity:.65;margin-left:8px"></span>
             </div>
             <div class="sub" id="p-mood-detail" style="margin-top:2px"></div>
+            <!-- PE-06: 概览页 24h 迷你情绪色条 (点击直达情绪页变动流) -->
+            <div id="p-mood-bar-wrap" style="margin-top:6px;display:none;align-items:center;gap:6px" title="最近 24h 情绪变动流水（点击切到心情页看详情）">
+              <span class="sub" style="font-size:10.5px;opacity:.7">24h 心情</span>
+              <div id="p-mood-bar" data-goto="emotion" style="display:flex;gap:2px;max-width:240px;height:10px;padding:1px;background:var(--surface2);border:1px solid var(--line);border-radius:5px;cursor:pointer"></div>
+            </div>
+            <!-- AFF-04: 独立感情状态机可视化（亲和 A · 信任 T · 冲突 C） -->
+            <div id="p-aff-wrap" style="margin-top:6px;display:flex;align-items:center;gap:8px;font-size:11px">
+              <span class="sub" style="opacity:.75">感情底色</span>
+              <span id="p-aff-badges" style="display:inline-flex;gap:4px"></span>
+            </div>
             <div class="sub" id="p-reason" style="margin-top:4px"></div>
             <div class="chips" id="p-chips"></div>
           </div>
@@ -135,7 +146,7 @@
           <h2>身体状态</h2>
           <div id="stat-lines"></div>
           <h2 style="margin-top:22px">情绪轨迹 · 近 7 天</h2>
-          <div id="emo-arc" class="sub">还没有情绪记录。</div>
+          <div id="emo-arc-home" class="sub">还没有情绪记录。</div>
           <h2 style="margin-top:22px">上次做梦</h2>
           <div id="last-dream" class="sub">还没有做过梦</div>
         </div>
@@ -244,8 +255,33 @@
           <div class="card">
             <h2>长出来的部分</h2>
             <div id="evolved"></div>
+            <!-- IDEA-03: 人格特质雷达图 (Big Five / Traits Radar) -->
+            <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+              <div class="row" style="align-items:center">
+                <b class="sub">特质多维雷达图</b>
+                <span class="sub" style="margin-left:auto;font-size:10.5px">当前性格张力</span>
+              </div>
+              <div id="traits-radar-wrap" style="display:flex;justify-content:center;margin-top:8px"></div>
+            </div>
           </div>
         </div>
+      </div>
+      <!-- v5.36 自我认知四桶：之前只有 CLI（persona self-model）能改，面板看不到也改不了 -->
+      <div class="card" style="margin-top:14px">
+        <h2>自我认知 · 四桶</h2>
+        <div class="sub" style="margin-bottom:8px">灵枢对自己的认知：长处（strengths）/ 短板（limitations）/ 不确定（uncertainties）/ 自传片段（autobiography）。改完即时生效，也会记入演化历史。</div>
+        <div id="self-model" style="margin-bottom:10px"></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <select id="sm-kind" style="width:150px">
+            <option value="strengths">长处</option>
+            <option value="limitations">短板</option>
+            <option value="uncertainties">不确定</option>
+            <option value="autobiography">自传片段</option>
+          </select>
+          <input id="sm-text" placeholder="写一条自我认知…" style="flex:1;min-width:200px">
+          <button class="btn" id="btn-sm-add">添加</button>
+        </div>
+        <div class="sub" id="sm-msg" style="margin-top:8px"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h2>画像归纳建议</h2>
@@ -254,9 +290,15 @@
         <div id="persona-suggest"></div>
       </div>
       <div class="card" style="margin-top:14px">
-        <h2>AI 近期改动 · 待你过目</h2>
-        <div class="sub" style="margin-bottom:8px">做梦/自我总结由 AI 发起的人格变更（手动编辑、回滚、初识回答不算）。不对就点「回滚到此」撤销。</div>
-        <div id="ai-changes"></div>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0">AI 近期改动 · 待你过目</h2>
+            <div class="sub" style="margin-top:4px">做梦/自我总结由 AI 发起的人格变更（手动编辑、回滚、初识回答不算）。不对就点「回滚到此」撤销。</div>
+          </div>
+          <!-- PE-04: 人格漂移日常趋势火花图 (sparkline) -->
+          <div id="drift-sparkline" style="margin-left:auto;display:flex;align-items:flex-end;gap:4px;height:32px;padding:4px 8px;background:var(--surface2);border-radius:6px;border:1px solid var(--line)" title="近 7 天人格变更频次趋势"></div>
+        </div>
+        <div id="ai-changes" style="margin-top:10px"></div>
         <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
           <button class="ghost" id="btn-persona-diff" style="padding:3px 12px;font-size:12px">查看变化明细</button>
           <button class="ghost" id="btn-changes-viewed" style="padding:3px 12px;font-size:12px">标记已读</button>
@@ -266,7 +308,11 @@
       <div class="card" style="margin-top:14px">
         <h2>自动快照 · 按时间可回滚</h2>
         <div class="sub" style="margin-bottom:8px">每次改人格（AI 或手动）都会先存一份完整快照。改坏了点「回滚到此」回到那一刻；回滚前会再存一份"回滚前"快照，可以再回回。</div>
-        <div style="margin-bottom:8px"><button class="ghost" id="btn-snapshots" style="padding:3px 12px;font-size:12px">刷新快照列表</button></div>
+        <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="btn-snapshots" style="padding:4px 12px;font-size:12px">刷新快照列表</button>
+          <input id="snap-label" placeholder="快照说明（例如：调大好奇心前）" style="width:200px;font-size:12px;padding:4px 8px">
+          <button class="btn" id="btn-snap-create" style="padding:4px 12px;font-size:12px">＋ 立即拍快照</button>
+        </div>
         <div id="snapshots"></div>
       </div>
       <div class="card" style="margin-top:14px">
@@ -323,6 +369,16 @@
         <span class="sub" style="margin-left:auto">写好的技能可一键装到全局技能目录，新会话即可调用</span>
       </div>
       <div id="skill-check"></div>
+      <!-- IDEA-04: 技能工具调用与偏好分析卡 -->
+      <div class="card" style="margin-bottom:12px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">技能调用偏好与频次分析 (Tools Analytics)</h2>
+            <div class="sub" style="margin-top:2px">统计当前已启用的 28 项跨宿主能力在各会话中被模型倚重的分布。</div>
+          </div>
+        </div>
+        <div id="skill-analytics-bars" style="margin-top:12px"></div>
+      </div>
       <div class="card" style="margin-bottom:12px">
         <h2>技能根目录 · 跨宿主发现</h2>
         <p class="sub">灵枢会只读扫描各宿主（DSH / Trae / Claude Code / Cursor…）约定的全局技能目录，发现现成技能就能直接使用或借用，不必先安装。也可以手动添加任意目录：</p>
@@ -361,6 +417,20 @@
             <div class="sub" style="margin-bottom:8px">七情占比（还在起作用的情绪，按类汇总）</div>
             <div id="emo-groups"></div>
           </div>
+          <!-- PE-07: Russell 双轴坐标图 (愉悦度 x 唤醒度) -->
+          <div style="width:200px;text-align:center">
+            <div class="sub" style="margin-bottom:6px">情绪坐标 (Russell 环模)</div>
+            <div style="position:relative;width:160px;height:160px;margin:0 auto;background:var(--surface2);border:1px solid var(--line);border-radius:12px;overflow:hidden">
+              <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line);transform:translateX(-50%)"></div>
+              <div style="position:absolute;top:50%;left:0;right:0;height:1px;background:var(--line);transform:translateY(-50%)"></div>
+              <span class="sub" style="position:absolute;top:4px;left:50%;transform:translateX(-50%);font-size:9px;opacity:.5">高唤醒</span>
+              <span class="sub" style="position:absolute;bottom:4px;left:50%;transform:translateX(-50%);font-size:9px;opacity:.5">低唤醒</span>
+              <span class="sub" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);font-size:9px;opacity:.5">负向</span>
+              <span class="sub" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:9px;opacity:.5">正向</span>
+              <div id="emo-coord-point" style="position:absolute;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 8px var(--amber);transform:translate(-50%,-50%);left:50%;top:50%;transition:left .3s,top .3s" title="当前坐标"></div>
+            </div>
+            <div id="emo-coord-val" class="sub" style="font-size:11px;margin-top:4px;opacity:.8">v: 0.00 · a: 0.00</div>
+          </div>
         </div>
       </div>
 
@@ -375,10 +445,13 @@
             <button class="btn" id="btn-emo-feel">记下</button>
           </div>
           <div class="sub" id="emo-arc" style="margin-top:12px"></div>
-          <!-- v5.12 心情时间线：每轮自动生成的情绪事件流水（genesis=True） -->
+          <!-- v5.12 心情时间线：情绪事件全量流水 -->
           <div style="margin-top:10px">
-            <div class="sub" style="margin-bottom:4px">心情流水（最近 50 条自动记录，hover 看强度）</div>
-            <div id="emo-timeline" style="display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow-y:auto;padding:6px 4px;border:1px dashed rgba(200,200,200,.25);border-radius:6px"></div>
+            <div class="row" style="margin-bottom:6px;align-items:center">
+              <span class="sub">心情变动流（最近 50 条变动，hover 看详情）</span>
+              <span class="sub" style="margin-left:auto;font-size:11px;opacity:.6">● 自动 | ▲ OCC | ◆ 手动</span>
+            </div>
+            <div id="emo-timeline" style="display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow-y:auto;padding:6px 4px;border:1px dashed var(--line);border-radius:6px"></div>
           </div>
         </div>
         <div class="card">
@@ -386,6 +459,18 @@
           <div class="sub">底层需要，会随时间变淡；满足它，它才回升。</div>
           <div id="desire-list" style="margin-top:10px"></div>
         </div>
+      </div>
+
+      <!-- EMO-08: 心情变动溯源日志卡 -->
+      <div class="card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0" id="mood-journey-title">心境变动溯源日志</h2>
+            <div class="sub" style="margin-top:2px">记录每一次心情起伏的诱因、极性强度变化与自愈平复历程。</div>
+          </div>
+          <span class="sub" style="margin-left:auto;font-size:11px">近 15 次跃迁</span>
+        </div>
+        <div id="mood-journey-list" style="margin-top:12px"></div>
       </div>
 
       <div class="card" style="margin-bottom:14px">
@@ -544,6 +629,11 @@
           <h2>成长指标</h2>
           <div id="growth-kpi" class="kgrid"></div>
           <div id="growth-last" class="sub" style="margin-top:12px"></div>
+          <!-- IDEA-01: 里程碑成就勋章墙 -->
+          <div style="margin-top:14px">
+            <div class="sub" style="margin-bottom:6px">心智里程碑成就</div>
+            <div id="growth-achievements" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+          </div>
         </div>
         <div class="card">
           <h2>复盘素材</h2>
@@ -568,16 +658,29 @@
 
       <div class="split" style="margin-bottom:14px">
         <div class="card">
-          <div class="row">
-            <h2 style="margin:0">每日例行</h2>
+          <div class="row" style="align-items:center">
+            <h2 style="margin:0" id="daily-card-title">自省心流日记</h2>
             <span class="sub" id="daily-state" style="margin-left:auto">—</span>
           </div>
-          <div class="sub" style="margin-top:6px">每天写一篇日记、把今天重要的想法沉淀进知识库，隔天就自动做一次梦。——保证它每天更新、不落在旧状态里。</div>
-          <div class="row" style="margin-top:12px;flex-wrap:wrap">
-            <button class="ghost" id="btn-daily-preview">先预览</button>
-            <button class="btn" id="btn-daily-run">执行今日例行</button>
+          <div class="sub" style="margin-top:6px">记录今日与用户的经历见闻、内心起伏、感情底色与深度顿悟。</div>
+          <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+            <button class="ghost" id="btn-daily-prev" style="padding:3px 10px;font-size:12px" title="看上一篇日记">← 前一天</button>
+            <span id="daily-view-date" class="badge" style="background:var(--surface2);font-weight:bold">最新日记</span>
+            <button class="ghost" id="btn-daily-next" style="padding:3px 10px;font-size:12px" title="看下一篇日记">后一天 →</button>
+            <div class="row" style="margin-left:auto;gap:8px">
+              <button class="ghost" id="btn-daily-preview">先预览</button>
+              <button class="btn" id="btn-daily-run">执行今日例行</button>
+            </div>
           </div>
-          <pre id="daily-out" class="pre" style="margin-top:10px;max-height:200px;overflow:auto;white-space:pre-wrap"></pre>
+          <!-- 日记渲染区：默认展示最近一篇已落盘日记，支持翻页 -->
+          <div id="daily-content-box" style="margin-top:12px;padding:12px 14px;background:var(--surface2);border-radius:8px;border:1px solid var(--line);min-height:120px">
+            <div class="row" style="margin-bottom:6px">
+              <b id="daily-note-title" style="font-size:13.5px;color:var(--text)">加载日记中…</b>
+              <span id="daily-note-mood" class="badge" style="margin-left:auto;background:rgba(217,164,65,.18);color:var(--amber)"></span>
+            </div>
+            <div id="daily-note-body" style="font-size:12.5px;line-height:1.7;white-space:pre-wrap;color:var(--text)"></div>
+          </div>
+          <pre id="daily-out" class="pre" style="display:none;margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
         </div>
         <div class="card">
           <div class="row">
@@ -648,6 +751,18 @@
             <button class="btn" id="btn-apply">沉淀这份记忆</button>
           </div>
         </div>
+      </div>
+
+      <!-- FEAT-01: 梦抽检样本对照卡 -->
+      <div class="card hidden" id="verify-sample-card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">上次做梦合并抽检</h2>
+            <div class="sub" style="margin-top:2px">防止碎片合并时改坏原意。请复核合并前后对照：</div>
+          </div>
+          <button class="btn" id="btn-verify-done" style="margin-left:auto;padding:4px 12px;font-size:12px">完成复核</button>
+        </div>
+        <div id="verify-sample-list" style="margin-top:12px"></div>
       </div>
 
       <div class="card">
@@ -738,8 +853,19 @@
       </div>
     </section>
 
-    <!-- 体检历史（§4：/api/doctor-history 早就有，只差这个页签） -->
+    <!-- 体检历史���§4：/api/doctor-history 早就有，只差这个页签） -->
     <section class="view" id="view-dochealth">
+      <!-- OPS-02: 顶部 P0/P1 分级诊断与一句话判据摘要 -->
+      <div class="card" id="dochealth-p0p1-card" style="margin-bottom:14px">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0">健康度分级判据 (P0 / P1)</h2>
+            <div class="sub" style="margin-top:2px">依故障影响面分级（P0 影响系统可用性，P1 功能退化/漂移）。</div>
+          </div>
+          <button class="ghost" id="dochealth-btn-rescan" style="margin-left:auto;padding:4px 12px;font-size:12px">重新诊断</button>
+        </div>
+        <div id="dochealth-summary-box" style="margin-top:10px"></div>
+      </div>
       <div class="card" style="margin-bottom:14px">
         <h2 style="margin-bottom:4px">体检历史</h2>
         <div class="sub">每次 <code>doctor</code> 跑完都会追加一条（数据目录里的 <code>doctor-history.jsonl</code>）。
@@ -765,6 +891,11 @@
               <option value="all">全部级别</option>
               <option value="error">仅错误</option>
             </select>
+            <!-- OPS-05: 根因聚合开关 -->
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin:0 4px">
+              <input type="checkbox" id="log-aggregate" checked style="accent-color:var(--amber)">
+              <span>按根因聚合</span>
+            </label>
             <button class="ghost" id="btn-log-refresh">刷新</button>
             <button class="danger" id="btn-log-clear">清空日志</button>
           </div>
@@ -818,6 +949,18 @@
           </div>
         </div>
         <div id="data-stats" style="margin-top:12px"><div class="empty">加载中…</div></div>
+      </div>
+      <!-- IDEA-02: 记忆保留率与衰减分布热力图 -->
+      <div class="card" style="margin-bottom:14px">
+        <h2 style="margin-bottom:4px">记忆保留率与衰减热力 (Ebbinghaus Decay)</h2>
+        <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。</div>
+        <div id="decay-heatmap-wrap" style="overflow-x:auto"></div>
+      </div>
+      <!-- IDEA-05: 淡忘区���始文本治理与释放可视化 -->
+      <div class="card" style="margin-bottom:14px">
+        <h2 style="margin-bottom:4px">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
+        <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
+        <div id="dust-governance-wrap"></div>
       </div>
       <div class="card">
         <h2 style="margin-bottom:2px">备份历史</h2>
@@ -975,7 +1118,7 @@
   </div>
 </div>
 
-<!-- 通用确认弹窗：破坏性/不可逆操作先问一句，防止点错。
+<!-- 通用确认弹���：破坏性/不可逆操作先问一句，防止点错。
      Esc = 取消，点遮罩 = 取消，默认焦点在「取消」上（手滑按回车不会执行）。 -->
 <div class="modal hidden" id="confirm-modal">
   <div class="box" style="width:min(440px,100%)">
@@ -988,19 +1131,31 @@
   </div>
 </div>
 
+<!-- FEAT-02: 实体档案卡浮层弹窗 -->
+<div class="modal hidden" id="entity-modal">
+  <div class="box" style="width:min(600px,94vw);max-height:85vh;overflow-y:auto">
+    <div class="row" style="align-items:center;margin-bottom:12px">
+      <h3 id="entity-modal-title" style="margin:0">实体档案</h3>
+      <button class="iconbtn" id="entity-modal-close" style="margin-left:auto">✕</button>
+    </div>
+    <div id="entity-modal-body"><div class="sub">加载中…</div></div>
+  </div>
+</div>
+
 <!--@@BLOCK:2@@-->
+<!--@@BLOCK:3@@-->
 
 <!-- ================= 自定义面板管理（导航「面板」按钮 + 覆盖层菜单） ================= -->
-<!--@@BLOCK:3@@-->
 <!--@@BLOCK:4@@-->
+<!--@@BLOCK:5@@-->
 
 
 
 <!-- ls-enhance v3.36 -->
-<!--@@BLOCK:5@@-->
 <!--@@BLOCK:6@@-->
 <!--@@BLOCK:7@@-->
 <!--@@BLOCK:8@@-->
-<!-- 体检历史页签的前端逻辑（panel_src/js/dochealth.js，§4） -->
 <!--@@BLOCK:9@@-->
+<!-- 体检历史页签的前端逻辑（panel_src/js/dochealth.js，§4） -->
+<!--@@BLOCK:10@@-->
 </body></html>

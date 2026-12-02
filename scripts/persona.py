@@ -422,6 +422,60 @@ def list_persona_snapshots(limit: int = 50) -> list:
         return []
 
 
+def get_persona_snapshot(version: int) -> dict | None:
+    """按版本号获取单条快照对象（含完整 persona 数据及 diff），不存在返回 None。"""
+    path = _snapshot_path()
+    if not path.exists():
+        return None
+    target = None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    d = json.loads(line)
+                    if int(d.get("version", 0)) == int(version):
+                        target = d
+                        break
+                except (ValueError, TypeError):
+                    continue
+    except OSError:
+        return None
+    if not target or not isinstance(target.get("persona"), dict):
+        return None
+    # 附带当前值与目标快照的差异摘要
+    cur = load_persona()
+    snap_p = target["persona"]
+    diffs = []
+    # 比较 identity
+    c_id = cur.get("identity") or {}
+    s_id = snap_p.get("identity") or {}
+    for k in set(c_id.keys()) | set(s_id.keys()):
+        if str(c_id.get(k) or "") != str(s_id.get(k) or ""):
+            diffs.append(f"身份.{k}: {c_id.get(k) or '(空)'} → {s_id.get(k) or '(空)'}")
+    # 比较 traits
+    c_tr = {k: trait_value(v) for k, v in (cur.get("traits") or {}).items()}
+    s_tr = {k: trait_value(v) for k, v in (snap_p.get("traits") or {}).items()}
+    for k in set(c_tr.keys()) | set(s_tr.keys()):
+        if c_tr.get(k) != s_tr.get(k):
+            diffs.append(f"特质.{k}: {c_tr.get(k, '(空)')} → {s_tr.get(k, '(空)')}")
+    # 比较 drives
+    c_dr = cur.get("drives") or {}
+    s_dr = snap_p.get("drives") or {}
+    for k in ("curiosity", "reason"):
+        if c_dr.get(k) != s_dr.get(k):
+            diffs.append(f"内驱.{k}: {c_dr.get(k, '(空)')} → {s_dr.get(k, '(空)')}")
+    return {
+        "version": target.get("version"),
+        "ts": target.get("ts"),
+        "action": target.get("action"),
+        "why": target.get("why"),
+        "source": target.get("source"),
+        "diffs": diffs,
+    }
+
+
 def rollback_persona_snapshot(version: int) -> dict | None:
     """按版本号回溯 persona.json 到指定快照。返回回溯后的完整 persona，找不到
     返回 None。找不到或异常都不抛——rollback 是用户选的安全兜底。"""
@@ -1100,7 +1154,14 @@ def persona_drift(days: int = 7) -> dict:
                         _total_mag += _mag
         except Exception:
             diff = []
-    ai = ai_persona_changes(days)
+    try:
+        import memory as _mem
+        ai = _mem.ai_persona_changes(days)
+    except Exception:
+        try:
+            ai = ai_persona_changes(days)
+        except Exception:
+            ai = []
     return {
         "baseline": snaps[0]["name"] if snaps else None,
         "baseline_ts": snaps[0]["ts"] if snaps else None,
@@ -1122,11 +1183,36 @@ def persona_drift(days: int = 7) -> dict:
                  if d.get("magnitude")],
                 key=lambda x: -(x.get("magnitude") or 0))[:3],
         },
-        # 告警只盯稳定特征（traits/identity 的变动）+ AI 主动改动；
+        # 告警只盯稳定���征（traits/identity 的变动）+ AI 主动改动；
         # drives 的自然波动不算（否则两次对话就误报"漂移偏大"）
         "alert": (len([d for d in diff if d.get("section") != "drives"]) >= 3
                   or len(ai) >= 3),
+        # PE-04: 近 7 天日常漂移日度趋势统计 (sparkline)
+        "daily_trend": _persona_drift_daily_trend(days),
     }
+
+
+def _persona_drift_daily_trend(days: int = 7) -> list:
+    """按天统计近 N 天的人格改动频次与稳定度，供面板 sparkline 展示。"""
+    p = load_persona()
+    now = now_ts()
+    hist = p.get("history") or []
+    # 建立最近 N 天的日期桶
+    buckets = {}
+    for i in range(days):
+        d_ts = now - i * DAY
+        date_str = fmt_date(d_ts)[5:] # MM-DD
+        buckets[date_str] = {"date": date_str, "changes": 0, "ai_changes": 0}
+    for h in hist:
+        ts = _num(h.get("ts"), 0)
+        if now - ts <= days * DAY:
+            d_str = fmt_date(ts)[5:]
+            if d_str in buckets:
+                buckets[d_str]["changes"] += 1
+                if h.get("source") in ("dream", "ai", "self-review"):
+                    buckets[d_str]["ai_changes"] += 1
+    # 按时间正序返回（过去 -> 现在）
+    return [buckets[k] for k in sorted(buckets.keys())]
 
 
 def _persona_stability_score(diff: list, ai_count: int, magnitude: float = 0.0) -> int:
@@ -1404,14 +1490,11 @@ def edit_persona(identity: dict | None = None, traits: dict | None = None,
         old = tr.get(key)
         old_val = trait_value(old) if old is not None else None
         base = 50 if old is None else int(old_val)
-        # 用户显式编辑 = 人的直接意志，不走做梦的双门限累积（那会让人改了却"没生效"），
-        # 但仍按 EMA 折算兑现幅度（0.6 折），余额记入漂移账本——人格是养成的，
-        # 即便是用户来改，也改得平滑、留得住账，与做梦微调共用同一条漂移曲线。
+        # 用户显式编辑 = 人的直接意志，直接设为设定目标值并清算基线，
+        # 不再折算 EMA 滞后（EMA 只适用于环境驱动的潜移默化，手动修改必须所见即所得）。
+        new = max(0, min(100, int(round(fval))))
         drift = p.setdefault("state", {}).setdefault("trait_drift", {})
-        acc = _num(drift.get(key), 0.0) + (fval - base)
-        eff = acc * TRAIT_DRIFT_EMA
-        new = max(0, min(100, base + int(round(eff))))
-        drift[key] = round(acc - eff, 2)
+        drift[key] = 0.0
         log(f"traits.{key}", old_val, new)
         # 手动编辑路径：evidence=[]、why="用户手动调整"（evidence 永远是数组）
         set_trait(tr, key, new, why=why or "用户手动调整", evidence=[])
@@ -1426,14 +1509,18 @@ def edit_persona(identity: dict | None = None, traits: dict | None = None,
             dr[key] = val
     for key, items in (("style", style), ("values", values),
                        ("background", background), ("likes", likes), ("dislikes", dislikes)):
-        if not items:
+        if items is None:
             continue
         bucket = p.setdefault(key, [])
-        for item in items:
-            item = str(item).strip()
-            if item and item not in bucket:
-                bucket.append(item)
-                log(key, None, item)
+        new_items = [str(item).strip() for item in items if str(item).strip()]
+        # 用户显式编辑列表：全量对齐（增删均生效），并记录变更
+        for it in new_items:
+            if it not in bucket:
+                log(f"{key}.add", None, it)
+        for it in list(bucket):
+            if it not in new_items:
+                log(f"{key}.remove", it, None)
+        p[key] = new_items
     save_persona(p)
     return p
 
@@ -2091,6 +2178,25 @@ def growth_timeline(days: int = 365, limit: int = 60) -> dict:
                            "source": str(m.get("id") or "")})
     except Exception as exc:
         log_event("persona", f"成长时间线读纠错记忆降级：{exc}", level="warn")
+
+    # 4) 重大里程碑与洞见（重要度 >= 0.85 的 insight / fact）
+    try:
+        import memory as _mem
+        for m in _mem.load_all():
+            if not isinstance(m, dict):
+                continue
+            imp = _num(m.get("importance"), 0.5)
+            kind = str(m.get("kind") or "")
+            if imp >= 0.85 and kind in ("insight", "fact") and not m.get("correction"):
+                ts = _num(m.get("created"), 0)
+                if ts < cutoff:
+                    continue
+                events.append({"ts": int(ts), "kind": "insight",
+                               "title": f"重大认知突破 ({kind})",
+                               "detail": _mem.display_text(m),
+                               "source": str(m.get("id") or "")})
+    except Exception as exc:
+        log_event("persona", f"成长时间线读重大认知降级：{exc}", level="warn")
 
     events.sort(key=lambda e: e["ts"], reverse=True)
     return {"days": days, "total": len(events), "events": events[:limit]}
