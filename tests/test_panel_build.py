@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,18 @@ def test_command_palette_and_virtual_list_contract():
     assert "IntersectionObserver" in vl and "chunk" in vl
     core = (SRC / "js" / "core.js").read_text(encoding="utf-8")
     assert "LSVirtual.render" in core and "> 120" in core
+
+
+def test_panel_uses_custom_dialogs():
+    native = re.compile(r"(?:window\.)?\b(?:confirm|alert|prompt)\s*\(")
+    for name in ("core.js", "panels.js"):
+        source = (SRC / "js" / name).read_text(encoding="utf-8")
+        executable = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", source)
+        match = native.search(executable)
+        assert match is None, f"{name} 仍调用原生弹窗: {match.group(0) if match else ''}"
+    core = (SRC / "js" / "core.js").read_text(encoding="utf-8")
+    assert "function promptDialog(" in core
+    assert "function alertDialog(" in core
 
 
 def test_new_js_syntax_with_node():
