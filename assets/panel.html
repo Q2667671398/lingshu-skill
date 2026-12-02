@@ -2302,6 +2302,20 @@ function toast(msg, err){
   t._h = setTimeout(() => t.className = "", 2400);
 }
 
+// N3: 全局兜底——任何未捕获异常 / Promise 拒绝都落到控制台 + toast，
+// 避免页面静默失效（按钮点了没反应、列表空白）而用户无从排查
+window.addEventListener("error", e => {
+  const msg = (e.error && e.error.message) || e.message || String(e);
+  console.error("[panel 未捕获错误]", e.error || e);
+  if ($("toast")) toast("页面出错：" + msg, true);
+});
+window.addEventListener("unhandledrejection", e => {
+  const r = e.reason;
+  const msg = (r && r.message) || String(r);
+  console.error("[panel 未捕获 Promise 拒绝]", r);
+  if ($("toast")) toast("页面出错：" + msg, true);
+});
+
 // 服务端注入的本机 token：挡住 DNS rebinding / 无 Origin 直连偷读
 const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
 
@@ -2358,6 +2372,8 @@ async function api(path, opts){
     if (data.error === "readonly") throw new Error(msg || "数据目录当前只读，写操作已被禁用");
     throw new Error(msg || ("HTTP " + r.status));
   }
+  // 需要读响应头（如 X-Total-Count 截断提示）时传 _withHeaders，默认仍只返回 body，不影响现有调用
+  if (opts._withHeaders) return { data, headers: r.headers };
   return data;
 }
 
@@ -3796,11 +3812,12 @@ async function renderMemoryList(){
   p.set("sort", $("sortFilter").value || "created");
   p.set("limit", "200");
   try {
-    const rows = await api("/api/memories?" + p.toString());
+    const { data: rows, headers } = await api("/api/memories?" + p.toString(), { _withHeaders: true });
     if (seq !== _memSeq) return;   // 已有更新的请求在路上，丢弃这次旧结果，防止乱序覆盖
     indexMemories(rows);
     S.memRows = rows;
     renderMemRows(rows);
+    renderMemTruncHint(rows, headers);   // N1: 后端按 limit 截断时提示「还有更多」
   } catch (e) { console.error("加载记忆列表:", e); toast(e.message, true); }
 }
 
@@ -3838,6 +3855,23 @@ function renderMemRows(rows){
   });
   $("mem-list").innerHTML = html.join("");
   bulkUpdateCount();
+}
+
+// 列表截断提示（N1）：后端按 limit 截断时告知用户「还有更多」，避免误以为数据到底。
+// 提示放在 mem-list 的兄弟节点，不干扰虚拟滚动对 mem-list innerHTML 的接管。
+function renderMemTruncHint(rows, headers){
+  let hint = $("mem-trunc-hint");
+  if (!hint) {
+    hint = document.createElement("div");
+    hint.id = "mem-trunc-hint";
+    const list = $("mem-list");
+    if (list && list.parentNode) list.parentNode.insertBefore(hint, list.nextSibling);
+    else return;
+  }
+  const total = Number(headers.get("x-total-count")) || rows.length;
+  const truncated = headers.get("x-truncated") === "1";
+  if (!truncated) { hint.innerHTML = ""; return; }
+  hint.innerHTML = `<div style="text-align:center;padding:14px;color:var(--muted);font-size:12px">已显示 ${rows.length} 条，符合条件的共 <b>${total}</b> 条——缩小筛选范围可看到更多</div>`;
 }
 $("btn-viewmode").addEventListener("click", () => {
   S.memView = S.memView === "timeline" ? "list" : "timeline";
@@ -4618,6 +4652,7 @@ document.addEventListener("click", async (e) => {
     if (pin) idle(pin);
     if (fg) idle(fg);
     if (bo) idle(bo);
+    if (fz) idle(fz);   // N3: 之前漏了，冻结请求出错按钮会一直卡 loading
   }
 });
 
@@ -4656,12 +4691,29 @@ $("btn-persona").addEventListener("click", async () => {
     else if (line.trim()) badLines++;
   });
   const drives = {};
-  const cur = $("pf-cur").value.trim();
-  const rea = $("pf-reason").value.trim();
-  // Number("abc")→NaN、Number("1e999")→Infinity，原样提交后端会存坏值
-  const curN = Number(cur), reaN = Number(rea);
-  if (cur !== "" && Number.isFinite(curN)) drives.curiosity = Math.max(0, Math.min(100, curN));
-  if (rea !== "" && Number.isFinite(reaN)) drives.reason = Math.max(0, Math.min(100, reaN));
+  // N2: 数值输入非法时明确标红并阻止保存（之前是静默丢弃，用户以为改了其实没改）；越界 clamp 时告知
+  const curEl = $("pf-cur"), reaEl = $("pf-reason");
+  const readDrive = (el, label) => {
+    el.style.borderColor = "";            // 清掉上次错误态
+    const v = el.value.trim();
+    if (v === "") return null;            // 留空 = 不改
+    const n = Number(v);
+    if (!Number.isFinite(n)) {            // Number("abc")→NaN、Number("1e999")→Infinity，提交会存坏值
+      el.style.borderColor = "#e66450";
+      toast(`${label} 不是有效数字（"${v}"），已阻止保存`, true);
+      throw 0;
+    }
+    if (n < 0 || n > 100) {
+      el.style.borderColor = "var(--amber)";
+      toast(`${label} 已限制到 0–100（你填的 ${v}）`, true);
+    }
+    return Math.max(0, Math.min(100, n));
+  };
+  let cv, rv;
+  try { cv = readDrive(curEl, "好奇心"); rv = readDrive(reaEl, "理智"); }
+  catch (_e) { return; }
+  if (cv != null) drives.curiosity = cv;
+  if (rv != null) drives.reason = rv;
   try {
     await api("/api/persona/edit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       identity: {
@@ -5343,9 +5395,9 @@ async function loadLogs(){
   box.innerHTML = `<div class="sub">加载中…</div>`;
   try {
     const lvl = $("log-level").value;
-    const r = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl));
+    const { data: r, headers } = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl), { _withHeaders: true });
     const rows = r.logs || [];
-    if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; return; }
+    if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; renderLogTruncHint(null); return; }
 
     const shouldAgg = $("log-aggregate") && $("log-aggregate").checked;
     let displayList = rows;
@@ -5388,7 +5440,22 @@ async function loadLogs(){
         ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
       </div></div>`;
     }).join("");
-  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); }
+    renderLogTruncHint(headers);   // N13: 还有更早日志时提示「仅显示最近 N 条」
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); renderLogTruncHint(null); }
+}
+
+// 日志截断提示（N13）：后端多取一条探测是否还有更早记录，避免排查时漏掉关键旧日志
+function renderLogTruncHint(headers){
+  let hint = $("log-trunc-hint");
+  if (!hint) {
+    hint = document.createElement("div");
+    hint.id = "log-trunc-hint";
+    const box = $("log-list");
+    if (box && box.parentNode) box.parentNode.insertBefore(hint, box.nextSibling);
+    else return;
+  }
+  if (!headers || headers.get("x-truncated") !== "1") { hint.innerHTML = ""; return; }
+  hint.innerHTML = `<div style="text-align:center;padding:12px;color:var(--muted);font-size:12px">仅显示最近 300 条，还有更早的日志——按级别筛选可缩小范围</div>`;
 }
 // 删除日志：单条精确删（按 ts/kind/msg 匹配），顶部可一键清空
 $("log-list").addEventListener("click", async e => {
