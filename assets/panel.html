@@ -2501,17 +2501,20 @@ function renderOverview(){
     }
   }
 
-  // AFF-04: 渲染独立感情状态机徽标
+  // AFF-04 & REL-03: 渲染独立感情状态机徽标与关系阶段
   const affBadges = $("p-aff-badges");
   if (affBadges) {
     const aff = ov.affection || {};
     const affVal = Math.round(aff.affinity ?? 60);
     const truVal = Math.round(aff.trust ?? 65);
     const conf = aff.conflict;
+    const stgLabel = aff.stage_label || "熟悉搭档";
+    const stgDesc = aff.stage_desc || "";
+    const sBadge = `<span class="badge" style="background:rgba(180,120,240,.18);color:#b478f0;font-weight:bold" title="关系阶段：${esc(stgLabel)}\n${esc(stgDesc)}">阶段 · ${esc(stgLabel)}</span>`;
     const aBadge = `<span class="badge" style="background:rgba(95,168,160,.16);color:var(--teal-text)" title="亲和度 A(t)：情感贴近与共情基础">亲和 ${affVal}</span>`;
     const tBadge = `<span class="badge" style="background:rgba(217,164,65,.16);color:var(--amber)" title="信任度 T(t)：信赖与事实求证倾向">信任 ${truVal}</span>`;
     const cBadge = conf ? `<span class="badge" style="background:rgba(230,100,80,.18);color:var(--red);font-weight:bold" title="处于分歧/冲突态：优先客观理性与事实依据">⚔ 分歧中</span>` : "";
-    affBadges.innerHTML = aBadge + tBadge + cBadge;
+    affBadges.innerHTML = sBadge + aBadge + tBadge + cBadge;
     if (aff.summary) {
       $("p-aff-wrap").title = aff.summary;
     }

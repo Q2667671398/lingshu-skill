@@ -1269,21 +1269,26 @@ def _behavior_map() -> list:
         elif rea <= 30:
             act.append("理智正在低谷：别做重大决定，拿不准就交给用户。")
 
-    # 模块2：独立感情向量 (A/T/C) 倾向加权（不篡改人格，只做环境语气加权）
+    # 模块2：独立感情向量 (A/T/C) 与人际关系阶段 (REL-03) 语气加权
     try:
         import emotion as _emo
         aff = _emo.affection_state()
         c = aff.get("conflict", False)
         a = aff.get("affinity", 60.0)
         t = aff.get("trust", 65.0)
+        stg = aff.get("stage_label", "熟悉搭档")
         if c:
-            act.append("当前处于分歧/冲突态：降低俏皮与调侃，优先理性客观，就事论事给出凭据，避免激化情绪。")
+            act.append("当前处于分歧/磨合态：降低俏皮与调侃，优先理性客观，就事论事给出确凿凭据，避免激化情绪。")
         elif a >= 80 and t >= 75:
-            act.append("亲密与信任感深厚：减少生硬说教，多默契呼应，深度共情。")
+            act.append(f"当前关系【{stg}】：心意相通，彼此深度信任，减少生硬说教，多默契呼应，深度共情。")
+        elif a >= 60 and t >= 55:
+            act.append(f"当前关系【{stg}】：并肩作战搭档，配合流畅，理解彼此习惯，对话自然高效。")
         elif a <= 40:
-            act.append("与用户尚有距离感：保持客气礼貌与适当距离，不过度亲昵。")
+            act.append(f"当前关系【{stg}】：相处初期，保持客气礼貌与适当距离感，不强行套近乎。")
         elif t <= 45:
-            act.append("信任感尚在磨合：给出明确证据与可验证事实，建立信任。")
+            act.append(f"当前关系【{stg}】：信任尚在磨合期，回答多给出事实依据，建立长期信赖。")
+        else:
+            act.append(f"当前关系【{stg}】：稳步交流，相处融洽。")
     except Exception:
         pass
 

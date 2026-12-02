@@ -1512,28 +1512,46 @@ def affection_state(at: float | None = None) -> dict:
         s_step = min(abs(s_trend), days * 0.05)
         s_trend = round(s_trend + (-s_step if s_trend > 0 else s_step), 3)
 
+    # 阶段判定 (REL-03 关系演��)
+    stage_info = _relationship_stage(affinity, trust, conflict)
+
     return {
         "affinity": affinity,
         "trust": trust,
         "conflict": conflict,
         "trend": s_trend,
         "updated": updated,
+        "stage": stage_info["stage"],
+        "stage_label": stage_info["label"],
+        "stage_desc": stage_info["desc"],
         "summary": _affection_summary(affinity, trust, conflict, s_trend)
     }
 
 
-def _affection_summary(a: float, t: float, c: bool, s: float) -> str:
+def _relationship_stage(a: float, t: float, c: bool) -> dict:
+    """根据亲和度 A 与信任度 T 判定人际关系阶段。"""
     if c:
-        return "当前处于分歧/冲突态（优先理性与客观依据，避免激化情绪）"
-    if a >= 80 and t >= 80:
-        return "深度信任与亲近（默契呼应，深度共情，减少说教）"
-    if a >= 70:
-        return "好感亲和（自然热情，主动理解）"
-    if a <= 35:
-        return "略显疏离（保持礼貌客气距离感）"
-    if t <= 40:
-        return "审慎防备（多拿事实说话，验证前提）"
-    return "稳健平淡的信赖状态"
+        return {"stage": "friction", "label": "分歧磨合", "desc": "存在观念分歧，需客观求证、尊重共识"}
+    if a >= 80 and t >= 75:
+        return {"stage": "companion", "label": "灵魂挚友", "desc": "心智默契相通，深度共情，无间信赖"}
+    if a >= 65 and t >= 60:
+        return {"stage": "partner", "label": "默契同行", "desc": "并肩作战搭档，配合流畅，理解彼此习惯"}
+    if a >= 45 and t >= 45:
+        return {"stage": "acquaintance", "label": "熟悉搭档", "desc": "相识渐深，稳定合作，彼此信任在累积"}
+    return {"stage": "stranger", "label": "初识相处", "desc": "初始相遇，礼貌客气，保持边界"}
+
+
+def _affection_summary(a: float, t: float, c: bool, s: float) -> str:
+    stg = _relationship_stage(a, t, c)
+    if c:
+        return f"【{stg['label']}】当前处于分歧态（优先理性客观，避免激化情绪）"
+    if a >= 80 and t >= 75:
+        return f"【{stg['label']}】心意相通（默契呼应，深度共情，减少说教）"
+    if a >= 65:
+        return f"【{stg['label']}】好感亲和（自然热情，主动配合）"
+    if a <= 40:
+        return f"【{stg['label']}】略显疏离（保持礼貌客气距离感）"
+    return f"【{stg['label']}】稳健平淡的信赖状态"
 
 
 def affection_nudge_from_emotion(emo_name: str, intensity: float = 0.5) -> dict:
