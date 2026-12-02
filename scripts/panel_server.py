@@ -380,7 +380,7 @@ def load_config_last_review() -> float:
         return 0
 
 
-def filtered_memories(url) -> list:
+def filtered_memories(url) -> tuple[list, int]:
     """组合筛选：层 + 关键词 + 标签 + 情绪 + 重要性区间 + 时间范围 + 排序。
 
     面板的搜索框只做字面过滤；真正的模糊回忆走 /api/search（recall）。
@@ -444,7 +444,8 @@ def filtered_memories(url) -> list:
         rows.sort(key=lambda m: brain.retention(m), reverse=True)
     else:
         rows.sort(key=_created_key, reverse=True)
-    return [memory_view(m) for m in rows[:limit]]
+    total = len(rows)
+    return [memory_view(m) for m in rows[:limit]], total
 
 
 def workspace() -> dict:
@@ -611,7 +612,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     # -------------------------------------------------- helpers
-    def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8"):
+    def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
+              headers: dict | None = None):
         # 客户端刷新/关页面会立刻掐断连接，此时 send_response/write 都会抛
         # ConnectionAbortedError(WinError 10053)/BrokenPipeError。这是常态，不是故障：
         # 整个响应写出过程兜底吞掉并标记关闭连接，绝不打印 traceback（否则控制台被刷屏）。
@@ -622,6 +624,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")  # 防止把响应当 HTML 解析
             self.send_header("Referrer-Policy", "no-referrer")
+            if headers:
+                for k, v in headers.items():
+                    self.send_header(k, v)
             # 页面有内联 <script>/<style>，明确放开；其余资源只能同源，禁止外链脚本/图片域名
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'unsafe-inline'; "
@@ -637,8 +642,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             brain.log_event("panel", f"响应写出失败（客户端已断开）：{exc}", level="info")
 
-    def _json(self, obj, code: int = 200):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+    def _json(self, obj, code: int = 200, headers: dict | None = None):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), headers=headers)
 
     def _log_write_failure(self, label: str, exc: Exception, code: int) -> None:
         """写接口的文件系统异常（占用/权限/冲突）落到运行日志，面板「日志」页可溯源。
@@ -916,7 +921,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json([{"memory": memory_view(m), "score": s, "parts": p} for m, s, p in results])
             return
         if path == "/api/memories":
-            self._json(filtered_memories(url))
+            items, total = filtered_memories(url)
+            truncated = len(items) < total
+            # body 仍保持数组，total/truncated 走响应头，前端据此前置「还有更多」提示，避免误以为数据到底
+            self._json(items, headers={"X-Total-Count": str(total),
+                                       "X-Truncated": "1" if truncated else "0"})
             return
         if path == "/api/inject-preview":
             q = (parse_qs(url.query).get("q") or [""])[0]
@@ -1091,7 +1100,12 @@ class Handler(BaseHTTPRequestHandler):
             level = (parse_qs(url.query).get("level") or [""])[0] or None
             if level == "all":
                 level = None
-            self._json({"logs": brain.read_logs(limit, level=level)})
+            # 多取一条探测是否还有更早记录，前端据此提示「仅显示最近 N 条」，排查时不漏掉关键旧日志
+            rows = brain.read_logs(limit + 1, level=level)
+            truncated = len(rows) > limit
+            if truncated:
+                rows = rows[:limit]
+            self._json({"logs": rows}, headers={"X-Truncated": "1" if truncated else "0"})
             return
         if path == "/api/panels":
             self._json(panels.list_panels())
