@@ -1086,6 +1086,19 @@ def emotion_arc(days: int = 7) -> dict:
 #     情绪太激动时杏仁核会压制前额叶——理智值会临时下降，但永远压不掉一半以上。
 #   * 重要的事（钱/关系/承诺/健康）在任何情绪下都留给用户决定，情绪不替用户拍板。
 
+# NAMESPACE-FIX（v5.54）：emotion.py 里的 load_persona / mind_state / feel 等名字
+# 原依赖 brain.py 的星号合并命名空间——单独 import emotion 就 NameError
+# （实测：persona.daily_drift 调 _emo.feel 时崩 "load_persona is not defined"）。
+# 这里补一个安全的本地绑定：优先用已有合并名，缺失则直接取 persona 模块的实现。
+try:
+    load_persona  # noqa: B018  已由 brain 合并命名空间提供
+except NameError:  # pragma: no cover - 仅在单独 import 时触发
+    try:
+        from persona import load_persona, save_persona  # type: ignore
+    except Exception:
+        pass
+
+
 def emotion_cfg() -> dict:
     """情感设置（用户随时可改）：共情程度 / 抑制的情绪 / 备注。存在人格档案里。"""
     p = load_persona()
