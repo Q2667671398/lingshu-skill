@@ -341,6 +341,24 @@ def load_persona() -> dict:
 
 
 def save_persona(p: dict) -> None:
+    # 空人格写盘守卫（2026-12-03 两次清空事故加固）：
+    # 盘上已有完整人格（有名字）时，拒绝用 identity+traits 双空的默认态覆盖——
+    # 除非是 init --force 的显式重置（调用方传 _allow_empty=True 绕过）。
+    # 竞态窗口（测试进程写空态、后台做梦并发 save）由此被彻底堵死。
+    try:
+        _path = HOME / "persona.json"
+        if _path.exists():
+            _disk = _slurp_json(_path) or {}
+            _disk_named = bool(((_disk.get("identity") or {}).get("名字") or "").strip())
+            _incoming_named = bool(((p.get("identity") or {}).get("名字") or "").strip())
+            if _disk_named and not _incoming_named and not p.get("_allow_empty"):
+                log_event("persona",
+                          "拒绝保存：盘上人格有名字而待写入人格为空态——疑似竞态覆盖，已拦下。"
+                          "若确要重置请用 brain.py init --force（自带备份）。",
+                          level="error")
+                return
+    except Exception:
+        pass   # 守卫自身绝不阻塞正常保存
     with _locked(HOME / "persona.json"):
         atomic_json(HOME / "persona.json", p)
 
