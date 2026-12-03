@@ -1,5 +1,20 @@
 # 更新日志
 
+## v5.42（2026-12-03）
+
+### 🔄 记忆迁移与互操作（IDEA-08，借鉴 cognee COGX）
+- **标准交换格式 lingshu-memexchange v1.0**：新增 scripts/mem_exchange.py 与 CLI memory export / memory import——导出含层级/重要度/标签/实体/关联边/感情状态的自描述 JSON。
+- **mem0 兼容导入**：识别 mem0 风格 JSON（{memories: [{memory: ...}]}）与裸数组格式，字段映射后走 remember 主链路（自动脱敏/去重/建链），绝不绕开安全防线。
+- **round-trip 无损实测**：导出 699 条 → dry-run 导入全部识别为已存在，文本零丢失。
+
+### 💤 做梦本地实体抽取（IDEA-09，借鉴 cognee GLiNER）
+- **dream_local_extract 配置键**（面板设置页「记忆行为」组可开关）：auto_dream 合并摘要附带簇内关联实体，纯本地词表实现——无 LLM、无网络、零新依赖，默认关（行为不变）。
+
+### 📋 待办文档修复
+- PE-05 状态标记损坏修复；IDEA-06~10 全部标记完成。
+
+---
+
 ## v5.41（2026-12-03）
 
 ### 🔍 检索质量进化（IDEA-06/07，借鉴 mem0/zep）
