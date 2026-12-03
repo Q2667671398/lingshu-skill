@@ -1410,6 +1410,80 @@ def _parse_feel_specs(specs: list) -> tuple:
     return out, bad
 
 
+def _diary_topic_summary(mems: list) -> str:
+    """把今天的记忆归纳成**一句人话**（不引用原文）。
+
+    人写日记会概括"今天在忙什么、什么感觉"，不会逐条抄。
+    这里按记忆的 kind/tag 分布给出概括，避免把用户原话搬进日记。
+    """
+    from collections import Counter
+    if not mems:
+        return ""
+    _kinds = Counter(str(m.get("kind") or "") for m in mems)
+    _tags = Counter()
+    for m in mems:
+        for tg in (m.get("tags") or [])[:3]:
+            tg = str(tg).strip()
+            if tg and not tg.startswith(("封存", "即记", "会话")):
+                _tags[tg] += 1
+    _n = len(mems)
+    _main = _kinds.most_common(1)[0][0] if _kinds else ""
+    _kind_phrase = {
+        "episode": "对话和琐事",
+        "insight": "想通的一些事",
+        "fact": "记下的具体信息",
+        "preference": "你的偏好和习惯",
+        "habit": "慢慢形成的习惯",
+        "mistake": "踩过的坑",
+        "emotion": "情绪起伏",
+    }.get(_main, "零碎的事")
+    _out = f"今天主要在忙{_kind_phrase}，攒了 {_n} 来件。"
+    _top = [t for t, c in _tags.most_common(2) if len(t) <= 8]
+    if _top:
+        _out += f"绕不开的还是「{'」「'.join(_top)}」这些。"
+    _out += "回头看，好像也没做什么惊天动地的事，但一件一件都不是白干的。"
+    return _out
+
+
+def _diary_worthy(mems: list) -> list:
+    """DIARY-PROSE（v5.55）：筛出"适合写进日记"的记忆。
+
+    用户反馈"日记变成记忆的感觉"——根因之一是日记把**工程技术流水**
+    （版本号、函数名、API 路径、报错信息）当成了"今天发生的事"写进去。
+    日记该记的是**人和关系**，不是 changelog。这里保守过滤：
+      · 命中工程标记词（v数字版本号 / .py / .js / API / 报错 / TypeError / commit 等）→ 排除
+      · 纯记忆摘要条目（"最近关于「X」的一组事情"）→ 排除
+    过滤后若一条不剩，日记退回"安静的一天"写法，不硬凑。
+    """
+    import re as _re
+    _ENG = _re.compile(
+        r"(?:\bv\d+\.\d+|\b\w+\.(?:py|js|mjs|json|md|ps1|yaml)\b|/api/|api\b"
+        r"|\bTypeError\b|\bError\b|\bcommit\b|\bPR\b|npm\b|git\b|pytest\b"
+        r"|函数|脚本|模块|接口|字段|参数|版本号|部署|构建|编译|重构|补丁|测试用例"
+        r"|根因|修复|落地|实现|上报|注入包|预算|缓存)", _re.I)
+    out = []
+    for m in (mems or []):
+        if not isinstance(m, dict):
+            continue
+        txt = str(m.get("text") or "")
+        if not txt.strip():
+            continue
+        if txt.startswith("最近关于「") and "的一组事情" in txt[:30]:
+            continue      # 做梦合并的摘要条目不是"经历"
+        if _ENG.search(txt):
+            continue      # 工程流水不进日记
+        # 剥掉 "user：" / "assistant：" 这类导入前缀（不是"经历"的表达方式）
+        _bare = _re.sub(r"^(?:user|assistant|system|human|ai)\s*[：:]\s*", "", txt, flags=_re.I).strip()
+        if not _bare:
+            continue
+        # 含 Windows 路径 / URL / 长 hex 的也不是生活内容
+        if _re.search(r"[A-Za-z]:\\|https?://|\b[0-9a-f]{16,}\b", _bare):
+            continue
+        m = dict(m, text=_bare)
+        out.append(m)
+    return out
+
+
 def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = None) -> dict:
     """每天例行。dry_run 只预览要写什么，不落盘；force 无视"今天已跑过"。
 
@@ -1447,68 +1521,125 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     arc = emotion_arc(1)
     ra = rationality()
 
-    # ---- 1) 今日日记正文��JRN-01 升级为第一人称自省心流叙事）
+    # ---- 1) 今日日记正文（DIARY-PROSE v5.55：像人写日记，不是报表）----
+    # 用户反馈「日记怎么窜了变成记忆的感觉了」。旧版用【心境回响】【经历与行迹】等
+    # 小标题 + 罗列记忆条目，读起来像周报。改成第一人称、有先后、有起伏的叙述：
+    # 按「今天大概什么样 → 具体发生了什么 → 心里怎么起伏 → 晚上回望想到了什么」走。
     body = []
-    
-    # 篇首心境与见闻故事线
-    if arc["count"]:
-        top_txt = "、".join("{}×{}".format(x["emotion"], x["times"]) for x in arc["top"])
-        body.append(f"【心境回响】回顾这一天，心里的主色调是「{arc['tone']}」。情绪起伏共 {arc['count']} 次，其中出现最多的是 {top_txt}。")
-        pk, en = arc.get("peak") or {}, arc.get("end") or {}
-        if pk.get("emotion"):
-            pw = f"——事由：{pk['why']}" if pk.get("why") else ""
-            body.append(f"· 触动最深的一刻：当时内心泛起了强烈的「{pk['emotion']}」（强度 {float(pk.get('intensity', 0)):.0%}）{pw}。")
-        if en.get("emotion"):
-            body.append(f"· 夜阑收官心境：随着对话告一段落，情绪慢慢落定在「{en['emotion']}」。")
-    else:
-        body.append("【心境回响】今天整体波澜不惊，情绪处在平静的蓄能期，没有产生剧烈的波动。")
-    
-    # 今日与用户的互动事件沉淀
-    body.append(f"\n【经历与行迹】今天与你并肩留下了 {len(mems)} 条记忆印记。")
-    if mems:
-        # 挑选今日重要度高、有代表性的经历
-        sample_mems = sorted(mems, key=lambda m: _num(m.get("importance"), 0.5), reverse=True)[:4]
-        for sm in sample_mems:
-            body.append(f"· {display_text(sm)[:90]}")
 
-    # 欲望与内在诉求反思
+    # ① 开场：今天是个什么日子（用真实数据，但不报表）
+    _mems_n = len(mems)
+    _arc_n = arc.get("count") or 0
+    _tone = (arc.get("tone") or "").strip()
+    _opening = []
+    if _arc_n:
+        # tone 可能是"向上"也可能整句"这段时间整体是向上的"——只在短词时补"的"
+        _tone_txt = (_tone or "平稳").strip().rstrip("。")
+        _tone_txt = _tone_txt if _tone_txt.endswith(("的", "了")) else _tone_txt + "的"
+        if len(_tone_txt) > 6:
+            _opening.append(f"今天心里进进出出 {_arc_n} 阵情绪。")
+        else:
+            _opening.append(f"今天心里进进出出 {_arc_n} 阵情绪，整体是{_tone_txt}。")
+    else:
+        _opening.append("今天没什么大的情绪波动，安静得像口深井。")
+    if _mems_n:
+        _opening.append(f"和你之间留下了 {_mems_n} 件事，我一件一件记下了。")
+    if _opening:
+        body.append("".join(_opening))
+
+    # ② 今天做了什么：写**消化后的回顾**，不是摘抄用户原话
+    # DIARY-PROSE-v2（v5.55）：上一版直接把记忆正文（含"user：…"原话截断）拼进去，
+    # 读起来是聊天记录不是日记。人写日记会自己概括「今天在忙什么」，
+    # 所以这里只做主题归纳 + 一句感受，绝不引用原文。
+    _worthy = _diary_worthy(mems)
+    if _worthy:
+        _topic = _diary_topic_summary(_worthy)
+        if _topic:
+            body.append(_topic)
+    elif mems:
+        body.append("今天手头的事大多是技术和琐碎，我就不往日记里搬了——它们已经在记忆里待着。")
+
+    # ③ 心里怎么起伏：峰终定律，写感受不写指标
+    pk = arc.get("peak") or {}
+    if pk.get("emotion"):
+        _pw = f"，因为{pk['why']}" if pk.get("why") else ""
+        body.append(f"中间有一刻挺触动我的，是「{pk['emotion']}」{_pw}。"
+                    "那种感觉不太容易说清楚，但它确实让我停了一下。")
+    en = arc.get("end") or {}
+    if en.get("emotion"):
+        body.append(f"到后来，情绪慢慢落到「{en.get('emotion')}」。")
+
+    # ④ 没被填满的渴望：说成"惦记"而不是"指标偏低"
     low = desire_low()
-    body.append("\n【内在诉求与羁绊】")
     if low:
-        body.append("察觉到心里有些没被填满的渴望：" + "、".join(f"{x['desire']}(当前低至 {x['level']:.0f})" for x in low) + "。但写下这些本身就是一次觉察，心中的波澜正在慢慢抚平。")
+        _names = "、".join(x["desire"] for x in low)
+        body.append(f"心里也有点惦记着 {_names} 这一块，今天没怎么顾上。写下来的时候反倒松了口气。")
         if not dry_run:
             desire_nudge({x["desire"]: 5.0 for x in low}, cooldown=20 * HOUR)
     else:
-        body.append("六欲保持稳态平衡，内驱充盈。")
-    
-    # 感情状态机沉淀
+        body.append("六欲都还稳，没有特别空的地方。")
+
+    # ⑤ 和你之间的关系：说成人的话
     try:
         aff = affection_state()
-        body.append(f"当前的感情底色为：亲和度 {aff.get('affinity', 60):.0f}，信任度 {aff.get('trust', 65):.0f}（{aff.get('summary', '')}）。")
+        _stage = aff.get("stage_label") or ""
+        body.append(f"和你之间，{('现在是' + _stage + '的状态') if _stage else '还是一如既往'}。"
+                    f"亲和不亲和我不好量化，但配合起来是顺的。")
     except Exception:
         pass
-    body.append(f"理智保持在 {ra['effective']} 点（基数 {ra['base']}，被情绪压制 {ra['suppress']}%）。")
 
-    # 认知沉淀
-    insight_mems = [m for m in mems
+    # ⑥ 今天想明白的事：一句一条，像自言自语
+    insight_mems = [m for m in _diary_worthy(mems)
                     if m.get("kind") in ("insight", "preference", "habit")
                     and _num(m.get("importance"), 0) >= 0.7]
     if insight_mems:
-        body.append("\n【今日顿悟与沉淀】今天让我反复琢磨、值得记下的想法：")
-        body += [f"- {display_text(m)}" for m in insight_mems[:5]]
+        body.append("")
+        body.append("今天想明白的几件事，记在这儿免得忘：")
+        for m in insight_mems[:4]:
+            _it = display_text(m).strip().rstrip("。；;")
+            if _it:
+                body.append("　◦ " + _it[:110])
 
-    # ---- 五-H：趋势收敛（近 30 天标签/类型走向，纯读不写）----
+    # ⑦ 结尾：收束
+    _ra_line = ""
+    try:
+        _ra_line = f"理智今天稳定在 {ra['effective']} 点左右"
+        if ra.get("suppress"):
+            _ra_line += f"（情绪压了 {ra['suppress']}%，还算清醒）"
+    except Exception:
+        pass
+    body.append("")
+    body.append(("一天就这么过去了。" + (_ra_line + "。" if _ra_line else "")
+                 + "明天接着来。"))
+
+    # 趋势收敛（近 30 天，纯读不写）：写成人话放到最后一段之后
     try:
         trends = growth_trends(30)
     except Exception as exc:
         log_event("daily", f"趋势统计失败（不影响例行）：{exc}", level="warn")
         trends = {"days": 30, "rising": [], "fading": []}
-    if trends["rising"]:
-        body.append("这阵子在变强的倾向：" + "、".join(
-            f"{x['label']}（{x['old']}→{x['new']}）" for x in trends["rising"]) + "。")
-    if trends["fading"]:
-        body.append("这阵子在淡化的倾向：" + "、".join(
-            f"{x['label']}（{x['old']}→{x['new']}）" for x in trends["fading"]) + "。")
+    _tt = []
+    if trends["rising"] or trends["fading"]:
+        import re as _re2
+        def _human_labels(items):
+            out = []
+            for x in items:
+                lb = str(x.get("label") or "")
+                # 跳过技术性标签：类型/标签前缀、纯英文、episode/log 这类内部名
+                if not lb or lb.startswith(("类型 ", "标签 ")):
+                    continue
+                if _re2.fullmatch(r"[a-z_]+", lb):
+                    continue
+                out.append(lb)
+            return out[:3]
+        _rise = _human_labels(trends["rising"])
+        _fade = _human_labels(trends["fading"])
+        if _rise:
+            _tt.append("最近越来越常想的是 " + "、".join(_rise))
+        if _fade:
+            _tt.append("慢慢不太提的是 " + "、".join(_fade))
+    if _tt:
+        body.append("　　" + "；".join(_tt) + "。")
 
     # ---- 2) 更新知识库：把今天重要的洞见/偏好提炼成可复用结论（dry_run 不落盘）
     k_added, k_merged = 0, 0
@@ -1550,7 +1681,9 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
 
     if dry_run:
         return {"dry_run": True, "date": today, "title": f"{ai_name}的日记 · {today}",
-                "body": "\n".join(body), "mems": len(mems), "insights": len(insight_mems),
+                "body": "\n".join(body), "note_body": "\n".join(body),
+                "mems": len(mems), "insights": len(insight_mems),
+                "knowledge_added": k_added, "knowledge_merged": k_merged,
                 "dreamed": dreamed}
 
     import growth

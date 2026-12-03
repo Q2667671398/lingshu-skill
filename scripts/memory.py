@@ -4450,7 +4450,11 @@ def auto_archive() -> dict:
                                           source_ids=[m.get("id")], source="ai")
                     moved["knowledge"] += 1
                 else:
-                    _growth.write_note("journal", title=_mem_gist_fallback(m), body=text,
+                    # DIARY-PURE（v5.55）：事件型记忆归档到 **log（工作日志）**，不再写 journal。
+                    # 原先写 journal 会把记忆正文直接灌进日记页（标题=记忆内容），
+                    # 日记看起来就成了记忆列表。日记只由 daily 的第一人称叙述产生。
+                    _growth.write_note("log", title="归档记事 · " + _mem_gist_fallback(m),
+                                       body=text,
                                        tags=["归档"] + list(m.get("tags") or []),
                                        memory_ids=[m.get("id")])
                     moved["notes"] += 1
