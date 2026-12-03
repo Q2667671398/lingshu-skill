@@ -1,5 +1,18 @@
 # 更新日志
 
+## v5.46（2026-12-03）
+
+### 🔍 隐藏性问题深扫修复（6 项）
+
+- **startup_fast.py 缺 import**（HIGH）：urllib.parse.quote 未导入会 NameError——被静默回退掩盖，补 import 后快路径真正可用。
+- **startup_fast 端口硬编码**（MED）：面板跑在非 18997 端口时快路径永远 miss 且白付 1.2s 超时——改为从 config.panel_port 探测，缺省回退 18997。
+- **affection 无冷却节流**（MED）：每次 feel 都写 persona.json，高频对话写放大——加 10 分钟写盘冷却（读侧不受影响）。
+- **compile_persona 缓存不失效**（MED）：直写后 SPEED-1 缓存 2s 内读到旧数据——补 global 失效。
+- **快照无限膨胀**（LOW）：persona_snapshots.jsonl 60+ 条（216KB）永不修剪——加滚动修剪（保留最近 60 条）。
+- **panel_server token 闸**（虚警排除）：/api/* 统一前置校验完好，/api/ping 豁免合理。
+
+---
+
 ## v5.45（2026-12-03）
 
 ### ⚡ 对话提速双引擎（SPEED-2/3）

@@ -276,6 +276,9 @@ def compile_persona() -> dict:
                       level="error")
             return _slurp_json(HOME / "persona.json")   # 返回盘上完好人格
         atomic_json(HOME / "persona.json", p)
+        # SPEED-1 缓存同步失效：compile_persona 直写绕过了 save_persona 的失效点
+        global _lp_cache, _lp_cache_mtime, _lp_cache_time
+        _lp_cache = None
     return p
 
 
@@ -442,6 +445,16 @@ def save_persona_snapshot(p_before: dict, action: str = "update",
         with _locked(path):
             with open(path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            # 快照滚修（SPEED 隐藏项修复）：每条含完整人格，60+ 条已 216KB；
+            # 保留最近 60 条（回滚窗口足够），旧的截掉——文件不再无限膨胀。
+            try:
+                with open(path, "r", encoding="utf-8") as rf:
+                    _lines = [ln for ln in rf if ln.strip()]
+                if len(_lines) > 60:
+                    with open(path, "w", encoding="utf-8", newline="\n") as wf:
+                        wf.writelines(_lines[-60:])
+            except OSError:
+                pass   # 修剪失败不影响主流程
         return version
     except Exception as exc:
         log_event("persona", f"保存 persona 快照失败：{exc}", level="warn")

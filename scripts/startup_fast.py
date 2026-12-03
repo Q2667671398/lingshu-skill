@@ -15,14 +15,21 @@ import brain（~151ms）+ 冷读盘，实测省 ~150-200ms/次。
 from __future__ import annotations
 
 import json
+import urllib.parse
 import urllib.request
 
 _FAST_TIMEOUT = 1.2  # 秒
 
 
 def try_serve_startup(query: str = "", budget_tokens: int | None = None,
-                      port: int = 18997) -> str | None:
-    """尝试从常驻面板拿注入包。成功返回注入文本，任何失败返回 None。"""
+                      port: int | None = None) -> str | None:
+    """尝试从常驻面板拿注入包。成功返回注入文本，任何失败返回 None。
+
+    port 缺省时按序探测：1) 面板配置里记录的实际端口（panel_server 启动时写
+    config.json 的 panel_port）；2) 默认 18997。探测失败静默回退本进程。
+    """
+    if port is None:
+        port = _probe_port()
     try:
         qs = f"q={urllib.parse.quote(query or '')}"
         if budget_tokens:
@@ -36,3 +43,16 @@ def try_serve_startup(query: str = "", budget_tokens: int | None = None,
         return packet if isinstance(packet, str) and packet else None
     except Exception:
         return None   # 静默回退：面板没开/超时/任何错都不影响主链路
+
+
+def _probe_port() -> int:
+    """从数据目录 config.json 读面板实际端口；没有就用默认 18997。"""
+    try:
+        from core import HOME, load_config
+        cfg = load_config()
+        p = int(cfg.get("panel_port") or 0)
+        if p:
+            return p
+    except Exception:
+        pass
+    return 18997
