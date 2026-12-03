@@ -1,24 +1,24 @@
 {
-  "version": "5.46",
+  "version": "5.47",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "65e1223c27d7f232cb5275c1c97039775f3c3a0874236bb5c2b01c24ee2832c5",
-      "size": 402761
+      "sha256": "8321133e4e18a1022fec29b81048bc0189f5955be5f4e201bc424d5d03964e9f",
+      "size": 403864
     },
     "README.md": {
-      "sha256": "7d2fe00e0cfd3344221854e7928aa9002a52612aaefaf3a4f8d6fabb95dd82ce",
+      "sha256": "790d64277132c43bb42d0c8e8aa7bdf73c3dce5bf62cde1609a67b8561a8b370",
       "size": 114303
     },
     "SKILL-lite.md": {
-      "sha256": "32a2025bcbcd2b2d270b5c1bfbdb357673e43f1155d7079fc2063c803989ba55",
+      "sha256": "e966699f71205573054fb589f015abfd6ff805de8e791c8970215deb88d3e00b",
       "size": 4440
     },
     "SKILL-tiny.md": {
-      "sha256": "be7a574e2912135efe3ffb5f62abe92259c5f0281934786306456bb1a5177320",
+      "sha256": "2be5da3252747e9886d9dc586bdeeb16526e5a4ce1b4252ab4d7bc206ff7d7e3",
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "cf50ce753f0ce933ab38ea12082477874f26e667eae58a45923ff9c1c9c5b13f",
+      "sha256": "324d330d5434f618b533227efa727faa390cd0a5f6c72bbe5e6b429d70610c6b",
       "size": 25366
     },
     "assets/lingshu-icon-preview.png": {
@@ -86,8 +86,12 @@
       "size": 1391
     },
     "cordis-plugin/lingshu-startup/plugin.js": {
-      "sha256": "f938619a53497f9749d7c9e8c987fb07e106955a69cba6c22a0d1c344c48e403",
-      "size": 25500
+      "sha256": "416eaafd161713d6095ae47d2007e1a4f2bdea147a5f8375ed975139610ec91d",
+      "size": 26690
+    },
+    "cordis-plugin/lingshu-startup/time-context-fold.js": {
+      "sha256": "76182791cb05d8ee5d772ccd30b8a05343eab6760cbeaff64ee47b593dcbfd8a",
+      "size": 4454
     },
     "cordis.patch.yml": {
       "sha256": "f0c18e561c15f2afa40e77ed71ca08a220b11487ccf8975da47b684c6055eead",
@@ -130,7 +134,7 @@
       "size": 5588
     },
     "package.json": {
-      "sha256": "9033ad7c3e6328bbf2bcfcb58dfb38b686fb92f189ff0f68265278e2ebda5de9",
+      "sha256": "e33f21b0cc92d7bfda1bf321ca6e9712d44c2a2183f168d79e25ed8eba5eb5ac",
       "size": 1341
     },
     "scripts/anchor_retention.py": {

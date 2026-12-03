@@ -27,6 +27,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { sampleContextPressure } from './context-pressure.js'
 import { applyFolds } from './context-fold.js'
+import { foldTimeContext } from './time-context-fold.js'
 
 // 刻意零外部依赖：不 import @deepseek-ai/schemastery。原因——link: 安装时模块
 // 真实路径留在技能目录，Node 从那里向上找 node_modules 一路到盘符根都找不到
@@ -84,6 +85,10 @@ const DEFAULTS = {
   // 整轮替换成摘要。默认关闭：它改的是每条请求的消息列表，先让人确认再开。
   contextFold: false,
   contextFoldMaxChars: 1600, // 单条折叠摘要落进上下文的字符上限
+  // —— TIME-CTX（v5.47）历史时间戳归并（默认开）——
+  // DSH 每轮注入的 time-context 消息在历史里无引用价值且打断 KV 缓存；
+  // 归并成一条占位（保留首末时间），最近 2 轮保留原样。
+  timeCtxFold: true,
 }
 
 /** 合并用户配置与默认值（用户值非空/存在才覆盖） */
@@ -426,6 +431,21 @@ export function apply(ctx, config) {
             try { ctx.logger?.debug?.(`[lingshu-startup] 折叠 ${r.folded} 轮`) } catch {}
           }
         } catch { /* 折叠失败照常发请求 */ }
+      }
+      // TIME-CTX（v5.47）：把历史轮次的 time-context 时间戳消息归并成一条占位。
+      // 每轮一条 ~200-400 字符的时间戳，长会话积到 100+ 条 = 数千 token 死重，
+      // 且逐条不同的时间戳打断 KV 前缀缓存。默认开（timeCtxFold !== false）。
+      if (cfg.timeCtxFold !== false) {
+        try {
+          const _curTurn = decision?.messages?.reduce((mx, m) => {
+            const t = m?.data?.turn ?? m?.turn
+            return typeof t === 'number' && t > mx ? t : mx
+          }, 0) || undefined
+          const r = foldTimeContext(decision, _curTurn)
+          if (r && r.changed) {
+            try { ctx.logger?.debug?.(`[lingshu-startup] 归并历史时间戳 ${r.folded} 条（省 ${r.savedChars || 0} 字符）`) } catch {}
+          }
+        } catch { /* 失败照常发请求 */ }
       }
       const extra = []
       // ① 启动注入（每次会话一次）
