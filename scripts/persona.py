@@ -1469,6 +1469,43 @@ def daily_drift(days: int = 1) -> dict:
                 applied = True
                 audit_log("ai", "daily_drift", "state.mood_score",
                           f"{int(cur)}→{new}（近{days}天 net={net}）")
+        # —— 内驱演化（DRIVE-EVOLVE v5.52）——
+        # 历史问题：mind_tune 只有 CLI 手动路径，从初识后好奇/理智永远不变。
+        # 这里用【真实信号】驱动（都可追溯到记忆库），每天最多 ±2，带 history 留痕：
+        #   好奇↑：近期用户大量要求调研/探索/深挖（说明他喜欢多问一层）
+        #   理智↑：近期被纠正（correction）或要求证据/权衡（说明他要求严谨）
+        try:
+            import re as _re
+            dr = p.setdefault("drives", {})
+            _explore_words = ("调研", "查查", "搜一下", "深挖", "还有啥", "还有什么",
+                              "研究", "探索", "再看看", "改进", "完善", "优化", "想法")
+            _rigor_words = ("证据", "权衡", "取舍", "利弊", "风险", "严谨",
+                            "不要猜", "查清楚", "根因")
+            _explore_n = sum(1 for t0 in texts if any(w in t0 for w in _explore_words))
+            _rigor_n = sum(1 for t0 in texts if any(w in t0 for w in _rigor_words))
+            _corr_n = sum(1 for m0 in recent if m0.get("correction"))
+            _dcur = 2 if _explore_n >= 3 else (1 if _explore_n >= 1 else 0)
+            _drea = 2 if (_corr_n >= 1 or _rigor_n >= 3) else (1 if _rigor_n >= 1 else 0)
+            for _k, _dv, _why0 in (("curiosity", _dcur, f"近{days}天探索类请求 {_explore_n} 条"),
+                                    ("reason", _drea, f"近{days}天纠正 {_corr_n} 条 / 严谨类 {_rigor_n} 条")):
+                if not _dv:
+                    continue
+                _old = dr.get(_k)
+                if not isinstance(_old, (int, float)) or isinstance(_old, bool):
+                    continue
+                _new = max(0, min(100, int(_old) + _dv))
+                if _new != int(_old):
+                    dr[_k] = _new
+                    p.setdefault("history", []).append({
+                        "ts": now, "field": f"drives.{_k}", "from": int(_old), "to": _new,
+                        "why": f"内驱自然演化：{_why0}", "source": "drift"})
+                    audit_log("ai", "drive_evolve", f"drives.{_k}",
+                              f"{int(_old)}→{_new}（{_why0}）")
+                    applied = True
+            if applied:
+                save_persona(p)
+        except Exception as _e:
+            log_event("persona", f"内驱演化失败（不影响其他）：{_e}", level="warn")
         return {
             "days": days, "memories": len(recent),
             "emotion_hits": hits, "positive": positive, "negative": negative,

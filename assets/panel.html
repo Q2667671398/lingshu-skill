@@ -2818,13 +2818,24 @@ function renderMood(){
   const grpEl = $("emo-groups");
   if (grpEl) {
     const gs = (m.groups || []).slice(0, 7);
+    // SEMANTIC-FIX（v5.52）：pct 是**组间相对占比**（占活跃情绪总和），不是强度。
+    // 只有一种情绪时 pct 恒 100%，用户会误读成"强度满格"——所以：
+    //   进度条宽度 = 该组绝对强度（weight，0-1）；右侧文字 = "占 X%"（相对占比）。
+    // 这样"喜 100%"配 28% 的条宽就自洽了：喜占活跃情绪的 100%，但强度只有 28%。
     grpEl.innerHTML = gs.length
-      ? gs.map(g => `
-          <div class="desire-row">
+      ? gs.map(g => {
+          const wPct = Math.round((Number(g.weight) || 0) * 100);
+          const share = Number(g.pct) || 0;
+          const tip = `${g.group}：强度 ${wPct}% · 占活跃情绪 ${share}%`
+            + (gs.length === 1 ? "（当前只有这一类情绪，所以占比 100%）" : "");
+          return `
+          <div class="desire-row" title="${esc(tip)}">
             <span style="width:36px">${esc(g.group)}</span>
-            <span class="bar"><i style="width:${Number(g.pct) || 0}%;background:var(--accent)"></i></span>
-            <span style="width:44px;text-align:right">${Number(g.pct) || 0}%</span>
-          </div>`).join("")
+            <span class="bar"><i style="width:${wPct}%;background:var(--accent)"></i></span>
+            <span style="width:74px;text-align:right">${wPct}% <span class="sub" style="font-size:11px">·占${share}%</span></span>
+          </div>`;
+        }).join("")
+        + `<div class="sub" style="margin-top:6px;font-size:11px">左：该情绪类的绝对强度 · 右：占当前活跃情绪的份额${gs.length === 1 ? "（仅一类时份额恒为 100%）" : ""}</div>`
       : `<div class="empty">没有正在起作用的情绪</div>`;
   }
   // PE-07: 渲染 Russell 双轴坐标图点位 (valence x arousal)
@@ -3067,23 +3078,29 @@ function renderEvolved(p){
     const mi = (S.ov && S.ov.mind) || {};
     const aff = (S.ov && S.ov.affection) || {};
     
-    // 组装维度：提取前 3 个显著 trait + 内驱 + 亲和度
-    // UI-DEDUP（v5.50）：traits 里的"好奇/理智"与 drives（mind.curiosity/reason）
-    // 是同一概念的两个来源（traits=初识设定，drives=演化值，mind_state 缺省时
-    // 从 traits 兜底）——原实现两个都放 → 雷达图出现"好奇+好奇心""理智×2"重复维度。
-    // 规则：traits 里已有"好奇/理智"时，内驱维度跳过（只补 traits 没有的）；
-    // 维度命名统一用内驱名（好奇心/理智），数值取内驱演化值（更活跃）。
+    // 组装维度（RADAR-6D v5.52）：traits 前 2 个 + 内驱 2 个 + 六欲 + 亲和度
+    // UI-DEDUP（v5.50）：traits 与 drives 是同一概念两个来源，同名维度只保留一个。
+    // RADAR-ENRICH（v5.52）：用户反馈"雷达图显示太少"——把六欲（求知/表达/连接/成就/安全/掌控）
+    // 也纳入，形成 10 维人格全景图；轴太多时用 11 维上限截断防糊成一团。
     const dims = [];
     const traitNames = Object.keys(traits);
-    Object.entries(traits).slice(0, 3).forEach(([k, v]) => {
+    Object.entries(traits).slice(0, 2).forEach(([k, v]) => {
       dims.push({ name: k, val: tval(v) });
     });
     const hasTrait = (re) => traitNames.some((k) => re.test(k));
     if (!hasTrait(/好奇/)) dims.push({ name: "好奇心", val: mi.curiosity ?? 50 });
     if (!hasTrait(/理智/)) dims.push({ name: "理智", val: mi.reason ?? 50 });
-    if (!dims.some((d) => d.name === "亲和度")) dims.push({ name: "亲和度", val: aff.affinity ?? 60 });
-
-    const total = dims.length;
+    // 六欲：只取有数值的，短名上轴（求知/表达/连接/成就/安全/掌控）
+    const dsr = (S.ov && S.ov.desires) || {};
+    Object.entries(dsr).forEach(([k, v]) => {
+      if (typeof v === "number" && dims.length < 10) {
+        dims.push({ name: k.replace("欲", ""), val: v, hint: k });
+      }
+    });
+    if (!dims.some((d) => d.name === "亲和度") && dims.length < 11) {
+      dims.push({ name: "亲和度", val: aff.affinity ?? 60 });
+    }
+    const total = Math.max(dims.length, 3);
     const cx = 110, cy = 100, radius = 70;
     const angleStep = (Math.PI * 2) / total;
 
