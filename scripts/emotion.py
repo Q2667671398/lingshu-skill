@@ -1470,6 +1470,8 @@ def inner_voice() -> str:
 
 AFFECTION_ALPHA = 0.92      # 长期感情遗忘/平滑系数（0.92 意味着长期感情平稳，不随一句话反转）
 AFFECTION_DECAY_PER_DAY = 0.3  # 长期静默每天向中性基线（50）自然回落 0.3 分
+AFFECTION_NUDGE_COOLDOWN = 10 * 60   # 感情状态机写盘冷却：10 分钟内只落盘一次（SPEED 隐藏项修复）
+_aff_last_nudge_ts = 0.0
 
 # 七情对感情向量的牵动强度 (affinity_delta, trust_delta, conflict_flag)
 AFFECTION_EMO_MAP = {
@@ -1555,9 +1557,15 @@ def _affection_summary(a: float, t: float, c: bool, s: float) -> str:
 
 
 def affection_nudge_from_emotion(emo_name: str, intensity: float = 0.5) -> dict:
-    """由七情六欲牵动更新独立感情状态机。"""
+    """由七情六欲牵动更新独立感情状态机。
+
+    写盘冷却（SPEED 隐藏项修复）：AFFECTION_NUDGE_COOLDOWN 内的调用只累积到内存
+    待写标记，不重��写 persona.json——高频对话下每次 feel 都写盘会把写放大。"""
+    global _aff_last_nudge_ts
     if READONLY:
         return affection_state()
+    if time.time() - _aff_last_nudge_ts < AFFECTION_NUDGE_COOLDOWN:
+        return affection_state()   # 冷却期内：读现值返回，跳过写盘
     grp = emotion_group(emo_name)
     delta_a, delta_t, conf = AFFECTION_EMO_MAP.get(grp, (0.0, 0.0, 0))
     scale = 0.5 + 0.5 * max(0.0, min(1.0, float(intensity)))
@@ -1612,6 +1620,7 @@ def affection_nudge_from_emotion(emo_name: str, intensity: float = 0.5) -> dict:
         }
         st["affection"] = aff_data
         atomic_json(HOME / "persona.json", p)
+        _aff_last_nudge_ts = time.time()
         return aff_data
 
 
