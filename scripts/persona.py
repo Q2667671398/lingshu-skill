@@ -1244,8 +1244,21 @@ def _persona_stability_score(diff: list, ai_count: int, magnitude: float = 0.0) 
 # 不回滚——要不要恢复基准由用户决定（走已有 restore 流程）。
 
 def freeze_persona_baseline(label: str = "drift-baseline") -> int | None:
-    """冻结当前人格为漂移自检基准（完整快照，独立 label 便于识别）。"""
-    return save_persona_snapshot(load_persona(), action="baseline-freeze",
+    """冻结当前人格为漂移自检基准（完整快照，独立 label 便于识别）。
+
+    空态防御（2026-12-03 人格清空事故）：identity 与 traits 双空的人格
+    （init --force 后 / 事故清空态）绝不允许被冻结为基准——否则漂移自检
+    会拿空人格当"当初的我"，之后所有正常人格都会被误报为巨大漂移。"""
+    p = load_persona()
+    ident = (p.get("identity") or {})
+    traits = (p.get("traits") or {})
+    if not any(str(v or "").strip() for v in ident.values()) and not traits:
+        log_event("persona",
+                  "拒绝冻结漂移基准：当前人格为空态（identity/traits 双空），"
+                  "冻结它会让月检拿空人格当基准。请先完成初识或恢复人格。",
+                  level="error")
+        return None
+    return save_persona_snapshot(p, action="baseline-freeze",
                                  source="漂移自检", why="冻结漂移自检基准")
 
 
@@ -1258,6 +1271,14 @@ def monthly_drift_selfcheck(days: int = 30) -> dict:
     只读模式只出报告不落盘。
     """
     p = load_persona()
+    # 空态防御（2026-12-03 人格清空事故）：人格为空态时不做漂移自检也不冻结基准——
+    # 否则会把空人格当基准，或拿正常人格与空基准对比出虚假"巨大漂移"。
+    _ident = (p.get("identity") or {})
+    _traits = (p.get("traits") or {})
+    if not any(str(v or "").strip() for v in _ident.values()) and not _traits:
+        return {"at": now_ts(), "days": days, "skipped_empty_persona": True,
+                "stability": None, "diff": [], "alert": False,
+                "note": "人格为空态（identity/traits 双空），跳过漂移自检——先完成初识或恢复人格"}
     snaps = [s for s in persona_snapshots(40)
              if s.get("action") == "baseline-freeze" and s.get("label") != "restore前自动备份"]
     froze_baseline = False
@@ -2397,19 +2418,22 @@ def self_model_add(kind: str, text: str) -> dict:
 
 
 def self_model_autosink() -> dict:
-    """做梦后自动沉淀自认识：三条来源汇入，全部去重、封顶。
+    """做梦后自动沉淀自认识：四条来源汇入，全部去重、封顶。
 
     1. limitations ← 近期被纠正（correction=True）且 confidence<0.5 的记忆——
        "我上次说错了/没把握" 是最诚实的短板线索；
     2. autobiography ← 成形时刻的峰值情绪事件 + history 里的 narrative 叙事
        + traits 跳变≥10 的条目——这些是"改变了我"的事，值得写进自传；
-    3. strengths/uncertainties 不自动写——擅长和困惑应该由 AI 自己说，
-       机器替它下结论反而失真。
+    3. uncertainties ← 近 14 天内 confidence 在 0.4~0.6 灰区的洞察记忆——
+       "半懂不懂"是最真实的困惑线索（IDEA-10：走 pending 思路，但直接进桶
+       便于面板可见；带 ts 可溯源，面板可删）；
+    4. strengths ← 高重要度（≥0.8）被多次召回（access_count≥3）且带正面
+       情绪标记的洞察/事实——"反复用上且被验证"是能力最好的证据。
     只读模式直接跳过；任何一路失败不影响其余（防御式）。"""
     if READONLY:
         log_event("persona", "只读模式，跳过 self_model_autosink", level="warn")
         return {"skipped": True, "reason": "readonly"}
-    added = {"limitations": [], "autobiography": []}
+    added = {"limitations": [], "autobiography": [], "uncertainties": [], "strengths": []}
     with _locked(HOME / "persona.json"):
         p = load_persona()
         _ensure_self_model(p)
@@ -2492,7 +2516,64 @@ def self_model_autosink() -> dict:
         sm["autobiography"].sort(key=lambda e: _num(e.get("ts"), 0), reverse=True)
         del sm["autobiography"][_SELF_MODEL_MAX:]
 
+        # —— 路 3：灰区洞察 → uncertainties（IDEA-10）——
+        # confidence 0.4~0.6 的 insight："半懂不懂"是最真实的困惑。
+        try:
+            import memory as _mem
+            uncer: list = []
+            for r in _mem.load_all():
+                if not isinstance(r, dict) or r.get("kind") != "insight":
+                    continue
+                conf = _num(r.get("confidence"), -1)
+                if not (0.4 <= conf < 0.6):
+                    continue
+                ts_r = _num(r.get("ts"), 0) or _num(r.get("created"), 0)
+                if now - ts_r > 14 * 86400:
+                    continue
+                t = str(r.get("text") or r.get("summary") or "").strip()
+                if t:
+                    uncer.append({"ts": ts_r, "text": t[:160]})
+            uncer.sort(key=lambda e: e["ts"], reverse=True)
+            existing_u = {e.get("text") for e in sm["uncertainties"]}
+            for e in uncer[:8]:
+                if e["text"] in existing_u:
+                    continue
+                sm["uncertainties"].append(e)
+                added["uncertainties"].append(e["text"])
+            del sm["uncertainties"][_SELF_MODEL_MAX:]
+        except Exception as e:
+            log_event("persona", f"self_model_autosink 灰区困惑路失败：{e}", level="warn")
+
+        # —— 路 4：被反复验证的高价值洞察 → strengths（IDEA-10）——
+        # 重要度 ≥0.8 + 被召回 ≥3 次 + 带正面情绪标记 = "反复用上且被验证"。
+        try:
+            import memory as _mem
+            strengths_cand: list = []
+            for r in _mem.load_all():
+                if not isinstance(r, dict) or r.get("kind") not in ("insight", "fact"):
+                    continue
+                if _num(r.get("importance"), 0) < 0.8:
+                    continue
+                if int(_num(r.get("access_count"), 0)) < 3:
+                    continue
+                if not r.get("emotion"):
+                    continue
+                t = str(r.get("text") or r.get("summary") or "").strip()
+                if t:
+                    strengths_cand.append({"ts": _num(r.get("created"), 0), "text": t[:160]})
+            strengths_cand.sort(key=lambda e: e["ts"], reverse=True)
+            existing_s = {e.get("text") for e in sm["strengths"]}
+            for e in strengths_cand[:8]:
+                if e["text"] in existing_s:
+                    continue
+                sm["strengths"].append(e)
+                added["strengths"].append(e["text"])
+            del sm["strengths"][_SELF_MODEL_MAX:]
+        except Exception as e:
+            log_event("persona", f"self_model_autosink 优势验证路失败：{e}", level="warn")
+
         save_persona(p)
     audit_log("ai", "self_model_autosink", "self_model",
-              f"limitations+{len(added['limitations'])} autobiography+{len(added['autobiography'])}")
+              f"limitations+{len(added['limitations'])} autobiography+{len(added['autobiography'])} "
+              f"uncertainties+{len(added['uncertainties'])} strengths+{len(added['strengths'])}")
     return {"ok": True, "added": added}
