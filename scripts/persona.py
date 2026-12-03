@@ -270,11 +270,17 @@ def compile_persona() -> dict:
         _disk_now = _slurp_json(HOME / "persona.json") if (HOME / "persona.json").exists() else None
         _disk_named = bool((( _disk_now or {}).get("identity") or {}).get("名字"))
         _incoming_named = bool(((p.get("identity") or {}).get("名字") or "").strip())
-        if _disk_named and not _incoming_named:
+        # PERSONA-GUARD v3：只在【会丢数据】时拦（盘上已有实质内容 + 产物为空），
+        # 首次创建（无文件/盘上空）必须放行——v2 的无条件拒绝让初始化返回 None，
+        # 连锁崩掉 overview 与全部单测（12-04 03:22 实测）。
+        _disk_sub = (bool(str((_disk_now.get("identity") or {}).get("名字") or "").strip())
+                     or bool(_disk_now.get("traits") or {})
+                     or bool(_disk_now.get("history") or [])) if isinstance(_disk_now, dict) else False
+        if _disk_sub and not _incoming_named and not (p.get("traits") or {}):
             log_event("persona",
-                      "compile_persona 拒绝覆盖：盘上人格有名字而重建产物为空态——疑似竞态，已拦下。",
+                      "compile_persona 拒绝覆盖：盘上已有实质人格而被空态重建覆盖——已拦下。",
                       level="error")
-            return _slurp_json(HOME / "persona.json")   # 返回盘上完好人格
+            return _disk_now if isinstance(_disk_now, dict) else default_persona()
         atomic_json(HOME / "persona.json", p)
         # SPEED-1 缓存同步失效：compile_persona 直写绕过了 save_persona 的失效点
         global _lp_cache, _lp_cache_mtime, _lp_cache_time
@@ -1469,6 +1475,26 @@ def daily_drift(days: int = 1) -> dict:
                 applied = True
                 audit_log("ai", "daily_drift", "state.mood_score",
                           f"{int(cur)}→{new}（近{days}天 net={net}）")
+        # —— 心情快照（MOOD-SNAPSHOT v5.53）——
+        # 历史问题：emotion_timeline 只有 1 条——因为 auto_appraise 只在 extract（封存对话）
+        # 时调用，日常 remember/capture 不经过它。补一条**每��实测**的 EMA 快照进
+        # emotions.jsonl（genesis=False，标 source=daily-snapshot）：
+        # 不是编造情绪，是把当天真实测得的心情记进流水，让时间线有连续曲线。
+        try:
+            import emotion as _emo
+            _m = _emo.mood_now()
+            if _m.get("active") or _m.get("label") not in (None, "", "平静"):
+                _mood_hist = p.setdefault("state", {}).setdefault("_mood_snap_ts", 0)
+                if now - _num(_mood_hist, 0) >= 20 * 3600:   # 20h 内只记一次
+                    _emo.feel(_m.get("label") or "平静",
+                              intensity=max(0.05, min(0.6, _num(_m.get("intensity"), 0.1))),
+                              why=f"每日心情快照：{_m.get('label')}（强度 {_num(_m.get('intensity'), 0):.0%}）",
+                              about="每日快照", genesis=False)
+                    p["state"]["_mood_snap_ts"] = now
+                    applied = True
+        except Exception as _e:
+            log_event("persona", f"心情快照写入失败（不影响其他）：{_e}", level="warn")
+
         # —— 内驱演化（DRIVE-EVOLVE v5.52）——
         # 历史问题：mind_tune 只有 CLI 手动路径，从初识后好奇/理智永远不变。
         # 这里用【真实信号】驱动（都可追溯到记忆库），每天最多 ±2，带 history 留痕：
@@ -2625,61 +2651,94 @@ def self_model_autosink() -> dict:
         sm["autobiography"].sort(key=lambda e: _num(e.get("ts"), 0), reverse=True)
         del sm["autobiography"][_SELF_MODEL_MAX:]
 
-        # —— 路 3：灰区洞察 → uncertainties（IDEA-10）——
-        # confidence 0.4~0.6 的 insight："半懂不懂"是最真实的困惑。
+        # —— 路 3：被取代的旧结论 → uncertainties（IDEA-10 实装版）——
+        # 原实现要求 insight 带 confidence 0.4~0.6 字段，但实测 23 条 insight 里
+        # **0 条有 confidence**（该字段只有教训库用）→ 死代码。
+        # 改用真实存在的信号：superseded_by（被新结论取代的旧记忆）——
+        # "我当时是这么想的，后来发现不成立"正是最诚实的认知修正痕迹。
         try:
             import memory as _mem
             uncer: list = []
             for r in _mem.load_all():
-                if not isinstance(r, dict) or r.get("kind") != "insight":
-                    continue
-                conf = _num(r.get("confidence"), -1)
-                if not (0.4 <= conf < 0.6):
+                if not isinstance(r, dict) or not r.get("superseded_by"):
                     continue
                 ts_r = _num(r.get("ts"), 0) or _num(r.get("created"), 0)
-                if now - ts_r > 14 * 86400:
+                if now - ts_r > 90 * 86400:      # 三个月前的旧账不再翻
                     continue
-                t = str(r.get("text") or r.get("summary") or "").strip()
-                if t:
-                    uncer.append({"ts": ts_r, "text": t[:160]})
-            uncer.sort(key=lambda e: e["ts"], reverse=True)
-            existing_u = {e.get("text") for e in sm["uncertainties"]}
-            for e in uncer[:8]:
-                if e["text"] in existing_u:
+                t0 = str(r.get("text") or r.get("summary") or "").strip()
+                if not t0:
                     continue
-                sm["uncertainties"].append(e)
-                added["uncertainties"].append(e["text"])
-            del sm["uncertainties"][_SELF_MODEL_MAX:]
+                uncer.append((ts_r, "曾经以为：" + t0[:140]))
+            uncer.sort(key=lambda e: e[0], reverse=True)
+            existing_u = set(sm["uncertainties"])
+            for _ts, txt in uncer[:8]:
+                if txt in existing_u:
+                    continue
+                sm["uncertainties"].append(txt)   # 纯字符串：_ensure_self_model 只保留 str
+                added["uncertainties"].append(txt)
+            if len(sm["uncertainties"]) > _SELF_MODEL_MAX:
+                del sm["uncertainties"][:-_SELF_MODEL_MAX]
         except Exception as e:
-            log_event("persona", f"self_model_autosink 灰区困惑路失败：{e}", level="warn")
+            log_event("persona", f"self_model_autosink 被取代结论路失败：{e}", level="warn")
 
-        # —— 路 4：被反复验证的高价值洞察 → strengths（IDEA-10）——
-        # 重要度 ≥0.8 + 被召回 ≥3 次 + 带正面情绪标记 = "反复用上且被验证"。
+        # —— 路 4：反复被召回使用的高价值结论 → strengths（IDEA-10 实装版）——
+        # 原实现要求 importance>=0.8 + access_count>=3 + 带 emotion 字段，
+        # 但实测高重要度记忆 emo 几乎全为 None → 死代码。
+        # 改用真实信号：importance>=0.75 且 access_count>=3——
+        # 被系统反复召回 = 真的在用，这是能力最硬的证据（不靠自夸）。
         try:
             import memory as _mem
             strengths_cand: list = []
             for r in _mem.load_all():
-                if not isinstance(r, dict) or r.get("kind") not in ("insight", "fact"):
+                if not isinstance(r, dict):
                     continue
-                if _num(r.get("importance"), 0) < 0.8:
+                if r.get("kind") not in ("insight", "fact"):
                     continue
-                if int(_num(r.get("access_count"), 0)) < 3:
+                if _num(r.get("importance"), 0) < 0.75:
                     continue
-                if not r.get("emotion"):
+                _acc = int(_num(r.get("access_count"), 0))
+                if _acc < 3:
                     continue
-                t = str(r.get("text") or r.get("summary") or "").strip()
-                if t:
-                    strengths_cand.append({"ts": _num(r.get("created"), 0), "text": t[:160]})
-            strengths_cand.sort(key=lambda e: e["ts"], reverse=True)
-            existing_s = {e.get("text") for e in sm["strengths"]}
-            for e in strengths_cand[:8]:
-                if e["text"] in existing_s:
+                t0 = str(r.get("text") or r.get("summary") or "").strip()
+                if not t0:
                     continue
-                sm["strengths"].append(e)
-                added["strengths"].append(e["text"])
-            del sm["strengths"][_SELF_MODEL_MAX:]
+                strengths_cand.append((_num(r.get("created"), 0),
+                                       f"（被召回 {_acc} 次）" + t0[:130]))
+            strengths_cand.sort(key=lambda e: e[0], reverse=True)
+            existing_s = set(sm["strengths"])
+            for _ts, txt in strengths_cand[:8]:
+                if txt in existing_s:
+                    continue
+                sm["strengths"].append(txt)       # 纯字符串：_ensure_self_model 只保留 str
+                added["strengths"].append(txt)
+            if len(sm["strengths"]) > _SELF_MODEL_MAX:
+                del sm["strengths"][:-_SELF_MODEL_MAX]
         except Exception as e:
-            log_event("persona", f"self_model_autosink 优势验证路失败：{e}", level="warn")
+            log_event("persona", f"self_model_autosink 反复使用路失败：{e}", level="warn")
+
+        # —— 路 5：mistake 类记忆 → limitations 补充源（实装版）——
+        # 原路1只认 correction=True，实测全库仅 1 条 → 短板几乎不积累。
+        # mistake 类（13 条）是"我犯过的错"的一等公民，本该进短板桶。
+        try:
+            import memory as _mem
+            mist = []
+            for r in _mem.load_all():
+                if not isinstance(r, dict) or r.get("kind") != "mistake":
+                    continue
+                t0 = str(r.get("text") or "").strip()
+                if t0:
+                    mist.append((_num(r.get("created"), 0), t0))
+            mist.sort(key=lambda x: x[0], reverse=True)
+            existing_l = set(sm["limitations"])
+            for _ts, t0 in mist[:8]:
+                if t0 in existing_l:
+                    continue
+                sm["limitations"].append(t0)
+                added["limitations"].append(t0)
+            if len(sm["limitations"]) > _SELF_MODEL_MAX:
+                del sm["limitations"][:-_SELF_MODEL_MAX]
+        except Exception as e:
+            log_event("persona", f"self_model_autosink mistake 路失败：{e}", level="warn")
 
         save_persona(p)
     audit_log("ai", "self_model_autosink", "self_model",

@@ -1,5 +1,38 @@
 # 更新日志
 
+## v5.53（2026-12-04）
+
+### 🧠 自我认知四桶真实填充（SELF-MODEL-FILL）
+
+四桶长期为空（strengths/uncertainties/autobiography），排查发现两个数据通路依赖**真实数据里不存在的字段**：
+- `uncertainties` 要求 insight 带 confidence 0.4~0.6 ——实测 23 条 insight 里 **0 条**有该字段（只有教训库用）
+- `strengths` 要求带 emotion 字段 ——实测高重要度记忆 **emo 全为 None**
+
+**改用真实存在的信号**：
+- `uncertainties` ← `superseded_by`（被新结论取代的旧记忆）："曾经以为…"是认知修正最诚实的痕迹
+- `strengths` ← 重要度≥0.75 且 `access_count`≥3：被系统反复召回=真的在用，不靠自夸
+- `limitations` ← 补 `mistake` 类记忆（13 条）——原路只认 correction=True（全库仅 1 条）
+
+**实测**：strengths 8 / uncertainties 8 / limitations 9，全部可溯源到具体记忆。
+
+### 🌊 心情流水快照（MOOD-SNAPSHOT）
+
+emotion_timeline 长期只有 1 条——根因是 `auto_appraise` 只在 `extract`（封存对话）时调用，日常 remember/capture 不经过它。
+
+**补充**：daily_drift 每天写一条**实测** EMA 快照进 emotions.jsonl（genesis=False，标"每日快照"）——不是编造情绪，是把真实测得的心情记进流水，让时间线有连续曲线。20h 内只记一次。
+
+### 🛡️ PERSONA-GUARD v3（守卫自身缺陷修正）
+
+本轮排查中发现 v2 守卫方向错了：无条件拒绝空态写入会让**首次初始化返回 None**，连锁崩掉 overview 与全部单测（实测 9/11、10/12、3/5 挂）。
+
+**修正**：只在【会丢数据】时拦（盘上已有名字/特质/历史 + 产物为空）；首次创建必须放行；`compile_persona` 任何分支都不返回 None。
+
+### 🐛 附带发现
+
+四桶条目必须是**纯字符串**——`_ensure_self_model` 会丢弃 dict 类型条目（v5.52 的 {ts,text} 形式被静默清空，导致 added 报 8 但桶里为 0）。
+
+---
+
 ## v5.52（2026-12-04）
 
 ### 🌱 内驱真实演化（DRIVE-EVOLVE）
