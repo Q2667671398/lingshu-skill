@@ -2557,14 +2557,23 @@ function renderOverview(){
   }
 
   // 理智状态：基数被当前情绪压住多少（杏仁核劫持，但有上限）
+  // UI-DEDUP（v5.50）：p-mind-cur 已展示"好奇心 X / 理智 Y"（drives 静态基数），
+  // 这行只展示【情绪压制】这个动态增量，不再重复显示基数数值——避免用户看到
+  // "理智 67.7 / 基数 70"与上一行"理智 70"两个数字不知道该信哪个。
   const ra = ov.rationality || {};
   const rEl = $("p-reason");
   if (rEl) {
     const storm = ra.storm;
-    const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
-    rEl.innerHTML = `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b> / 基数 ${Number.isFinite(bas) ? bas : "—"}`
-      + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
-      + (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
+    const eff = Number(ra.effective), sup = Number(ra.suppress);
+    if (sup > 0) {
+      rEl.innerHTML = `当前理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>` +
+        (sup ? ` · 被情绪压住 ${sup}%` : "") +
+        (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
+      rEl.title = "理智基数见上方「好奇心/理智」行；此处显示情绪对判断的实时压制（杏仁核劫持，上限 50%）";
+    } else {
+      // 无压制时这行没有信息量，收起（避免与 p-mind-cur 重复）
+      rEl.innerHTML = storm ? `<b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "";
+    }
   }
   $("m-total").textContent = st.total ?? 0;
   $("m-cortex").textContent = st.cortex ?? 0;
@@ -2950,14 +2959,14 @@ function renderState(p){
   $("st-closeness-v").textContent = $("st-closeness").value;
 }
 
-// 理智一行：基数会被当前情绪压住（杏仁核劫持，但有上限，大事交给用户）
+// 理智一行（情绪实验页用）：展示压制动态即可，基数在人格页已有——
+// UI-DEDUP（v5.50）：同页语境下用户看得见压制比例就够了，不重复基数。
 function ratLine(ra, prefix){
   ra = ra || {};
   const storm = !!ra.storm;
   const head = prefix ? prefix + " " : "";
-  const eff = Number(ra.effective), bas = Number(ra.base), sup = Number(ra.suppress);
-  return head + `理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>`
-    + ` / 基数 ${Number.isFinite(bas) ? bas : "—"}`
+  const eff = Number(ra.effective), sup = Number(ra.suppress);
+  return head + `当前理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>`
     + (sup ? ` · 被情绪压住 ${sup}%` : " · 情绪没影响判断")
     + (storm ? ` · <b style="color:var(--red)">情绪激动</b>` : "");
 }
@@ -3058,14 +3067,21 @@ function renderEvolved(p){
     const mi = (S.ov && S.ov.mind) || {};
     const aff = (S.ov && S.ov.affection) || {};
     
-    // 组装维度：提取前 3 个显著 trait + 好奇心 + 理智 + 亲和度
+    // 组装维度：提取前 3 个显著 trait + 内驱 + 亲和度
+    // UI-DEDUP（v5.50）：traits 里的"好奇/理智"与 drives（mind.curiosity/reason）
+    // 是同一概念的两个来源（traits=初识设定，drives=演化值，mind_state 缺省时
+    // 从 traits 兜底）——原实现两个都放 → 雷达图出现"好奇+好奇心""理智×2"重复维度。
+    // 规则：traits 里已有"好奇/理智"时，内驱维度跳过（只补 traits 没有的）；
+    // 维度命名统一用内驱名（好奇心/理智），数值取内驱演化值（更活跃）。
     const dims = [];
+    const traitNames = Object.keys(traits);
     Object.entries(traits).slice(0, 3).forEach(([k, v]) => {
       dims.push({ name: k, val: tval(v) });
     });
-    dims.push({ name: "好奇心", val: mi.curiosity ?? 50 });
-    dims.push({ name: "理智", val: mi.reason ?? 50 });
-    dims.push({ name: "亲和度", val: aff.affinity ?? 60 });
+    const hasTrait = (re) => traitNames.some((k) => re.test(k));
+    if (!hasTrait(/好奇/)) dims.push({ name: "好奇心", val: mi.curiosity ?? 50 });
+    if (!hasTrait(/理智/)) dims.push({ name: "理智", val: mi.reason ?? 50 });
+    if (!dims.some((d) => d.name === "亲和度")) dims.push({ name: "亲和度", val: aff.affinity ?? 60 });
 
     const total = dims.length;
     const cx = 110, cy = 100, radius = 70;
