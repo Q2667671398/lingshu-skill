@@ -1,5 +1,31 @@
 # 更新日志
 
+## v5.54（2026-12-04）
+
+### 🩺 人格自愈兜底（PERSONA-AUTOHEAL）
+
+排查中发现人格会被未预见的路径写空（本次已是第五至第七次），逐条堵漏成本过高。
+改为**自愈兜底**：
+- `save_persona` 每次成功保存"有名字"的人格时，同步写一份 `persona.lastgood.json`；
+- `load_persona` 读到空态（无名字无特质）时**自动从 lastgood 回滚**，保留瞬态字段（state.affection）。
+
+实测：人为清空 persona.json 后调用 `load_persona()` → 自动回滚到「砚」，无需人工恢复。
+
+### 🐛 emotion.py 命名空间缺陷（NAMESPACE-FIX）
+
+**这是情绪事件长期几乎不产生的隐藏根因**：`emotion.py` 里的 `load_persona`/`mind_state` 等名字
+依赖 `brain.py` 的星号合并命名空间——**单独 import emotion 就 NameError**。
+所以 `persona.daily_drift` 调 `_emo.feel()` 时直接崩（被 try/except 吞掉），心情快照写不进去。
+
+**修复**：emotion.py 加安全 fallback——优先用合并名，缺失则 `from persona import load_persona`。
+实测 `feel()` 追加 1→2 条，timeline 正常增长。
+
+### 🌊 心情快照端到端打通
+
+daily_drift 的每日实测 EMA 快照现在真的能写入 emotions.jsonl（timeline 1→2 实测通过）。
+
+---
+
 ## v5.53（2026-12-04）
 
 ### 🧠 自我认知四桶真实填充（SELF-MODEL-FILL）

@@ -333,6 +333,24 @@ def load_persona() -> dict:
     else:
         # 只读且档案缺失：给一份内存默认值，不影响读取已有记忆
         p = compile_persona() if not READONLY else default_persona()
+    # PERSONA-AUTOHEAL（v5.54）：读到空态（无名字无特质）时自动从 lastgood 回滚。
+    # 这是最后一道网——即使某条未预见的路径把盘写空，人格也不会真的丢。
+    try:
+        _empty_now = (not str(((p.get("identity") or {}).get("名字") or "")).strip()
+                      and not (p.get("traits") or {}))
+        _lg = HOME / "persona.lastgood.json"
+        if _empty_now and _lg.exists():
+            _good = _slurp_json(_lg)
+            if isinstance(_good, dict) and str(((_good.get("identity") or {}).get("名字") or "")).strip():
+                if isinstance(p.get("state"), dict) and isinstance(_good.get("state"), dict):
+                    _merged = dict(_good["state"])
+                    _merged.update({kk: vv for kk, vv in p["state"].items() if vv is not None})
+                    _good["state"] = _merged
+                p = _good
+                log_event("persona", "检测到人格空态，已自动从 persona.lastgood.json 回滚", level="warn")
+    except Exception:
+        pass
+
     changed = False
     if "onboarding" not in p:
         p["onboarding"] = default_onboarding()
@@ -400,6 +418,13 @@ def save_persona(p: dict) -> None:
         pass   # 守卫自身绝不阻塞正常保存
     with _locked(HOME / "persona.json"):
         atomic_json(HOME / "persona.json", p)
+        # PERSONA-AUTOHEAL（v5.54）：每次成功保存"有名字"的人格，同步留一份 lastgood。
+        # 这样无论哪条路径把人格写空，load_persona 都能自动回滚——不再依赖人工恢复。
+        try:
+            if str(((p.get("identity") or {}).get("名字") or "")).strip():
+                atomic_json(HOME / "persona.lastgood.json", p)
+        except Exception:
+            pass
 
 
 def _snapshot_path() -> Path:
