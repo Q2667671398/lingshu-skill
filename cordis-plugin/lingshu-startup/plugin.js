@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { sampleContextPressure } from './context-pressure.js'
 import { applyFolds } from './context-fold.js'
 import { foldTimeContext } from './time-context-fold.js'
+import { createPriorBackoff, createPressureThrottle } from './resilience.js'
 
 // 刻意零外部依赖：不 import @deepseek-ai/schemastery。原因——link: 安装时模块
 // 真实路径留在技能目录，Node 从那里向上找 node_modules 一路到盘符根都找不到
@@ -332,6 +333,9 @@ export function apply(ctx, config) {
   const priorDigests = new Map()
   // #45：digest -> 上次查询时间（毫秒）
   let priorCooldown = new Map()
+  // RESILIENCE（v5.48）：prior 连续失败退避 + 压力采样节流器
+  const priorBackoff = createPriorBackoff()
+  const pressureThrottle = createPressureThrottle()
   // 配置类失败只告警一次：静默吞掉配置错误会让插件"看似在工作、实际没注入"
   let warnedOnce = false
 
@@ -416,9 +420,14 @@ export function apply(ctx, config) {
       // v3.86：每轮请求前采一次 DSH 的准确 token 压力（ctx.tokenMeter），
       // 写 HOME/.context-pressure.json 给 brain.py 读。必须在决策之后也不影响
       // 注入语义；采集器自身吞掉所有异常，绝不让 pre-step 冒泡。
+      // RESILIENCE（v5.48）：节流到 30s 一次——密集对话下每步都读 tokenMeter+写盘
+      // 纯属浪费，30s 的压力读数对水位判断足够新鲜（借鉴 zep 增量更新）。
       try {
         const { agent: pa } = payload || {}
-        if (pa) sampleContextPressure(ctx, pa)
+        if (pa) {
+          const key = pa.id || pa.name || 'default'
+          if (pressureThrottle.shouldSample(key)) sampleContextPressure(ctx, pa)
+        }
       } catch { /* 采集失败不影响请求/注入 */ }
       if (!decision || decision.kind !== 'enter') return decision
       const { agent } = payload || {}
@@ -456,8 +465,13 @@ export function apply(ctx, config) {
       }
       // ② 开工前查（P9 #61）：每轮首个 pre-step 抽用户消息 → prior → 命中才注入。
       // 同一条消息只查一次（digest 去重）；查不到就不注入，避免白占上下文。
+      // RESILIENCE（v5.48）：prior 连续失败退避——宿主高负载/Python 异常时子进程
+      // 连续超时，每次白付 6s 还拖慢请求；连续 3 次失败退避 10 分钟静默跳过。
       if (cfg.priorAuto && agent) {
         try {
+          if (priorBackoff.blocked()) {
+            try { ctx.logger?.debug?.('[lingshu-startup] prior 退避窗口内，跳过') } catch {}
+          } else {
           const userText = lastUserText(decision.messages)
           if (looksLikeTask(userText, cfg.priorMinChars)) {
             const dig = createHash('sha256').update(userText).digest('hex').slice(0, 16)
@@ -491,10 +505,15 @@ export function apply(ctx, config) {
                 ? await runPrior(pythonExe, cfg.python, brainPy, userText,
                   cfg.priorBudget, cfg.priorTimeoutMs)
                 : null
-              if (block) extra.push(block)
+              if (block) { extra.push(block); priorBackoff.success() }
+              else if (brainPy) priorBackoff.fail()   // 跑了但没产出 = 视为一次失败信号
             }
           }
-        } catch { /* 查不到/失败都不影响本轮请求 */ }
+          }   // end else (prior backoff 未阻塞)
+        } catch (e) {
+          priorBackoff.fail()   // 异常也算失败信号（含子进程超时）
+          try { ctx.logger?.debug?.('[lingshu-startup] prior 失败计入退避', e) } catch {}
+        }
       }
       if (!extra.length) return decision
       return {
