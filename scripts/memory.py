@@ -2407,6 +2407,10 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         return []
     now = now_ts()
     q_terms = terms(query)
+    # IDEA-07 时序推理检索：查询含时间回溯词 → 老记忆获得时序加成（见下方打分循环）
+    _TEMPORAL_WORDS = ("上次", "之前", "当时", "历史", "以前", "过去", "记得吗",
+                       "上回", "早先", "曾经", "之前说", "上次说", "上次聊", "翻旧账")
+    _temporal_query = any(w in query for w in _TEMPORAL_WORDS)
     dense_scores = {}   # P1 Dense 召回结果（id -> cosine）；无 embed 服务/无向量时恒空
     # 无查询词（startup 注入）时不做 mode 裁决：没有词面证据可判断，
     # 后续 dense/关联扩散本就因 q_terms 为空不会触发；这里只定个有效值防 NameError。
@@ -2638,6 +2642,17 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         # 语义匹配、重要性、重要标签命中、persona core 加权——这几样足够。
         # 原 age_boost 字段保留在 debug 里，但不再参与乘法压分。
         age_days = (now - _num(m.get("created"), now)) / DAY
+
+        # IDEA-07 时序推理检索：查询含"上次/之前/当时/昨天/上次说的/历史"等时间回溯词时，
+        # 老记忆获得时序加成（与 recency 的"越新越好"反向），让"上次我们说到哪了"
+        # 类查询优先命中对应时段的记忆实例，而不是被最新的一条淹没。
+        # 只对有词面命中的记忆生效（否则会把完全不相关的老记忆顶上来）。
+        _temporal_boost = 0.0
+        if rel > 0.02 and _temporal_query and age_days > 2:
+            # 时序加成随记忆年龄平滑增长：7 天 +0.03，30 天 +0.06，封顶 0.10
+            _temporal_boost = min(0.10, 0.03 * (age_days / 7.0))
+            score += _temporal_boost
+
         # （以上保留 age_days 只是给下方 age_boost debug 用，不乘进 score）
         # P2-3 情绪权重：被"有分量的负面情绪"牵动过的记忆，按影响均值给 importance 加成
         # （老记忆没有该字段 → 加成 0，行为完全不变）。
@@ -2653,6 +2668,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         _parts = {"relevance": round(rel, 3), "recency": round(rec, 3),
                   "importance": imp, "hits": hits,
                   "age_boost": 1.0}
+        if _temporal_boost:
+            _parts["temporal"] = round(_temporal_boost, 3)   # IDEA-07 透明化：时序回溯加成
         if _ds is not None:
             _parts["dense"] = round(_ds, 3)   # 透明化：这条是向量语义捞回来的
         # 记忆投递策略（#44/#47/#50）：人格池默认不进任务上下文；触发/钩子命中才加权。
@@ -2699,6 +2716,30 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         overlap = len(set(m.get("entities", [])) & chosen_entities) + 0.5 * len(set(m.get("tags", [])) & chosen_tags)
         if overlap >= 1:
             item[1] += min(0.10, 0.04 * overlap)
+
+    # IDEA-06 多信号融合·实体链接跨记忆加权：查询词直接命中某实体、且该实体
+    # 出现在多条记忆里时，命中该实体的记忆获得"实体中心性"加成——
+    # 一个被反复提及的实体是记忆网络枢纽，提及它的记忆彼此更相关。
+    # 三路融合语义：本加分与词面（BM25）、关联边扩散并行，最终线性合并。
+    if q_terms:
+        _q_low = {q.strip().lower() for q in q_terms}
+        _ent_central: dict = {}
+        for m, _, dbg in scored:
+            for e in (m.get("entities") or []):
+                _e = str(e).strip().lower()
+                if _e in _q_low:
+                    _ent_central[_e] = _ent_central.get(_e, 0) + 1
+        if _ent_central:
+            for item in scored:
+                m = item[0]
+                boost = 0.0
+                for e in (m.get("entities") or []):
+                    if str(e).strip().lower() in _ent_central:
+                        # 实体出现次数越多（枢纽性越强），提及它的记忆加成越高，封顶 0.08
+                        boost += min(0.08, 0.02 * _ent_central[str(e).strip().lower()])
+                if boost:
+                    item[1] += boost
+
     # 显式联想：记忆之间已有的关联边把邻居也带起来（"提到 A 就想起 B"）
     # mode=fast 跳过关联扩散：低延迟模式只认词面直接命中（#27）。
     if (not READONLY or _assoc_file().exists()) and eff_mode != "fast":
