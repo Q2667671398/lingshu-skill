@@ -1619,7 +1619,18 @@ def mind_state() -> dict:
         if _traits.get("好奇") is not None or _traits.get("理智") is not None:
             dr = {"curiosity": trait_value(_traits["好奇"]) if _traits.get("好奇") is not None else None,
                   "reason": trait_value(_traits["理智"]) if _traits.get("理智") is not None else None}
-    cur, rea = dr.get("curiosity"), dr.get("reason")
+    # GIGO 防（v5.49）：drives 值可能是溯源 dict {'value': 80, ...}（12-03 恢复人格
+    # 误写入的形态）——_behavior_map 直接比较 dict >= int 会 TypeError 崩 overview。
+    def _scalar(v):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return v
+        if isinstance(v, dict):
+            v2 = v.get("value")
+            if isinstance(v2, (int, float)) and not isinstance(v2, bool):
+                return v2
+        return None
+
+    cur, rea = _scalar(dr.get("curiosity")), _scalar(dr.get("reason"))
     return {"curiosity": cur, "reason": rea,
             "formed": cur is not None or rea is not None}
 

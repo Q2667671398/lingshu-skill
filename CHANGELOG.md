@@ -1,5 +1,19 @@
 # 更新日志
 
+## v5.49（2026-12-03）
+
+### 🩹 面板显示与日志噪音修复
+
+- **内驱力显示 0/0 修复**：12-03 人格恢复时 drives 被写成溯源 dict 形态 {'value': 80,...}，mind_state 未做标量转换 → _behavior_map 比较 dict>=int 抛 TypeError 崩 /api/overview，面板内驱显示归零。修复：mind_state 加 GIGO 标量转换（dict 取 value 字段），drives 已恢复好奇 80 / 理智 70。
+- **minimal 档预算地板**：resume 极简注入预算 400×0.45×1.8≈324 字符，而人格/水位不可丢段本身 ~1100 字符 → 反复刷超预算warn（7 次聚合全是 minimal 档）。给 minimal 档设 720 字符地板，不可丢段放得下、可丢段照常省略。
+- **备份日志降级**：单个 handoffs/临时文件竞态消失（面板保存/cron 移动属正常）从 error 降为 info——不再触发 doctor log-anomalies 假警报。
+- **reranker/embed 连接拒绝**：确认已有 60s/300s 冷却降级（Ollama 未启动属预期行为），无需改动。
+
+### 关于 21:06 DSH 渲染器崩溃
+崩溃日志（crash-2026-12-03T13-06-08）为 Electron/Chromium 层问题（GPU/内存），与灵构 Python 后端无关——崩溃时面板后端已因空闲自动退出 1 分钟，且 11 月也发生过两次同类崩溃。
+
+---
+
 ## v5.48（2026-12-03）
 
 ### 🛡️ RESILIENCE：lingshu-startup 插件健壮性双引擎

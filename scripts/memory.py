@@ -5456,6 +5456,12 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             if _cached:
                 return _cached
     char_budget = int(budget * 1.8)
+    # minimal（resume 极简档）预算地板：budget 400 × 0.45 × 1.8 ≈ 324 字符，
+    # 而人格/水位等不可丢段本身就有 ~1100 字符——预算收缩到比不可丢段还小，
+    # 只会反复刷"超预算"warn（实测 7 次聚合全是 minimal 档）。
+    # 给 minimal 档设 720 字符地板：不可丢段放得下，可丢段照常省略。
+    if _p_tier == "minimal":
+        char_budget = max(char_budget, 720)
     # 每条记忆注入时的正文截断上限（可调）：budget 提高后单条也别无限长，
     # 默认 600 字符，够 AI "记得详细点"，又不让一条记忆独吞预算。
     inject_max = _cfg_num(cfg, "inject_max_chars", 600, int)
