@@ -348,6 +348,12 @@ def load_persona() -> dict:
                     _good["state"] = _merged
                 p = _good
                 log_event("persona", "检测到人格空态，已自动从 persona.lastgood.json 回滚", level="warn")
+                # AUTOH EAL-COMMIT（v5.56）：立即写回盘，否则下次 load 又读到空态 →
+                # 反复回滚 + 反复告警（实测 5 分钟刷 78 条 warn）。写回失败不影响返回值。
+                try:
+                    atomic_json(HOME / "persona.json", _good)
+                except Exception:
+                    pass
     except Exception:
         pass
 
