@@ -63,6 +63,8 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "hint": "small=关掉高风险自动能力（小模型建议）；auto=按需"},
     {"key": "dream_local_extract", "group": "记忆行为", "label": "做梦本地实体抽取",
      "kind": "bool", "hint": "合并摘要附带簇内关联实体（纯本地词表，无 LLM 无网络），提高摘要可检索性（IDEA-09）"},
+    {"key": "startup_use_serve", "group": "水位与节奏", "label": "startup 走常驻快路径",
+     "kind": "bool", "hint": "面板开着时 startup 优先从常驻服务拿注入包（省 ~150ms+消灭冷启动 5s），失败自动回退本进程（SPEED-2）"},
 
     # —— 向量与重排 ——
     {"key": "embed.timeout_sec", "group": "向量与重排", "label": "向量请求超时（秒）",
