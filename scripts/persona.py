@@ -14,6 +14,11 @@ import shutil
 import sys
 import threading
 import time
+
+# SPEED-1: load_persona 模块级微缓存（见 load_persona docstring）
+_lp_cache = None
+_lp_cache_mtime = None
+_lp_cache_time = 0.0
 import zipfile
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
@@ -259,6 +264,17 @@ def compile_persona() -> dict:
         p["drives"] = {}
     p.setdefault("onboarding", default_onboarding())
     if not READONLY:
+        # 空态守卫（与 save_persona 同一闸）：盘上有人格且待写入为空态时拒绝——
+        # compile_persona 原先直写 atomic_json 绕过了 save_persona 的守卫，
+        # 曾导致 startup 路径在竞态窗口把清空态合法化写盘（12-03 18:20 事故）。
+        _disk_now = _slurp_json(HOME / "persona.json") if (HOME / "persona.json").exists() else None
+        _disk_named = bool((( _disk_now or {}).get("identity") or {}).get("名字"))
+        _incoming_named = bool(((p.get("identity") or {}).get("名字") or "").strip())
+        if _disk_named and not _incoming_named:
+            log_event("persona",
+                      "compile_persona 拒绝覆盖：盘上人格有名字而重建产物为空态——疑似竞态，已拦下。",
+                      level="error")
+            return _slurp_json(HOME / "persona.json")   # 返回盘上完好人格
         atomic_json(HOME / "persona.json", p)
     return p
 
@@ -288,6 +304,17 @@ def _validate_persona_struct(obj, where: str = "persona.json") -> None:
 def load_persona() -> dict:
     ensure_home()
     path = HOME / "persona.json"
+    # SPEED-1 模块级微缓存（TTL 2s）：build_injection 一次会调 24 次 load_persona，
+    # 每次都重读盘+跑迁移检查 ≈ 4ms × 24 ≈ 100ms。写路径（save_persona）主动失效，
+    # mtime 双检兜底外部改动——正确性与磁盘同源，只省重复读。
+    global _lp_cache, _lp_cache_mtime, _lp_cache_time
+    try:
+        _mt = path.stat().st_mtime_ns
+    except OSError:
+        _mt = None
+    if (_lp_cache is not None and _mt is not None and _mt == _lp_cache_mtime
+            and time.time() - _lp_cache_time < 2.0):
+        return json.loads(json.dumps(_lp_cache, ensure_ascii=False))  # 深拷贝防污染
     if path.exists():
         p = _slurp_json(path)
         if not isinstance(p, dict):
@@ -337,10 +364,13 @@ def load_persona() -> dict:
                 changed = True
     if changed and not READONLY:
         save_persona(p)
+    _lp_cache, _lp_cache_mtime, _lp_cache_time = p, _mt, time.time()
     return p
 
 
 def save_persona(p: dict) -> None:
+    global _lp_cache, _lp_cache_mtime, _lp_cache_time
+    _lp_cache = None   # 写路径主动失效缓存
     # 空人格写盘守卫（2026-12-03 两次清空事故加固）：
     # 盘上已有完整人格（有名字）时，拒绝用 identity+traits 双空的默认态覆盖——
     # 除非是 init --force 的显式重置（调用方传 _allow_empty=True 绕过）。
