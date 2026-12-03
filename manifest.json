@@ -1,24 +1,24 @@
 {
-  "version": "5.51",
+  "version": "5.52",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "e08f93c370036dada9197b8d9c4f4060cbd697bfe00bdc787ed6812bfcacfbb6",
-      "size": 408492
+      "sha256": "76a08f52bd161749f4082c9b37577311f8218061b6039d433dcd528169e14810",
+      "size": 410320
     },
     "README.md": {
-      "sha256": "493fb15732e6a02be3d60d1255575bbeeeb7ec8f5db6fbd598be48beaaac389e",
+      "sha256": "b62f1d4a798283bb6a4afa7b4a8121b4d6eaea482e2fcf3f99f04b5d9f0b08d8",
       "size": 114303
     },
     "SKILL-lite.md": {
-      "sha256": "6c9df60fb226d2a772c2cb75e06080bf0e9b171e89b3a03c63d92fbb7b5bc553",
+      "sha256": "67801d9438f018a5b1d74f40d21483e903d7a119fc7e5859ff1d332f717755ed",
       "size": 4440
     },
     "SKILL-tiny.md": {
-      "sha256": "d9cba29d0e587522e48ef5efd802f11a2d885ba1845b556beafde0d03d085963",
+      "sha256": "a0cc271ea75b25debb6bfed3cf85a4ff6ff42c5bfe6a760545daf74e2f1f0473",
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "c5dca17d0139188df977407b28a37dcd9b8c6d1243a8ea42d9308f465424ecd2",
+      "sha256": "22e911b2143e955428edffe8bdd762cbbcc81335a039499184f864d3ed80d1e5",
       "size": 25366
     },
     "assets/lingshu-icon-preview.png": {
@@ -34,8 +34,8 @@
       "size": 53917
     },
     "assets/panel.html": {
-      "sha256": "a36c4ef2c094be479e663ce504fcd443e0763fa7d75e2223f699055c9a51b417",
-      "size": 426508
+      "sha256": "1b015d80e2d6ec8d52eee7a970f535877938adddc1cef0fd6629778e87f63c42",
+      "size": 427724
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -138,7 +138,7 @@
       "size": 5588
     },
     "package.json": {
-      "sha256": "197d45c0f2384cbc8fbbe08517afa682219fd0025fb621b86935ada530f5ffb7",
+      "sha256": "1a0e061d35b1b45df45b2e17f03a48d80b9e183c406d1efc16f0a83933f7e350",
       "size": 1341
     },
     "scripts/anchor_retention.py": {
@@ -358,8 +358,8 @@
       "size": 27136
     },
     "scripts/persona.py": {
-      "sha256": "1ed54c6d1eea7fabf600f446d4e16d9b6776c9f4c502f7a31bdeb579ad0c6f5b",
-      "size": 125859
+      "sha256": "6e02738f34eb13ee3344c4de26859973ec8221d8b7b45576d48b5e94e283d94b",
+      "size": 128341
     },
     "scripts/prepublish_tests.py": {
       "sha256": "8d116de1edd3ab57584a6a2749598cf127e918383da67e50118601e5a3970c2a",
