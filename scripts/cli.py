@@ -2668,7 +2668,9 @@ def _main(argv=None) -> int:
                     print(f"旧人格档案已备份：{bak}（后悔了可手动改回）")
                 except OSError as exc:
                     print(f"[警告] 备份旧人格档案失败：{exc}", file=sys.stderr)
-            save_persona(default_persona())
+            _dp = default_persona()
+            _dp["_allow_empty"] = True   # init --force 显式重置：绕过 save_persona 空态守卫
+            save_persona(_dp)
         p = load_persona()
         print(f"记忆库已就绪：{HOME}")
         print(f"人格档案：{HOME / 'persona.json'}")
