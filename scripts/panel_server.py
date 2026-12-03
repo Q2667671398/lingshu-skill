@@ -936,6 +936,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json({"packet": packet})
             return
+        if path == "/api/startup-fast":
+            # SPEED-2: startup 快路径——CLI 在面板常驻时优先走这里拿注入包，
+            # 跳过本进程 import brain（~151ms）。鉴权与 /api/overview 相同（token/origin 已在上游闸门）。
+            qs = parse_qs(url.query)
+            q = (qs.get("q") or [""])[0]
+            budget = (qs.get("budget") or [""])[0]
+            try:
+                packet = (brain.build_injection(q, budget_tokens=int(budget))
+                          if budget.isdigit() else brain.build_injection(q))
+            except Exception as exc:
+                self._json({"error": f"生成注入包失败：{exc}"}, 500)
+                return
+            self._json({"packet": packet, "via": "serve"})
+            return
         if path == "/api/conflicts":
             limit = _int_param(url, "limit", 50, 1, 200)
             self._json({"conflicts": brain.detect_conflicts(limit)})

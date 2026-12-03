@@ -2072,14 +2072,31 @@ def _dense_recall(query: str, records_by_id: dict, top_n: int = 10,
     只对已有 embedding 字段的记忆生效；embed 服务未配置/不可达/无人过 floor 时
     返回 {}——调用方按"无 Dense 能力"退回纯关键词。纯标准库算内积：
     五千条 × 768 维约几十毫秒，不需要 numpy。floor 砍噪声（无关对通常 <0.3）。
+
+    SPEED-3 自适应降级：连续 N 次 dense 产出为空（服务挂/低命中）时，
+    接下来一段时间直接跳过 embedding 调用（每次省 50-150ms）——
+    词面召回在这类查询上已被证明够用。计数与冷却落进程内变量，重启即重置。
     """
+    global _dense_skip_until, _dense_empty_streak
+    now_t = time.time()
+    if now_t < _dense_skip_until:
+        return {}   # 降级窗口内：直接跳过 embedding 调用
+
     cands = [(mid, m["embedding"]) for mid, m in records_by_id.items()
              if isinstance(m.get("embedding"), list) and m["embedding"]]
     if not cands:
         return {}
     qv = embed_texts([query])
     if not qv:
+        # embed 调用失败：连续空命中 +1，3 次后降级 5 分钟
+        _dense_empty_streak += 1
+        if _dense_empty_streak >= 3:
+            _dense_skip_until = now_t + 300
+            log_event("recall",
+                      "dense 连续 3 次空产出，自适应降级 5 分钟（embed 不可用或持续低命中）",
+                      level="info")
         return {}
+    _dense_empty_streak = 0   # 调用成功即重置计数
     q = qv[0]
     qlen = len(q)
     sims = {}
@@ -2094,6 +2111,11 @@ def _dense_recall(query: str, records_by_id: dict, top_n: int = 10,
         return {}
     top = sorted(sims.items(), key=lambda kv: kv[1], reverse=True)[: max(1, top_n)]
     return dict(top)
+
+
+# SPEED-3 dense 自适应降级状态（进程内，重启重置）
+_dense_skip_until = 0.0
+_dense_empty_streak = 0
 
 
 def _remember_desire_nudge(rec: dict, imp) -> None:

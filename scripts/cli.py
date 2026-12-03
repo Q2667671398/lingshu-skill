@@ -1109,7 +1109,20 @@ def cmd_startup(query: str = "", budget: int | None = None,
         _ab_report = None
     # v3.59：--minimal 走"极简注入"——resume 续聊默认用它（历史里已有完整记忆块，
     # 再来一份就是同一段上下文出现两遍）。省略技能库/人格自检、预算 ×0.45。
-    print(build_injection(query, budget, report=_ab_report, minimal=minimal))
+    # SPEED-2（v5.45）：面板常驻时优先走 serve 快路径拿注入包——跳过本进程
+    # 的模块装配与冷读盘（实测省 ~150-200ms）。失败/超时/只读一律静默回退本进程。
+    _packet = None
+    if not READONLY:
+        try:
+            import startup_fast as _sf
+            if (load_config().get("startup_use_serve", True)):
+                _packet = _sf.try_serve_startup(query, budget)
+        except Exception:
+            _packet = None
+    if _packet:
+        print(_packet)
+    else:
+        print(build_injection(query, budget, report=_ab_report, minimal=minimal))
     # 水位提醒块：与 status 同一实现（memory._water_level），别两套口径。
     try:
         wl = memory._water_level()

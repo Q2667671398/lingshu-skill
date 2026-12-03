@@ -1,5 +1,25 @@
 # 更新日志
 
+## v5.45（2026-12-03）
+
+### ⚡ 对话提速双引擎（SPEED-2/3）
+
+#### SPEED-2：startup 常驻快路径（实测 5792ms → 396ms）
+- 面板常驻时，startup 优先从常驻服务的 /api/startup-fast 拿注入包——跳过本进程 import brain（151ms）与冷读盘，**消灭 4.9 秒冷启动**（杀软扫描场景）。
+- 1200ms 超时保护：快路径超时宁可直接本进程跑（总成本更低）；失败/超时/只读一律静默回退，零风险。
+- startup_use_serve 配置键（面板设置「水位与节奏」组可开关，默认开）。
+
+#### SPEED-3：dense 自适应降级（embed 挂了不再拖慢每次召回）
+- 连续 3 次 dense 空产出（embed 服务挂/持续低命中）→ 自动降级 5 分钟跳过 embedding 调用，每次召回省 50-150ms。
+- 调用成功即重置计数；进程内状态，重启重置。
+
+#### 性能剖析基线（调研结论）
+- startup 热态 420ms：import brain 151ms + build_injection 304ms（recall 168ms）。
+- SPEED-1 persona 微缓存（v5.44 已落）：load_persona ×24 从 96ms → 72ms。
+- 常驻 serve 快路径实测：5792ms（冷）→ 396ms，**提速 13.6 倍**。
+
+---
+
 ## v5.44（2026-12-03）
 
 ### 🛡️ compile_persona 空态守卫（写盘防线补全）
