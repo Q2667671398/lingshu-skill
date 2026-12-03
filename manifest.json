@@ -358,8 +358,8 @@
       "size": 27136
     },
     "scripts/persona.py": {
-      "sha256": "b45db07ecbcf553a680423658e25159514d55d1d14533d2c2d0b2734abde3e33",
-      "size": 134077
+      "sha256": "a0bd3ad7856c7d24a377fc2d23df9c5ee5f9f4bf6533d9cc485e6734b843dd36",
+      "size": 134076
     },
     "scripts/prepublish_tests.py": {
       "sha256": "8d116de1edd3ab57584a6a2749598cf127e918383da67e50118601e5a3970c2a",
