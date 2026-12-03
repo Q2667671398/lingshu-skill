@@ -1,5 +1,14 @@
 # 更新日志
 
+## v5.44（2026-12-03）
+
+### 🛡️ compile_persona 空态守卫（写盘防线补全）
+- save_persona 守卫（v5.43）会拦 save 路径，但 compile_persona 直写 atomic_json 绕过了它——startup/ensure_home 路径在竞态窗口仍可能把空态合法化写盘（12-03 18:20 事故真凶）。
+- compile_persona 现在写入前同样检查：盘上人格有名字而重建产物为空态 → 拒绝覆盖并返回盘上完好人格。双守卫实测：save 与 compile 两条写路径均无法再清空有名字的人格。
+- 附带 SPEED-1：load_persona 模块级微缓存（TTL 2s + mtime 双检），build_injection 内 24 次调用从 ~96ms 降至 ~72ms。
+
+---
+
 ## v5.43（2026-12-03）
 
 ### 🛡️ 人格写盘守卫（两次清空事故的根治加固）
