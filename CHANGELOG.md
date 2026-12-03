@@ -1,5 +1,21 @@
 # 更新日志
 
+## v5.51（2026-12-04）
+
+### ⚡ 面板实时化双升级（SSE-SPEED + LAZY-MEM）
+
+#### SSE 推送通道（/api/events）
+- 情绪/水位/健康变化**秒级推送**到面板，替代 30s 轮询；值不变不发帧（5s 采样对比），带 30s keepalive 防代理断流。
+- **EventSource 认证方案**：浏览器 EventSource 无法带 Authorization header（经典限制）——token 走查询串等价校验（页面本身持有 token，EventSource 不写历史，泄露面可控）。
+- 探测式启动：先 api() 探测（自带 token）成功才开 EventSource；无 token 环境直接跳过（PANEL_TOKEN 哨兵检查），冒烟测试零 403。
+- 断线自动回退 30s 轮询，行为不变零风险。
+
+#### memories 首屏懒加载（LAZY-MEM）
+- load() 首屏只拉 light 概览（2.7KB），不再拉全量 overview（140KB，其中 memories 99KB）；
+- 记忆列表页签打开时才走 /api/memories 拉数据——首屏体积降 98%，切页签速度显著提升。
+
+---
+
 ## v5.50（2026-12-03）
 
 ### 🎨 面板数值语义去重（UI-DEDUP）
