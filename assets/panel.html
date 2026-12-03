@@ -3015,7 +3015,11 @@ function renderDailyCards(){
 
   // JRN-01: 提取所有已保存的日记列表并渲染当前日记
   if (S.ws && Array.isArray(S.ws.notes)) {
-    _journalList = S.ws.notes.filter(n => n.type === "journal" || n.category === "journal" || (n.title || "").includes("日记") || (n.title || "").includes("今日"));
+    // DIARY-PURE（v5.55）：日记页只显示**真正的日记**——标题形如「<名字>的日记 · <日期>」。
+    // 历史污染：auto_archive 把事件型记忆正文灌成 journal 笔记（标题就是记忆内容），
+    // 加上旧版统计摘要（「今日 2026-12-02 / 今天新增记忆 N 条…」），
+    // 让日记页看起来像记忆列表。这里按标题形态严格过滤，只留真日记。
+    _journalList = S.ws.notes.filter(n => /的日记\s*[·・]/.test(n.title || ""));
   }
   renderCurrentJournal();
 }
