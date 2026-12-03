@@ -450,9 +450,12 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                 except OSError as exc:
                     vanished += 1
                     if vanished == 1:  # 只记第一条，避免刷屏
+                        # LOG-NOISE（v5.49）：单个 handoff/临时文件消失属正常竞态（面板保存/
+                        # cron 移动），降为 info——error 级会触发 doctor 的 log-anomalies 假警报。
+                        _lv = "info" if ("handoffs" in str(rel) or ".pruned" in str(rel)) else "warn"
                         log_event("backup",
                                   f"跳过 {rel}（并发写入/移动导致读不到）：{exc}",
-                                  level="warn")
+                                  level=_lv)
             # 包内清单：把"这个包到底装了什么、有多少条"写进去，
             # 事后（以及面板恢复前）不必解包就能判断它是不是空壳。
             try:
