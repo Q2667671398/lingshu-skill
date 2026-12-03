@@ -61,6 +61,8 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     {"key": "model_tier", "group": "记忆行为", "label": "模型档位",
      "kind": "choice", "choices": ["auto", "small", "large"],
      "hint": "small=关掉高风险自动能力（小模型建议）；auto=按需"},
+    {"key": "dream_local_extract", "group": "记忆行为", "label": "做梦本地实体抽取",
+     "kind": "bool", "hint": "合并摘要附带簇内关联实体（纯本地词表，无 LLM 无网络），提高摘要可检索性（IDEA-09）"},
 
     # —— 向量与重排 ——
     {"key": "embed.timeout_sec", "group": "向量与重排", "label": "向量请求超时（秒）",

@@ -1260,17 +1260,28 @@ def cmd_sync_dsh(days: int = 1, dry_run: bool = False, force: bool = False,
 
 def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
     """内置自愈式做梦：机器重放 → 启发式压缩 → 自动沉淀。
-    不依赖外部 dream_auto 脚本；人格不自动改；更抽象的压缩仍建议人工复核梦报告。"""
+    不依赖外部 dream_auto 脚本；人格不自动改；更抽象的压缩仍建议人工复核梦报告。
+
+    IDEA-09 本地抽取增强（可开关）：config.dream_local_extract 开启时，
+    合并摘要会附带本地实体/关键词抽取结果（纯 Python 词频+共现，无 LLM、
+    无网络、无新依赖），提高摘要的信息密度与可检索性。默认关——行为不变。
+    """
     from collections import Counter
     import memory as _mem  # 局部导入：与 cli.py 其它函数一致，裸导入 cli 也能用
     report = dream(trigger, dry_run=dry_run)
     if not report["clusters"]:
         return {"applied": False, "report": report, "memories": 0}
+    local_extract = False
+    try:
+        import core as _core
+        local_extract = bool(_core.load_config().get("dream_local_extract", False))
+    except Exception:
+        pass
     apply_doc = {
         "task_id": report["task_id"],
         "persona_updates": {},
         "forget": [],
-        "narrative": "自动做梦（--auto）：按主题启发式合并碎片，未改动人格。",
+        "narrative": "自动做梦（--auto）：按���题启发式合并碎片，未改动人格。",
     }
     memories = []
     for c in report["clusters"]:
@@ -1286,9 +1297,15 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
         if len(texts) < 2:
             continue
         joined = "；".join(t["text"] for t in top)
+        text_out = f"最近关于「{label}」的一组事情（{len(texts)} 条）：{joined}"[:400]
+        # IDEA-09：本���抽取增强——簇内高频实体共现对写进摘要尾部，零依赖零网络
+        if local_extract and c.get("entities"):
+            ents = [str(e) for e in c["entities"] if str(e).strip()]
+            if len(ents) >= 2:
+                text_out += f"（关联实体：{'、'.join(ents[:5])}）"[:460]
         memories.append({
             "kind": kind,
-            "text": f"最近关于「{label}」的一组事情（{len(texts)} 条）：{joined}"[:400],
+            "text": text_out,
             "gist": f"关于「{label}」的 {len(texts)} 条经历",
             "importance": min(0.9, max((_num(t.get("importance"), 0.5) for t in texts), default=0.5)),
             "tags": c["tags"],
@@ -2445,6 +2462,14 @@ def _main(argv=None) -> int:
     p_mem_unfreeze.add_argument("id", help="记忆 id（如 m_xxx）")
     # #34 物理删除：双重确认（dust 冷静期 7 天 + --confirm <id 前 8 位>）
     p_mem_purge = mem_sub.add_parser("purge", help="物理删除记忆（#34）：需先转 dust 满 7 天 + --confirm <id前8位>（删前自动留台账）")
+    # IDEA-08 记忆交换：标准格式导出/导入（兼容 mem0 风格 JSON）
+    p_mem_export = mem_sub.add_parser("export", help="导出记忆库为标准交换格式 JSON（IDEA-08，含层级/重要度/关联边/感情状态）")
+    p_mem_export.add_argument("--out", default=None, help="输出文件路径（缺省写到数据目录 memexchange-<时间戳>.json）")
+    p_mem_export.add_argument("--no-dust", action="store_true", help="不导出淡忘区记忆")
+    p_mem_import = mem_sub.add_parser("import", help="导入交换格式 JSON（兼容 mem0 风格；走 remember 主链路，自动去重/建链）")
+    p_mem_import.add_argument("file", help="导入的 JSON 文件路径")
+    p_mem_import.add_argument("--dry-run", action="store_true", help="只统计会导入多少条，不写盘")
+    p_mem_import.add_argument("--allow-dup", action="store_true", help="允许重复文本（默认跳过已存在的）")
     # 软删除台账：purge 前的留底，可恢复
     p_shape = mem_sub.add_parser(
         "shape-audit", help="六爻位体检（只读）：64 格状态分布 + 当位/得中/有应违规")
@@ -6262,6 +6287,21 @@ def _main(argv=None) -> int:
 
     if args.cmd == "memory":
         mem_cmd = getattr(args, "mem_cmd", None)
+        if mem_cmd == "export":
+            # IDEA-08 记忆交换导出
+            import mem_exchange
+            r = mem_exchange.export_exchange(out_path=args.out, include_dust=not args.no_dust)
+            print(f"已导出 {r['counts']['memories']} 条记忆 / {r['counts']['edges']} 条关联边 → {r['out']}")
+            return 0
+        if mem_cmd == "import":
+            # IDEA-08 记忆交换导入（兼容 mem0 风格）
+            import mem_exchange
+            r = mem_exchange.import_exchange(args.file, dry_run=args.dry_run,
+                                             skip_duplicates=not args.allow_dup)
+            tag = "（dry-run 预览，未写盘）" if r["dry_run"] else ""
+            print(f"格式识别：{r['format']}  共 {r['total_in_file']} 条{tag}")
+            print(f"新增 {r['added']} 条 / 跳过 {r['skipped']} 条（重复或空文本）")
+            return 0
         if mem_cmd == "dust":
             fn = {"fold": fold, "unfold": unfold, "revive": revive}[args.action]
             try:
