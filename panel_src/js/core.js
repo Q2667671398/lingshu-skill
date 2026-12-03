@@ -1523,10 +1523,14 @@ function renderAlerts(ov){
 async function load(){
   const seq = ++_ovSeq;
   try {
-    S.ov = await api("/api/overview");
+    // LAZY-MEM（v5.51）：首屏只拉 light 概览（2.7KB），memories 99KB 不再阻塞首屏——
+    // 记忆列表页签打开时 renderMemoryList 自己走 /api/memories 拉数据（本就如此），
+    // 这里直接跳过全量 overview 的重复拉取。
+    S.ov = await api("/api/overview?light=1");
     if (seq !== _ovSeq) return;
     renderOverview();
-    renderMemoryList();
+    // 只有当前页签就是记忆页时才立刻拉列表；其他页签切过去时 switchTab 会触发
+    if (S.tab === "memories") renderMemoryList();
   } catch (e) { if (seq === _ovSeq) toast(e.message, true); }
 }
 
@@ -4103,32 +4107,78 @@ setInterval(() => {
 }, 1000);
 
 // 数值自动刷新：心情/六欲/记忆保留率都是"读时按时间衰减"的活数值，
-// 静态加载的话面板永远停在打开那一刻。每 30s 轻量拉一次 overview
-// （纯读接口），情绪回落、欲望恢复在面板上会自己动起来。
-// 用户正在编辑状态输入时跳过，避免滑块被后台刷新拽走。
-// pf-*（人格编辑器）同等待遇：否则 30s 后正在打的字被后台数据整段抹掉。
-setInterval(async () => {
-  if (!S.ov || document.hidden) return;
+// 静态加载的话面板永远停在打开那一刻。SSE-SPEED（v5.51）：优先走
+// /api/events SSE 推送——后端情绪/水位一变就推，秒级更新且比 30s 轮询省；
+// SSE 不可用（代理不支持/后端旧版）自动回退 30s 轮询，行为不变。
+// 用户正在编辑状态输入时跳过应用，避免滑块被推送拽走。
+// pf-*（人格编辑器）同等待遇：否则正在打的字被后台数据整段抹掉。
+let _sseActive = false;   // SSE 通道是否活着（活者则跳过 30s 轮询）
+function _applyLightUpdate(lightData){
   const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
                    "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]
     .some(id => document.activeElement === $(id));
   if (editing) return;
+  Object.assign(S.ov, lightData);
+  renderOverview();
+}
+function startOverviewSSE(){
+  if (!window.EventSource) return false;
   try {
-    const seq = ++_ovSeq;
-    // ARCH-02: 周期轮询走 light=1（2.7 KB），相比全量 140 KB 降低 98% 带宽与耗时，不重读全库
-    const lightData = await api("/api/overview?light=1");
-    if (seq !== _ovSeq) return;
-    Object.assign(S.ov, lightData);
-    renderOverview();
-    pollFailCount = 0;                      // 恢复成功：清零计数并隐藏离线横幅
-    $("net-banner").classList.remove("on");
-  } catch (e) {
-    // 连续失败 ≥3 次才提示：偶发一次超时不值得打扰用户
-    console.error("后台轮询失败:", e);
-    pollFailCount++;
-    if (pollFailCount >= 3) $("net-banner").classList.add("on");
-  }
-}, 30000);
+    // EventSource 无法带 Authorization header（浏览器限制）——token 走查询串：
+    // 页面本身已持有 token（HTML 注入），且 EventSource 不写入浏览器历史，泄露面可控。
+    const es = new EventSource("/api/events?token=" + encodeURIComponent(PANEL_TOKEN));
+    es.onopen = () => { _sseActive = true; };
+    es.onerror = () => {
+      _sseActive = false;
+      // 403（无 token 的环境，如自动化冒烟）或多次失败：永久关闭通道，回退 30s 轮询，
+      // 避免每 3 秒重连刷 403。正常页面 token 已注入，不会走到这里。
+      if (es.readyState === EventSource.CLOSED) { es.close(); return; }
+      _sseFails = (_sseFails || 0) + 1;
+      if (_sseFails >= 3) { es.close(); }
+    };
+    es.addEventListener("overview", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (!data || document.hidden) return;
+        _applyLightUpdate(data);
+        pollFailCount = 0;
+        $("net-banner").classList.remove("on");
+      } catch { /* 坏帧忽略 */ }
+    });
+    return true;
+  } catch { return false; }
+}
+// 先探测一次（带凭据的 fetch）：403 环境直接不开 EventSource，连一次 403 都不出。
+let _sseFails = 0;
+async function _sseProbeAndStart(){
+  // token 未注入（PANEL_TOKEN 还是哨兵值）= 冒烟/无凭据环境，SSE 必 403，直接跳过。
+  if (!PANEL_TOKEN || PANEL_TOKEN.includes("__PANEL_TOKEN__")) return;
+  try {
+    await api("/api/overview?light=1");   // api() 自带 Bearer token：403 会在 axios 层被 catch
+    _sseStarted = startOverviewSSE();
+  } catch { /* 网络不通：轮询会处理 */ }
+}
+let _sseStarted = false;
+_sseProbeAndStart();
+{   // 30s 轮询兜底：SSE 活着时跳过（_sseActive 检查在 interval 内），保留作离线回退
+  setInterval(async () => {
+    if (!S.ov || document.hidden || _sseActive) return;
+    try {
+      const seq = ++_ovSeq;
+      // ARCH-02: 周期轮��走 light=1（2.7 KB），相比全量 140 KB 降低 98% 带宽与耗时，不重读全库
+      const lightData = await api("/api/overview?light=1");
+      if (seq !== _ovSeq) return;
+      _applyLightUpdate(lightData);
+      pollFailCount = 0;                      // 恢复成功：清零计数并隐藏离线横幅
+      $("net-banner").classList.remove("on");
+    } catch (e) {
+      // 连续失败 ≥3 次才提示：偶发一次超时不值得打扰用户
+      console.error("后台轮询失败:", e);
+      pollFailCount++;
+      if (pollFailCount >= 3) $("net-banner").classList.add("on");
+    }
+  }, 30000);
+}
 let pollFailCount = 0;   // 后台轮询连续失败计数（离线横幅用）
 
 // 地址栏 #页签 深链：首屏数据到位后再切（renderMemoryList 依赖 S.ov，早切会渲染空列表）

@@ -789,6 +789,53 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._send(404, b"icon missing", "text/plain; charset=utf-8")
             return
+        if path == "/api/events":
+            # SSE-SPEED（v5.51）：概览推送通道——情绪/水位变化秒级到面板，
+            # 替代 30s 轮询。推的就是 light 概览包；间隔 5s 采样，值不变不发帧。
+            # 前端 EventSource 断线自动回退 30s 轮询（core.js），零风险。
+            # EventSource 无法带 Authorization header——接受 ?token= 查询串等价校验
+            if not self._origin_ok():
+                self._json({"error": "forbidden"}, 403)
+                return
+            qs_ev = parse_qs(urlparse(self.path).query)
+            if not (self._token_ok()
+                    or hmac.compare_digest((qs_ev.get("token") or [""])[0].encode("utf-8"), TOKEN.encode("utf-8"))):
+                self._json({"error": "forbidden"}, 403)
+                return
+            _touch_activity()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            _last_payload = None
+            _last_send = 0.0
+            try:
+                deadline = time.time() + 240   # 最长挂 4 分钟，客户端 EventSource 自动重连
+                while time.time() < deadline:
+                    if getattr(self.server, "_shutting_down", False):
+                        break
+                    time.sleep(5)
+                    _touch_activity()
+                    try:
+                        payload = json.dumps(overview(light=True), ensure_ascii=False)
+                    except Exception:
+                        continue
+                    if payload != _last_payload:
+                        self.wfile.write(f"event: overview\ndata: {payload}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        _last_payload = payload
+                        _last_send = time.time()
+                    elif time.time() - _last_send > 30:
+                        # 保活帧：代理/浏览器 30s 无数据会断流
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        _last_send = time.time()
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+                pass   # 客户端断开：正常结束，EventSource 会重连
+            finally:
+                _touch_activity()
+            return
         if path == "/api/alive":
             # 长轮询保活：按住最多 25 秒再返回，页面收到后立刻再发一条。
             # 它不受浏览器"后台定时器节流"影响（不是 timer），所以标签页还在就一定连着。
