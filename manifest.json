@@ -138,7 +138,7 @@
       "size": 5588
     },
     "package.json": {
-      "sha256": "b42a9f40a759638f7a6fd6a3598ee1110c47038b1c21594698ce1c3f88cb8dc0",
+      "sha256": "038f13592096c7943fbd8fdfc1d376be2b8bde40122370c5e93b00c00f57bbdb",
       "size": 1341
     },
     "scripts/anchor_retention.py": {
