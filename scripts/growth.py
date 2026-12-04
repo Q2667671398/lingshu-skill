@@ -1631,10 +1631,23 @@ def apply_update(src_dir: Path, dst_dir: Path,
     src_manifest = None
     mf = src_dir / "manifest.json"
     if mf.is_file():
+        # LS-033（v5.57）：清单存在但损坏/为空必须 **fail-closed**。
+        # 旧实现把解析异常吞成 src_manifest=None，而 None 会让后面的
+        # 「清单即发布范围」过滤（1649）和 SHA256 门禁（1664）**整段跳过**，
+        # 于是损坏的清单反而变成"无校验、全量部署"——安全语义完全反了。
         try:
-            src_manifest = _read_json(mf).get("files") or {}
-        except (OSError, ValueError):
-            src_manifest = None
+            _mf_doc = _read_json(mf)
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"manifest.json 无法解析（已终止，目标目录未做任何改动）：{exc}") from exc
+        if not isinstance(_mf_doc, dict):
+            raise ValueError("manifest.json 顶层不是对象（已终止，目标目录未做任何改动）")
+        _mf_files = _mf_doc.get("files")
+        if not isinstance(_mf_files, dict) or not _mf_files:
+            raise ValueError(
+                "manifest.json 缺失 files 或为空（已终止，目标目录未做任何改动）——"
+                "空清单会放行任意文件部署，必须 fail-closed")
+        src_manifest = _mf_files
     staged: dict[str, str] = {}   # 相对路径 → staging 里实际文件的 SHA256
     try:
         for item in src_dir.rglob("*"):
@@ -1662,6 +1675,18 @@ def apply_update(src_dir: Path, dst_dir: Path,
             staged[rel] = _sha256_file(target)
         # SHA256 门禁：清单里有哈希的文件必须逐一匹配，不符即整体失败
         if src_manifest:
+            # LS-130（v5.57）：**清单列了但 staging 里没有** → 立即终止。
+            # 旧实现只遍历 staged 去核对哈希，清单里"根本不存在于源目录"的文件
+            # 被静默跳过：于是「清单说有 113 个文件、实际只部署 100 个」也能成功，
+            # 而第 3 步会用 staging 镜像覆盖目标目录 → **目标里那 13 个好文件被删掉**。
+            # 这里先做集合比对，缺任何一项就整体失败、目标目录一动不动。
+            _missing = [r for r in src_manifest if r not in staged
+                        and not _is_runtime_junk(r, r.rsplit("/", 1)[-1])]
+            if _missing:
+                raise ValueError(
+                    "清单列出但源目录缺失（已终止，目标目录未做任何改动）："
+                    + ", ".join(sorted(_missing)[:8])
+                    + (f" 等 {len(_missing)} 个" if len(_missing) > 8 else ""))
             def _norm_sha(p: Path) -> str:
                 # 规范形态哈希：与 make_manifest.py 生成侧完全一致——
                 # CRLF→LF 归一化（autocrlf/git clone 的换行符差异）+ 剥 UTF-8 BOM
@@ -2716,6 +2741,57 @@ def resolve_source(name: str = "lingshu", force_pull: bool = False,
     raise KeyError(f"没有这个技能：{name}")
 
 
+def _verify_source_before_exec(src_dir: Path) -> None:
+    """LS-132（v5.57）：执行源目录里的代码**之前**先校验来源与哈希。
+
+    为什么必须做：`_install_via_source_module` 会 `import growth` 从
+    src_dir/scripts 起子进程——等于**执行源目录里的任意 Python 代码**。
+    旧实现直接执行：一个被篡改/投毒的源目录（恶意 --from、被替换的下载包）
+    当场拿到本机执行权限。这里先过 manifest.json 的 SHA256 门禁
+    （与 apply_update 同一口径），任一不符即拒绝执行。
+
+    只校验**会被执行的部分**（scripts/*.py 与 SKILL.md）；资产类文件哈希差异
+    不该阻断——那是 apply_update 的职责。源目录没有可用清单视为"无法校验"
+    → 同样拒绝（fail-closed）。
+    """
+    src_dir = Path(src_dir)
+    mf = src_dir / "manifest.json"
+    if not mf.is_file():
+        raise KeyError(
+            f"更新源缺少 manifest.json（拒绝执行其代码）：{src_dir}——"
+            "无法校验来源，按 fail-closed 终止")
+    try:
+        doc = _read_json(mf)
+    except (OSError, ValueError) as exc:
+        raise KeyError(f"更新源 manifest.json 无法解析（拒绝执行其代码）：{exc}") from exc
+    if not isinstance(doc, dict) or not isinstance(doc.get("files"), dict) or not doc["files"]:
+        raise KeyError("更新源 manifest.json 缺 files 或为空（拒绝执行其代码）")
+    files = doc["files"]
+    must = [r for r in files
+            if r == "SKILL.md" or (r.startswith("scripts/") and r.endswith(".py"))]
+    if not must:
+        raise KeyError("更新源 manifest 未列出任何脚本/入口文件（拒绝执行其代码）")
+    bad, missing = [], []
+    for rel in must:
+        p = src_dir / rel
+        if not p.is_file():
+            missing.append(rel)
+            continue
+        expect = str((files.get(rel) or {}).get("sha256", "")).lower()
+        if not expect:
+            missing.append(rel)      # 清单没给哈希 = 无法校验
+            continue
+        if _sha256_file(p).lower() != expect:
+            bad.append(rel)
+    if missing or bad:
+        detail = []
+        if missing:
+            detail.append("缺文件/缺哈希：" + ", ".join(sorted(missing)[:6]))
+        if bad:
+            detail.append("哈希不符：" + ", ".join(sorted(bad)[:6]))
+        raise KeyError("更新源校验失败（拒绝执行其代码）：" + "；".join(detail))
+
+
 def _install_via_source_module(name: str, src_dir: Path, dst_dir: Path,
                                force: bool, accept_risk: bool) -> dict:
     """用源目录里的新版 growth.py 起子进程执行安装（鸡生蛋防线）。
@@ -2725,6 +2801,8 @@ def _install_via_source_module(name: str, src_dir: Path, dst_dir: Path,
     （合法：灵枢本体目录在 --from 白名单里），JSON 输出结果原样返回。
     失败时带 stderr 抛错，绝不静默退化成旧逻辑——那等于没修。
     """
+    # LS-132：执行任何源代码之前先校验来源与哈希（fail-closed）
+    _verify_source_before_exec(src_dir)
     payload = json.dumps({"name": name, "from_dir": str(src_dir), "force": bool(force),
                           "accept_risk": bool(accept_risk)}, ensure_ascii=False)
     code = (
