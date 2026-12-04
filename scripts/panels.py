@@ -271,7 +271,11 @@ def upload(name: str) -> dict:
     """上传 = 把已安装面板「剪切移动」到市场目录（shutil.move）。
 
     目标已存在 → FileExistsError（server 层转 409，提示改名）。
+    LS-072（v5.67）：禁止上传当前激活面板！
     """
+    # LS-072: 激活面板不允许上传（移走后 config 指向不存在的目录）
+    if _active_name() == name:
+        raise ValueError("该面板正在使用中，请先切换回默认面板再上传")
     src = _panel_path(panels_dir(), name)
     if not src.exists():
         raise ValueError(f"已安装面板不存在：{name}")
@@ -311,9 +315,10 @@ def install(name: str) -> dict:
 def _install_zip(zpath: Path) -> dict:
     """解压市场 zip 安装：总量/文件数/路径三重防护，manifest 校验后才落位。"""
     data = zpath.read_bytes()
-    tmp = panels_dir() / ".tmp-install"
-    if tmp.exists():
-        shutil.rmtree(tmp, ignore_errors=True)
+    # LS-070（v5.67）：为每次面板安装使用独立临时目录！
+    # 旧代码用固定 ".tmp-install"，并发安装会互删或交叉读取内容。
+    import uuid
+    tmp = panels_dir() / f".tmp-install-{uuid.uuid4().hex[:8]}"
     tmp.mkdir(parents=True)
     try:
         _extract_zip_safe(data, tmp)
@@ -330,15 +335,18 @@ def _install_zip(zpath: Path) -> dict:
                 shutil.move(str(cand), str(dst))
                 return {"ok": True, "name": mf["name"], "title": mf["title"],
                         "version": mf["version"]}
-        raise ValueError("zip 内未找到有效的 panel.json")
+        raise ValueError("zip 内未��到有效的 panel.json")
     finally:
+        # 仅清理本次安装自身的临时目录，绝不影响并发安装的其他实例
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _extract_zip_safe(data: bytes, dest: Path) -> None:
     """安全解压 zip：总量/文件数/路径/扩展名四重防护（zip bomb 与路径逃逸）。"""
-    # 面板是纯静态资源，不允许 zip 内带可执行内容（防整目录移动后 .js/.exe 冒充面板）
-    allowed_ext = {".json", ".html", ".htm", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".txt", ".md"}
+    # LS-069（v5.67）：允许面板包包含合法 JavaScript 资源！
+    # 旧代码遗漏了 .js（面板可能需要 app.js），但 FILE_WHITELIST 和静态服务
+    # 的扩展名映射里已有 .js——统一安装与静态服务白名单。
+    allowed_ext = {".json", ".html", ".htm", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".txt", ".md"}
     total = 0
     count = 0
     with zipfile.ZipFile(io.BytesIO(data)) as z:

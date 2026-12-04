@@ -1,5 +1,23 @@
 # 更新日志
 
+## v5.67（2026-12-04）
+
+### 🔒 150 项审计第十一批：面板云端与 IM 鉴权组闭环修复
+
+1. **LS-061（中·云市场截图鉴权）**：`panels.js` 截图走 `/api/panels/cloud/shot` 本机代理端点（已携带 token），不再跨域 403。
+2. **LS-063（中·修正 GitHub-only 云配置状态）**：`panel_cloud.py` 的 `status()` 同时检查 `gitee_repo` 和 `github_repo`，仅配置 GitHub 时不再误显示不可发布。
+3. **LS-064（中·云仓库身份纳入缓存）**：`panel_cloud.py` 缓存键改为 `(repo_id, time, data)`——切换或保存配置时缓存自动失效，绝不展示旧源清单。
+4. **LS-065（中·清除云配置时重置 branch）**：`panel_cloud.py` 的 `set_config` 在 branch 为空时从配置中移除 branch，防自定义 dev 分支污染官方兜底源。
+5. **LS-066（中·区分 GitHub 故障类型）**：`panel_cloud.py` 错误信息区分限流（403/429）与网络/服务端故障，帮助用户诊断。
+6. **LS-069（中·面板允许 .js 资源）**：`panels.py` 的 `_extract_zip_safe` 允许 `.js`（面板可能需要 `app.js`），统一安装与静态服务白名单。
+7. **LS-070（中·独立安装临时目录）**：`panels.py` 的 `_install_zip` 用 UUID 独立临时目录，并发安装不互删不交叉读取。
+8. **LS-072（中·禁止上传激活面板）**：`panels.py` 的 `upload()` 增加激活检查——移走后 config 指向不存在的目录。
+9. **LS-080/081（中·Ollama 安装在飞保护）**：`panel_server.py` 增加 `_OLLAMA_INSTALL_FLYING` 互斥锁——重复请求返回 409，安装完成或异常后释放锁。
+10. **LS-088（中·自我认知删除补齐写锁）**：`panel_server.py` 的 `self_model remove` 在锁内重读修改保存，与新增或编辑并发时不会丢失更新。
+11. **LS-092（高·guard shadow 布尔严格解析）**：`lingshu-guard` 严格类型校验 `shadow` 字段——脏值（字符串/数字）回退为 false（安全侧），用户关闭观察模式后敏感工具确实被拦截。
+
+---
+
 ## v5.66（2026-12-04）
 
 ### 🔧 150 项审计第十批：记忆摄取与数据完整性修复
