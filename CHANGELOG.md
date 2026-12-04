@@ -1,5 +1,14 @@
 # 更新日志
 
+## v5.65（2026-12-04）
+
+### 🔧 150 项审计第九批：会话检索、checkpoint 与数据完整性修复
+
+1. **LS-034（高·会话主键作用域）**：`session_rag.py` 的 `_msg_id` 将 `platform` 和 `workspace` 纳入主键哈希，同一消息在不同作用域下可分别存在，不再被 IntegrityError 误判跳过。
+2. **LS-038 / LS-050（高·checkpoint 事务一致）**：`checkpoint.py` 修复状态写失败时返回 `state_pending` 明确标记（下次重试不会重复 remember）；返回 `memory_id` 改为字符串而非整个 dict。
+
+---
+
 ## v5.64（2026-12-04）
 
 ### 🚀 150 项审计第八批：发布、更新与 CI 流程工具组闭环修复

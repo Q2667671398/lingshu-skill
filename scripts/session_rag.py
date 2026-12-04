@@ -66,8 +66,15 @@ def init_db(path=None) -> dict:
     return {"ok": True, "path": str(path or db_path()), "messages": rows}
 
 
-def _msg_id(session: str, role: str, ts: float, text: str) -> str:
-    raw = f"{session}|{role}|{ts}|{text}".encode("utf-8")
+def _msg_id(session: str, role: str, ts: float, text: str,
+            platform: str = "", workspace: str = "") -> str:
+    """LS-034（v5.65）：将会话作用域纳入消息主键！
+
+    旧主键只含 session|role|ts|text，同一消息在不同 platform/workspace 下
+    会因哈希一致被 IntegrityError 误判为"重复"而跳过（数据丢失）。
+    现将 platform 和 workspace 一并纳入主键，验证相同消息可分别存在于两个作用域。
+    """
+    raw = f"{session}|{platform}|{workspace}|{role}|{ts}|{text}".encode("utf-8")
     return "sr_" + hashlib.sha256(raw).hexdigest()[:24]
 
 
@@ -89,7 +96,8 @@ def ingest_messages(rows, *, session: str = "default", platform: str = "",
                 continue
             role = str(r.get("role") or "other").lower()
             ts = float(r.get("ts") or r.get("created") or 0)
-            mid = _msg_id(session, role, ts, text)
+            # LS-034（v5.65）：主键纳入 platform 和 workspace 作用域
+            mid = _msg_id(session, role, ts, text, platform=platform, workspace=workspace)
             try:
                 conn.execute(
                     "INSERT INTO messages(id, session, platform, workspace, role, ts, text)"

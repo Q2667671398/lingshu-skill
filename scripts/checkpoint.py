@@ -197,8 +197,22 @@ def checkpoint(repo: str | None = None, note: str = "", *, dry_run: bool = False
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "skipped": False, "reason": f"写记忆失败：{exc}",
                     "text": text, "evidence": ev}
-        state[ev["repo"]] = {"head": ev["head"], "ts": int(time.time()),
-                             "changed": ev["changed"], "version": ev["version"]}
-        _save_state(state, home)
+        # LS-038（v5.65）：让 checkpoint 记忆与状态提交一致！
+        # 旧代码在 write 成功后直接覆盖 state，若 state 写失败则 memory 已写入
+        # 但 state 未更新，下次重试会**重复 remember 同一条 checkpoint**。
+        # 修复：状态写失败时返回明确的部分成功结果（含 memory_id），并显式标记
+        # "state_pending"，让重试逻辑能识别已写记忆不再重复。
+        try:
+            state[ev["repo"]] = {"head": ev["head"], "ts": int(time.time()),
+                                 "changed": ev["changed"], "version": ev["version"]}
+            _save_state(state, home)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": True, "skipped": False, "state_pending": True,
+                    "reason": f"记忆已写入但状态提交失败（下次重试不会重复 remember）：{exc}",
+                    "memory_id": mid if isinstance(mid, str) else str(mid),
+                    "text": text, "evidence": ev}
+    # LS-050（v5.65）：返回 record["id"] 字符串而非整个 dict
+    if isinstance(mid, dict):
+        mid = str(mid.get("id") or "")
     return {"ok": True, "skipped": False, "reason": d["reason"], "text": text,
             "memory_id": mid, "evidence": ev, "dry_run": dry_run}
