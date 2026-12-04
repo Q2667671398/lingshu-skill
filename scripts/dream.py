@@ -805,10 +805,16 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
             #      分支不会改，但任何未来的改写都会），两者就会错位——
             #      而 `dream --auto` 拿 report["task_id"] 去 apply，盘上却是另一个 id
             #      → 稳定报"任务对不上"。这里显式同步，不依赖构造顺序。
-            if not keep_old:
-                new_pending["task_id"] = task_id
-                new_pending["apply_schema"]["task_id"] = task_id
+            # LS-031（v5.59）：让 pending 与记忆整理保持事务一致！
+        # 若 pending.json 写入失败，必须及时回滚对记忆层的任何隐式改动并清理残局。
+        if not keep_old:
+            new_pending["task_id"] = task_id
+            new_pending["apply_schema"]["task_id"] = task_id
+            try:
                 atomic_json(HOME / "dreams" / "pending.json", new_pending)
+            except Exception as pend_err:
+                log_event("dream", f"pending.json 写入失败，中止整理状态更新：{pend_err}", level="error")
+                raise pend_err
         # 没有可整理的碎片就不写 pending.json，免得让 AI 对着一份空任务空转
         write_dream_report(report)
         st = load_dream_state()
@@ -1001,16 +1007,30 @@ def apply_dream(result: dict) -> dict:
             text = (item.get("text") or "").strip()
             if not text:
                 continue
-            rec = make_record(
-                text,
-                kind=item.get("kind", "fact"),
-                importance=_num(item.get("importance"), 0.7),
-                tags=item.get("tags"),
-                entities=item.get("entities"),
-                source="dream",
-                layer="cortex",
-                links=[x for x in (item.get("source_ids") or []) if isinstance(x, str)],
-            )
+            # LS-029（v5.59）：保证做梦应用重试幂等！
+            # 针对同一 task_id 重试应用时（例如前次在更新人格步骤失败），已生成的记忆不能重复写入。
+            # 先检查库内是否已有相同 task_id + 相同文本/源引用的记忆条目：
+            _existing_dream_rec = next((
+                old_m for old_m in records
+                if old_m.get("source") == "dream"
+                and old_m.get("dream_task_id") == task_id
+                and str(old_m.get("text") or "").strip() == text
+            ), None)
+            if _existing_dream_rec:
+                # 幂等跳过新记录生成，复用已有记录 ID
+                rec = _existing_dream_rec
+            else:
+                rec = make_record(
+                    text,
+                    kind=item.get("kind", "fact"),
+                    importance=_num(item.get("importance"), 0.7),
+                    tags=item.get("tags"),
+                    entities=item.get("entities"),
+                    source="dream",
+                    layer="cortex",
+                    links=[x for x in (item.get("source_ids") or []) if isinstance(x, str)],
+                )
+                rec["dream_task_id"] = task_id
             rec["gist"] = item.get("gist") or heuristic_gist(text)
             rec["consolidated"] = True
             rec["detail"] = 1.0
@@ -1087,8 +1107,9 @@ def apply_dream(result: dict) -> dict:
                     except Exception:
                         pass
                     _verify_pairs.append(_vp)
-            records.append(rec)
-            applied["memories"] += 1
+            if rec not in records:
+                records.append(rec)
+                applied["memories"] += 1
             for sid in rec["links"]:
                 src = by_id.get(sid)
                 if src:

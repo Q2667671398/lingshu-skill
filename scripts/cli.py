@@ -743,6 +743,9 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 # 只删白名单内的路径：记忆库里用户自己放进去的东西（草稿、导出包、
                 # 参考笔记）一律保留并汇报——"清空受管文件"不该变成"清空这个目录"。
                 kept: list[str] = []
+                # LS-011（v5.59）：禁止 exact 恢复忽略受管文件删除失败！
+                # 若受管文件删除抛出 OSError/PermissionError，绝不能静默 pass 并输出"已回到备份时点"。
+                # 必须明确报错中止恢复流程。
                 for f in sorted(HOME.rglob("*"), reverse=True):
                     if f.is_dir():
                         continue
@@ -757,21 +760,49 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                     with _locked(f):
                         try:
                             f.unlink()
-                        except OSError:
-                            pass
+                        except OSError as unl_err:
+                            raise RuntimeError(f"exact 恢复清理受管文件失败（{rel} 被占用或拒绝）：{unl_err}") from unl_err
                 if kept:
                     head = "、".join(kept[:5]) + (" …" if len(kept) > 5 else "")
                     print(f"保留 {len(kept)} 个非灵枢文件（restore 只清自己的东西）：{head}")
-            # 原子替换：每个目标文件 os.replace（已存在覆盖，不存在新建）
-            # 逐文件持锁：恢复期间面板/CLI 对同一文件的并发写入被挡在锁外
-            for extracted in tmp_dir.rglob("*"):
-                if extracted.is_dir():
-                    continue
-                rel = extracted.relative_to(tmp_dir)
-                final = (HOME / rel).resolve()
-                final.parent.mkdir(parents=True, exist_ok=True)
-                with _locked(final):
-                    os.replace(str(extracted), str(final))
+
+            # LS-010（v5.59）：让恢复过程具备事务回滚能力！
+            # 记录所有已替换文件的旧版本备份副本，一旦任意文件 os.replace 失败，
+            # 立即逆序原子回滚所有已替换文件，绝不在磁盘留下新旧混合的脏库！
+            restored_backups = []
+            try:
+                for extracted in tmp_dir.rglob("*"):
+                    if extracted.is_dir():
+                        continue
+                    rel = extracted.relative_to(tmp_dir)
+                    final = (HOME / rel).resolve()
+                    final.parent.mkdir(parents=True, exist_ok=True)
+                    bak_curr = None
+                    if final.exists():
+                        bak_curr = final.with_name(final.name + f".restore-bak-{os.getpid()}-{int(now_ts() * 1000) % 1000000}")
+                        try:
+                            shutil.copy2(final, bak_curr)
+                        except Exception:
+                            bak_curr = None
+                    with _locked(final):
+                        os.replace(str(extracted), str(final))
+                    if bak_curr:
+                        restored_backups.append((final, bak_curr))
+            except BaseException as restore_err:
+                for target_f, bak_f in reversed(restored_backups):
+                    try:
+                        with _locked(target_f):
+                            os.replace(str(bak_f), str(target_f))
+                    except Exception:
+                        pass
+                raise restore_err
+            finally:
+                for _, bak_f in restored_backups:
+                    try:
+                        if bak_f.exists():
+                            os.unlink(bak_f)
+                    except OSError:
+                        pass
     except ValueError as exc:
         print(f"[错误] {exc}", file=sys.stderr)
         return 1

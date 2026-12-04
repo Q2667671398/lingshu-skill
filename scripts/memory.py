@@ -1102,8 +1102,40 @@ def save_all(records: list) -> None:
                 except OSError:
                     pass
             raise
-        for tmp, p in staged:
-            _replace_retry(tmp, p)
+        # LS-009（v5.59）：为 save_all 增加多文件替换失败原子回滚！
+        replaced_backups = []  # [(target_path, backup_path)]
+        try:
+            for tmp, p in staged:
+                bak_old = None
+                if p.exists():
+                    bak_old = p.with_name(p.name + f".rollback-{os.getpid()}-{int(now_ts() * 1000) % 1000000}")
+                    try:
+                        shutil.copy2(p, bak_old)
+                    except Exception:
+                        bak_old = None
+                _replace_retry(tmp, p)
+                if bak_old:
+                    replaced_backups.append((p, bak_old))
+        except BaseException as replace_err:
+            for target_p, bak_p in reversed(replaced_backups):
+                try:
+                    _replace_retry(bak_p, target_p)
+                except Exception:
+                    pass
+            for tmp, _ in staged:
+                try:
+                    if tmp.exists():
+                        os.unlink(tmp)
+                except OSError:
+                    pass
+            raise replace_err
+        finally:
+            for _, bak_p in replaced_backups:
+                try:
+                    if bak_p.exists():
+                        os.unlink(bak_p)
+                except OSError:
+                    pass
 
         # 写后校验：JSON 可解析 + 末行完整 + 层级自洽。不通过就回滚并抛错
         # （回滚成功时数据是"旧的一致状态"，比留着一份写坏的新数据安全）。
@@ -3075,8 +3107,8 @@ def _ledger_path():
     return HOME / _LEDGER_FILE
 
 
-def _ledger_add(record: dict, reason: str = "purge") -> None:
-    """把一条记录追加进软删除台账（调用方负责持锁）。失败不阻断删除主流程。"""
+def _ledger_add_strict(record: dict, reason: str = "purge") -> bool:
+    """LS-016: 把一条记录追加进软删除台账，返回是否成功。"""
     try:
         row = dict(record)
         row["deleted_at"] = now_ts()
@@ -3085,10 +3117,15 @@ def _ledger_add(record: dict, reason: str = "purge") -> None:
         with _locked(_ledger_path()):
             with _ledger_path().open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except Exception as exc:  # noqa: BLE001
-        log_event("purge", f"软删除台账写入失败（删除照常进行）：{exc}", level="warn")
+        return True
+    except Exception as exc:
+        log_event("purge", f"软删除台账严格写入失败：{exc}", level="error")
+        return False
 
 
+def _ledger_add(record: dict, reason: str = "purge") -> None:
+    """把一条记录追加进软删除台账（调用方负责持锁）。失败不阻断删除主流程。"""
+    _ledger_add_strict(record, reason)
 def trash_list(limit: int = 50) -> list:
     """看软删除台账里有什么（最近优先）。"""
     rows = []
@@ -3210,7 +3247,9 @@ def purge(memory_id: str, confirm_token: str) -> dict:
                 # 而 _ledger_add 会吞掉所有异常只记 warn —— 于是"删成功 + 台账写失败"
                 # （磁盘满/权限/文件被占）时，这条归档记忆被物理销毁且哪里都没有副本，
                 # 用户无法恢复，直接违反"只移不删、删除必须先留底"。
-                _ledger_add(target, reason="purge-archive")
+                # LS-016（v5.59）：台账写入失败时必须禁止物理删除！
+                if not _ledger_add_strict(target, reason="purge-archive"):
+                    raise RuntimeError(f"软删除台账写入失败，为防数据丢失已中止物理删除：{memory_id}")
                 write_jsonl(HOME / "archive.jsonl", archive)
             _cut_assoc_links(memory_id)
             audit_log("user", "purge", memory_id, "物理删除（archive 副本）")
@@ -3224,7 +3263,9 @@ def purge(memory_id: str, confirm_token: str) -> dict:
             raise ValueError(
                 f"淡忘记忆需冷静满 {_PURGE_COOLDOWN_DAYS} 天后才能物理删除"
                 f"（当前淡忘于 {fmt_date(forgotten_at)}）")
-        _ledger_add(target, reason="purge-dust")   # 先留底，再删（可从 trash.jsonl 恢复）
+        # LS-016（v5.59）：台账写入失败时必须禁止物理删除！
+        if not _ledger_add_strict(target, reason="purge-dust"):
+            raise RuntimeError(f"软删除台账写入失败，为防数据丢失已中止物理删除：{memory_id}")
         records = [m for m in records if m.get("id") != memory_id]
         save_all(records)
         # archive 里可能也有同名副本（归档过的），一并清掉
@@ -3716,15 +3757,20 @@ def _sweep_locked(rows: list) -> int:
                 arch.append(r)
                 continue
         keep.append(r)
+    # LS-017（v5.59）：归档失败时保留工作记忆原记录！
+    actually_archived = []
+    failed_arch = []
     if arch:
-        rows[:] = keep
         path = _work_archive_path()
         for r in arch:
             try:
                 _append_jsonl(path, r)
-            except OSError:
-                pass
-    return len(arch)
+                actually_archived.append(r)
+            except OSError as exc:
+                log_event("working", f"工作记忆归档单条失败，保留在原工作区：{exc}", level="warn")
+                failed_arch.append(r)
+        rows[:] = keep + failed_arch
+    return len(actually_archived)
 
 
 def work_sweep() -> int:
