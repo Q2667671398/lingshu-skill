@@ -1,5 +1,21 @@
 # 更新日志
 
+## v5.63（2026-12-04）
+
+### 🖥️ 150 项审计第七批：面板后端数据与契约安全组闭环修复
+
+对照 `灵枢项目-150项问题待办.md` 完成针对性修复与自动化回归覆盖：
+
+1. **LS-071（高·删除面板 NameError 修复）**：`panels.py` 补充导入缺失的 `time` 模块，彻底解决删除面板移入垃圾桶时抛 `NameError: name 'time' is not defined` 导致删除崩溃的隐患。单测验证通过。
+2. **LS-073（中·保留 keep=0 不修剪语义）**：`panel_server.py` 的 `_api_data_backup` 严格保留 `keep=0` 的真实语义（`data.get("keep") is not None`），杜绝将手动的显式 `0` 误兜底为默认 `20` 导致静默误剪裁历史备份。单测验证通过。
+3. **LS-078（高·只读模式拦截 self-review）**：`panel_server.py` 的 `_api_skill_self_review` 增加只读检查，当处于只读模式时返回 403 明确阻断写历史与记账。单测验证通过。
+4. **LS-079（高·消除 GET 接口写副作用）**：`/api/extensions/ollama/status` 从 GET 请求中剥离异步写盘探测操作，严格遵守 HTTP GET 幂等无写副作用规范。
+5. **LS-082（高·体检摘要 SCRIPTS 未定义修复）**：`panel_server.py` 的 `/api/doctor/summary` 修复 `SCRIPTS` 变量未定义的致命 NameError，动态解析 `Path(__file__).resolve().parent`。单测验证通过。
+6. **LS-083（高·体检前端统一携带 Token）**：`dochealth.js` 将原生 `fetch("/api/doctor/summary")` 升级为统一的 `api("/api/doctor/summary")`，自动附带 Bearer token，彻底消除由于缺凭据导致的 403 拒绝与控制台报错。
+7. **LS-086 / LS-087（高·技能安装契约与风险确认统一）**：`panel_server.py` 的 `_api_skill` 统一兼容 `accept_risk`、`accepted_risk` 与 `yes` 字段；并在响应中同时挂载 `result` 与 `skill` 双键，与前端接口契约严格对称。单测验证通过。
+
+---
+
 ## v5.62（2026-12-04）
 
 ### 📦 150 项审计第六批：构建、打包与部署过滤组闭环修复

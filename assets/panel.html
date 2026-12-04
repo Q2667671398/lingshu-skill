@@ -7832,8 +7832,8 @@ setTimeout(() => checkUpdate(true), 1200);
     if (!sEl) return;
     sEl.innerHTML = `<div class="sub">正在执行快速分级诊断…</div>`;
     try {
-      const res = await fetch("/api/doctor/summary", { cache: "no-store" });
-      const data = await res.json();
+      // LS-083 (v5.63): 体检前端请求统一通过 api() 携带 token 凭据，防止被 403 阻拦
+      const data = await api("/api/doctor/summary");
       if (!data || !data.counts) {
         sEl.innerHTML = `<div class="sub">体检摘要获取失败</div>`;
         return;
