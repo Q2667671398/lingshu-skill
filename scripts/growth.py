@@ -1525,41 +1525,90 @@ def _atomic_replace_dir(src: Path, dst: Path) -> None:
     """把 staging 目录原子替换为正式缓存目录。
 
     Windows 的 Path.rename 不能覆盖已存在的目录，所以顺序是：先把旧目录挪到
-    .old（挪不动说明有进程正占用，退化为直接删），再 rename staging 进来，
-    最后清掉 .old。任何一步失败都不会让 dst 处于半截状态。
+    .old，再 rename staging 进来，最后清掉 .old。
+
+    LS-131（v5.70）：真正原子与完整回滚！
+    旧实现在 rename 重试里对 dst 执行 _rmtree_force（先删目标）、最终兜底
+    "先删 dst 再 copytree"——复制中途失败留下空树/混合树，删除的可能是用户
+    正在使用的副本。现在删除路径全部移除：非原子复制走"独立 staging 先复制、
+    成功后才替换"的完整回滚流程，任何故障都不留混合树。
     """
     old = dst.parent / (dst.name + ".old")
     if old.exists():
         _rmtree_force(old)
-    if dst.exists():
-        moved = False
-        # Windows 杀软/索引器会瞬时锁住目录导致 rename 失败，重试几次常能过
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    if not dst.exists():
+        # dst 不存在：直接 rename（同卷原子）
         for _ in range(3):
             try:
-                dst.rename(old)
-                moved = True
-                break
+                src.rename(dst)
+                return
             except OSError:
-                time.sleep(0.2)
-        if not moved:
-            _rmtree_force(dst)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    # 最终 rename 也可能撞上占用（杀软/并发进程在两次检查之间重建了 dst），
-    # 重试并清掉重建的 dst；实在挪不过去就整树复制兜底，保证更新落地不报 183
-    moved = False
+                time.sleep(0.3)
+        _atomic_replace_dir_copy(src, dst, old)
+        return
+
+    # dst 存在：先挪到 .old（绝不直接删用户副本）
+    moved_old = False
+    for _ in range(3):
+        try:
+            dst.rename(old)
+            moved_old = True
+            break
+        except OSError:
+            time.sleep(0.2)
+    if not moved_old:
+        # 挪不动（被占用）：走 staging 复制兜底，dst 保持原状
+        _atomic_replace_dir_copy(src, dst, old)
+        return
+
+    # rename staging → dst
     for _ in range(3):
         try:
             src.rename(dst)
-            moved = True
-            break
+            _rmtree_force(old)
+            return
         except OSError:
-            _rmtree_force(dst)
             time.sleep(0.3)
-    if not moved:
-        # 非原子，但 rename 都过不去时的可靠兜底
-        _rmtree_force(dst)
-        shutil.copytree(src, dst, dirs_exist_ok=True)
-        _rmtree_force(src)
+    # 重试耗尽：回滚（.old 挪回 dst），走复制兜底
+    if old.exists():
+        try:
+            old.rename(dst)
+        except OSError:
+            pass
+    _atomic_replace_dir_copy(src, dst, old)
+
+
+def _atomic_replace_dir_copy(src: Path, dst: Path, old: Path) -> None:
+    """非原子兜底：先复制到独立 staging，替换成功前 dst 绝不被触碰。
+
+    LS-131（v5.70）：复制失败/替换失败都不留空树或混合树——staging 失败即清理，
+    dst 原状保留；.old 挪回恢复原状。
+    """
+    staging = dst.parent / (dst.name + ".new-" + uuid.uuid4().hex[:8])
+    try:
+        shutil.copytree(src, staging, dirs_exist_ok=False)
+    except OSError:
+        _rmtree_force(staging)
+        raise
+    if dst.exists():
+        try:
+            dst.rename(old)
+        except OSError:
+            _rmtree_force(staging)
+            raise
+    try:
+        staging.rename(dst)
+    except OSError:
+        # 回滚：清理 staging，.old 挪回 dst
+        _rmtree_force(staging)
+        if old.exists():
+            try:
+                old.rename(dst)
+            except OSError:
+                pass
+        raise
     if old.exists():
         _rmtree_force(old)
 
@@ -3040,9 +3089,14 @@ def install_skill(name: str, force: bool = False, from_dir: str | None = None,
     if _is_lingshu(name, meta, from_dir):
         _accept_risk(name)  # 记下：用户已明确接受灵枢的风险
     # P12：装完自动在桌面放「灵枢面板」快捷方式（幂等、可关、失败不影响安装）
+    # LS-135（v5.70）：修正安装后快捷方式的面板脚本路径！
+    # 旧代码从 `dst`（= dst_dir/"SKILL.md"，一个**文件**路径）下拼 "scripts/..."，
+    # 得到 "<安装目录>/SKILL.md/scripts/panel_server.py" 这种不存在的路径，
+    # is_file() 恒为 False → 快捷方式退回当前运行代码的 panel_server.py，
+    # 指向的不是刚装好的目标副本。现在从安装目录（dst 的父目录）正确拼接。
     try:
         import desktop_shortcut as _ds
-        _panel = Path(dst) / "scripts" / "panel_server.py"
+        _panel = Path(dst).parent / "scripts" / "panel_server.py"
         _ds.ensure(script=_panel if _panel.is_file() else None)
     except Exception as exc:  # noqa: BLE001
         brain.log_event("shortcut", f"自动创建桌面快捷方式失败（不影响安装）：{exc}",

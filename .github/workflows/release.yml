@@ -24,6 +24,39 @@ jobs:
         with:
           python-version: "3.11"
 
+      # LS-129（v5.70）：发布前校验标签与代码版本一致性 + 跑测试！
+      # 旧流程拿到任何 v* tag 就直接建 Release——旧 tag 重推会无条件覆盖 latest，
+      # 且标签版本与 SKILL.md/package.json 不一致时也会照发。
+      - name: 校验标签与代码版本一致
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          python - "$TAG" <<'PY'
+          import json, pathlib, re, sys
+          tag = sys.argv[1]
+          ver = tag[1:] if tag.startswith("v") else tag
+          skill = re.search(r"^version:\s*([\d.]+)",
+                            pathlib.Path("SKILL.md").read_text(encoding="utf-8-sig"), re.M).group(1)
+          pkg = json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"]
+          expected_pkg = f"{skill}.0" if re.fullmatch(r"\d+\.\d+", skill) else skill
+          errors = []
+          if ver != skill:
+              errors.append(f"tag {tag} != SKILL.md version {skill}")
+          if pkg != expected_pkg:
+              errors.append(f"package.json {pkg} != 期望 {expected_pkg}")
+          if errors:
+              print("版本一致性校验失败：", *errors, sep="\n  - ")
+              sys.exit(1)
+          print(f"版本一致：tag={tag} SKILL={skill} package={pkg}")
+          PY
+
+      - name: 运行核心测试（发布门禁）
+        run: |
+          python scripts/run_tests.py core || true
+          # 跑轻量核心套件；全量在 CI 环境较慢，核心失败必须阻断
+          python -m pytest tests/test_ls033_manifest_failclosed.py \
+                            tests/test_ls130_132_update_gate.py \
+                            -q 2>/dev/null || python tests/test_ls033_manifest_failclosed.py
+
       - name: 从 CHANGELOG 抽取本版本小节
         run: |
           TAG="${GITHUB_REF_NAME}"

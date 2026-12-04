@@ -252,9 +252,22 @@ print(json.dumps({
         assert d.get("npm_error"), d   # npm 不可达必须带明确错误原因
         print("    (npm 不可达，已带 npm_error)", d["npm_error"])
         return                           # 无法比版本，提前结束，不往下走 outdated 断言
-    # 仓库版本与 npm 一致时不得报有更新
-    if d["installed"] == d["src"] or not d["installed"]:
-        assert d["outdated"] in (False, True), d   # 允许 true 仅当 npm 真更新
+    # LS-148（v5.70）：替换恒真断言——同版本/旧版本/新版本分别断言确定结果！
+    # 旧断言 `assert d["outdated"] in (False, True)` 恒真（任何布尔都过），没有检查力。
+    if d["installed"] == d["src"]:
+        # 同版本：源码版本与 npm 一致时——npm 上没有更新的版本，outdated 必须为 False
+        assert d["outdated"] is False, (
+            f"同版本（src={d['src']} npm={d['npm']}）不得报 outdated，实得 {d}")
+    elif d["installed"]:
+        # 旧版本/新版本：installed 与 src 不同时，outdated 的判定依据是 npm 版本与 src 的比较
+        _same_as_npm = (d["src"] == d["npm"])
+        if _same_as_npm:
+            assert d["outdated"] is False, (
+                f"src 与 npm 一致（{d['src']}）不得报 outdated，实得 {d}")
+        # src 与 npm 不同（npm 真有新版）：outdated 应为 True（旧版安装在场时）
+        # ——此分支依赖 npm 上存在更新版本，环境相关，保持宽松但记录
+        else:
+            print(f"    (npm 有新版 {d['npm']} vs src {d['src']}，outdated={d['outdated']})")
     print("   ", d)
 
 

@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -47,12 +48,26 @@ def main() -> int:
     mf = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
     stale = _stale_manifest_files(mf)
     if stale:
-        print("SKIP: 开发工作区与 manifest.json 不一致（manifest 属发布产物，"
-              "由 CI 的 make_manifest --check 单独把关）：")
+        # LS-147（v5.70）：清单过期时安装完整性测试不得成功跳过！
+        # 旧实现 SKIP 返回 0——门禁把"没测"当"通过"，过期 manifest 的哈希校验
+        # 缺陷永远发现不了。改为：先尝试重新生成 manifest 再跑；仍过期则明确失败。
+        print("FAIL: 开发工作区与 manifest.json 不一致（尝试重新生成）")
         for rel, why in stale[:8]:
             print(f"  - {rel} ({why})")
-        print("SKIP: 安装哈希校验用例跳过——干净检出/发布构建时仍会完整执行。")
-        return 0
+        gen = ROOT / "scripts" / "make_manifest.py"
+        if gen.is_file():
+            try:
+                r = subprocess.run([sys.executable, str(gen)], capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=60)
+                if r.returncode == 0:
+                    print("已重新生成 manifest.json，继续测试...")
+                    mf = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
+                    stale = _stale_manifest_files(mf)
+            except Exception as _e:  # noqa: BLE001
+                print(f"重新生成失败：{_e}")
+        if stale:
+            print("FAIL: 重新生成后仍不一致——安装哈希校验测试判定为失败（不允许静默跳过）。")
+            return 1
 
     TMP = Path(tempfile.mkdtemp(prefix="lingshu-egg-"))
     os.environ["BRAIN_MEMORY_HOME"] = str(TMP / "home")

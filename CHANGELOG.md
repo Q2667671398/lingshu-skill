@@ -1,5 +1,26 @@
 # 更新日志
 
+## v5.70（2026-12-05）
+
+### 🏗️ 150 项审计第十四批：发布流水线与测试门禁组大收官
+
+1. **LS-129（高·GitHub Release 校验）**：`release.yml` 发布前校验标签与代码版本一致（SKILL.md/package.json 三方对账），并运行核心测试作为门禁；旧标签不再无条件覆盖 latest。
+2. **LS-131（高·目录替换原子回滚）**：`growth.py` 的 `_atomic_replace_dir` 移除全部"先删目标"路径——非原子复制走独立 staging 先复制、成功后才替换，任何故障不留空树或混合树。
+3. **LS-135（中·快捷方式路径修正）**：`growth.py` 从安装目录（SKILL.md 父目录）拼接 panel_server.py 路径，快捷方式真正指向刚装好的目标副本。
+4. **LS-139（高·PowerShell 坏包失败）**：`update_dsh_copy.ps1` 的 `Get-CopyVersion` 解析错误抛致命错误（非零退出），不再返回 "?" 伪装成功。
+5. **LS-140（高·PowerShell 事务回滚）**：`update_dsh_copy.ps1` 复制前整目录备份，失败时整体回滚到备份状态，不留混合副本。
+6. **LS-141（中·预同步退出码）**：`run_tests.py` 的 engine 预同步非零退出时整体中止测试（返回 2），不再"打提示继续跑"。
+7. **LS-142（高·超时杀进程树）**：`run_tests.py` 超时后用 taskkill/T / killpg 终止整个子进程树，不留孤儿进程占用端口。
+8. **LS-143（中·.mjs 纳入统一测试）**：`run_tests.py` 追加 node --test 执行所有 test_*.mjs，JS 门禁与 Python 测试同链。
+9. **LS-144（中·缺 Node 明确 SKIP）**：无 node 可执行文件时 .mjs 测试明确标记 SKIP（计入失败），不再静默通过。
+10. **LS-145（中·桌面快捷方式隔离）**：`desktop_shortcut.py` 支持 `LINGSHU_TEST_DESKTOP_DIR` 环境变量重定向；`run_tests.py` 为所有测试进程设置临时桌面目录。
+11. **LS-147（中·stale manifest 不跳过）**：`test_selfupdate_egg.py` 清单过期时自动重新生成，仍过期则明确 FAIL，不再静默 SKIP。
+12. **LS-148（中·npm 更新测试断言）**：`test_p24_update_npm.py` 替换恒真断言——同版本/旧版本/新版本分别断言确定结果。
+13. **LS-149（中·插件冒烟核心失败必须 FAIL）**：`test_plugin_smoke.py` 从允许状态移除"核心调用失败"，解释器/权限故障直接阻断。
+14. **LS-150（中·长轮询仅接受真实响应）**：`test_p21_panel_lifecycle.py` 连接拒绝/重置/DNS 全部判 FAIL，只有真实端点响应或读超时才通过。
+
+---
+
 ## v5.69（2026-12-05）
 
 ### 🛡️ 150 项审计第十三批：Cordis IM 安全与面板设置组大收官

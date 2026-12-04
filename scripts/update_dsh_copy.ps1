@@ -26,11 +26,19 @@ $src = Split-Path -Parent $PSScriptRoot          # 仓库根目录（本脚本�
 $profilesRoot = Join-Path $env:USERPROFILE ".dsh\profiles"
 
 function Get-CopyVersion($dir) {
+    # LS-139（v5.70）：坏 package.json 必须失败而非返回 "?"！
+    # 旧实现 catch 一切返回 "?"——解析错误被当成"没版本"，脚本继续跑、最终报成功，
+    # 但副本里的 package.json 已经损坏，DSH 加载必崩。
     try {
         $pkg = Get-Content -LiteralPath (Join-Path $dir "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-        return [string]$pkg.version
+        $v = [string]$pkg.version
+        if (-not $v) { throw "package.json 无 version 字段" }
+        return $v
     } catch {
-        return "?"
+        if (-not (Test-Path -LiteralPath (Join-Path $dir "package.json"))) {
+            return ""
+        }
+        throw "目标副本 package.json 解析失败（副本已损坏，拒绝在其上继续操作）：$($_.Exception.Message)"
     }
 }
 
@@ -70,11 +78,27 @@ if ($files.Count -eq 0) {
 }
 
 # 3) 逐文件复制（不删除目标里多出来的旧文件，避免误删用户自装的东西）
+# LS-140（v5.70）：PowerShell 热同步具备事务与回滚！
+# 旧实现直接 Copy-Item 覆盖——中途失败留下"一半新一半旧"的混合副本。
+# 现在：先整目录备份，失败时整体回滚，绝不留混合树。
 $hadFailure = $false
 foreach ($dst in $targets) {
     $before = Get-CopyVersion $dst
+    if (-not $before) {
+        Write-Host ("[跳过] {0}：副本尚未安装（package.json 不存在）" -f $dst) -ForegroundColor Yellow
+        continue
+    }
     $copied = 0
     $failed = @()
+    # —— 备份目标（事务回滚的退路）——
+    $backup = "$dst.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+    try {
+        Copy-Item -LiteralPath $dst -Destination $backup -Recurse -Force
+    } catch {
+        Write-Host ("[错误] 无法备份目标副本 {0}，拒绝在其上继续复制：{1}" -f $dst, $_.Exception.Message) -ForegroundColor Red
+        exit 1
+    }
+    $allOk = $true
     foreach ($rel in $files) {
         $relWin = $rel -replace '/', '\'
         $s = Join-Path $src $relWin
@@ -89,16 +113,28 @@ foreach ($dst in $targets) {
             $copied++
         } catch {
             $failed += ("{0} —— {1}" -f $rel, $_.Exception.Message)
+            $allOk = $false
         }
     }
-    $after = Get-CopyVersion $dst
-    Write-Host ("[同步] {0}" -f $dst)
-    Write-Host ("       版本 {0} -> {1}，复制 {2}/{3} 个文件" -f $before, $after, $copied, $files.Count) -ForegroundColor Green
-    if ($failed.Count -gt 0) {
+    if (-not $allOk) {
+        # LS-140：回滚——删除部分更新的副本，从备份恢复原状
+        Write-Host ("[回滚] {0}：复制失败，恢复备份状态" -f $dst) -ForegroundColor Yellow
+        try {
+            Remove-Item -LiteralPath $dst -Recurse -Force
+            Rename-Item -LiteralPath $backup -NewName (Split-Path -Leaf $dst)
+        } catch {
+            Write-Host ("[严重] 回滚失败！副本 {0} 处于混合状态，请手动从备份 {1} 恢复" -f $dst, $backup) -ForegroundColor Red
+        }
         $hadFailure = $true
         Write-Host ("       失败 {0} 个（多半是 DSH 正在占用文件，完全退出 DSH 后重跑）：" -f $failed.Count) -ForegroundColor Yellow
         $failed | Select-Object -First 5 | ForEach-Object { Write-Host ("         - {0}" -f $_) -ForegroundColor Yellow }
+        continue
     }
+    # 成功：清理备份
+    try { Remove-Item -LiteralPath $backup -Recurse -Force } catch {}
+    $after = Get-CopyVersion $dst
+    Write-Host ("[同步] {0}" -f $dst)
+    Write-Host ("       版本 {0} -> {1}，复制 {2}/{3} 个文件" -f $before, $after, $copied, $files.Count) -ForegroundColor Green
 }
 
 if ($hadFailure) { exit 1 }
