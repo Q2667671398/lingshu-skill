@@ -1646,19 +1646,21 @@ def _api_persona_self_model(self, path, data):
         if not text:
             self._json({"ok": False, "error": "缺少 text"}, 400)
             return
-        p = brain.load_persona()
-        sm = p.get("self_model") or {}
-        bucket = sm.get(kind)
-        if not isinstance(bucket, list):
-            self._json({"ok": False, "error": f"未知桶：{kind}"}, 400)
-            return
-        before = len(bucket)
-        sm[kind] = [x for x in bucket
-                    if str(x.get("text") if isinstance(x, dict) else x, "").strip() != text]
-        if len(sm[kind]) == before:
-            self._json({"ok": False, "error": "没找到要删的条目"}, 404)
-            return
-        brain.save_persona(p)
+        # LS-088（v5.67）：在锁内重读、修改、保存——与新增或编辑并发时不会丢失更新
+        with brain._locked(brain.HOME / "persona.json"):
+            p = brain.load_persona()
+            sm = p.get("self_model") or {}
+            bucket = sm.get(kind)
+            if not isinstance(bucket, list):
+                self._json({"ok": False, "error": f"未知桶：{kind}"}, 400)
+                return
+            before = len(bucket)
+            sm[kind] = [x for x in bucket
+                        if str(x.get("text") if isinstance(x, dict) else x, "").strip() != text]
+            if len(sm[kind]) == before:
+                self._json({"ok": False, "error": "没找到要删的条目"}, 404)
+                return
+            brain.save_persona(p)
         self._json({"ok": True, "removed": True, "self_model": brain.self_model_get()})
         return
     self._json({"ok": False, "error": f"未知 action: {act}（add/remove）"}, 400)
@@ -3163,6 +3165,7 @@ def _ollama_pull_model() -> bool:
 
 def _ollama_install_async() -> None:
     """后台安装流水线：解压 → 起 serve → 拉模型 → 写 embed 配置 → done。"""
+    global _OLLAMA_INSTALL_RUNNING
     try:
         zip_path = _ollama_zip_path()
         if not zip_path.is_file():
@@ -3188,6 +3191,10 @@ def _ollama_install_async() -> None:
         _ollama_state_write("done", percent=100, detail="语义召回已就绪")
     except Exception as exc:
         _ollama_state_write("error", detail=f"安装失败：{exc}")
+    finally:
+        # LS-081: 安装完成或异常后释放在飞锁
+        _OLLAMA_INSTALL_RUNNING = False
+        _OLLAMA_INSTALL_FLYING.release()
 
 
 def _api_ollama_status(self, path, data):
@@ -3214,15 +3221,27 @@ def _api_ollama_download(self, path, data):
         self._json({"ok": False, "error": "下载任务启动失败，详情见运行日志"}, 500)
 
 
+# LS-081（v5.67）：Ollama install 在飞任务保护——重复请求复用状态或返回 409
+_OLLAMA_INSTALL_FLYING = threading.Lock()
+_OLLAMA_INSTALL_RUNNING = False
+
 def _api_ollama_install(self, path, data):
+    global _OLLAMA_INSTALL_RUNNING
     try:
         if not _ollama_zip_path().is_file() and _ollama_exe() is None:
             self._json({"ok": False, "error": "尚未下载 Ollama，请先点「下载安装」"}, 400)
             return
+        # LS-081（v5.67）：检查是否已有安装任务在飞，防止多线程写同一安装目录
+        if not _OLLAMA_INSTALL_FLYING.acquire(blocking=False):
+            self._json({"ok": False, "error": "安装任务已在进行中，请等待完成"}, 409)
+            return
+        _OLLAMA_INSTALL_RUNNING = True
         threading.Thread(target=_ollama_install_async,
                          name="ollama-install", daemon=True).start()
         self._json({"ok": True, "stage": "extracting"})
     except Exception as exc:
+        _OLLAMA_INSTALL_RUNNING = False
+        _OLLAMA_INSTALL_FLYING.release()
         self._log_write_failure("ollama install", exc, 500)
         self._json({"ok": False, "error": "安装任务启动失败，详情见运行日志"}, 500)
 

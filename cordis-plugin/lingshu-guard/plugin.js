@@ -137,7 +137,12 @@ function resolveGuardConfig(hostConfig) {
     return fileGuard[key]
   }
   const enabled = pick('enabled') === undefined ? DEFAULT_GUARD.enabled : pick('enabled') !== false
-  const shadow = pick('shadow') === undefined ? DEFAULT_GUARD.shadow : pick('shadow') !== false
+  // LS-092（v5.67）：严格解析 shadow 布尔配置——拒绝或规范 `"false"`、0 等脏值！
+  // 旧实现 `pick('shadow') !== false` 把 `"false"` 字符串（truthy）当作 true（观察模式），
+  // 用户显式写 `shadow: "false"` 想关闭观察模式却得到相反结果，敏感命令全被放行。
+  // 现在严格类型校验：只接受真正的 boolean，脏值（字符串/数字）回退为 false（安全侧）。
+  const rawShadow = pick('shadow')
+  const shadow = (typeof rawShadow === 'boolean') ? rawShadow : false
   // owners：guard 段没配/为空时回退同文件顶层 owners（CLI 用的那份名单）。
   let owners = stringList(pick('owners'))
   if (!owners.length) owners = stringList(file?.owners)

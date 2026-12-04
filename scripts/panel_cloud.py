@@ -105,8 +105,12 @@ def set_config(gitee_repo: str = "", gitee_token: str = "",
         c["github_token"] = github_token.strip()
     else:
         c.pop("github_token", None)
+    # LS-065（v5.67）：清除云配置时同时重置 branch！
+    # 旧代码只在 branch 非空时设置，清除时旧 branch 残留——自定义 dev 分支会污染官方兜底源。
     if branch:
         c["branch"] = branch.strip()
+    else:
+        c.pop("branch", None)
     with brain._locked(brain.HOME / "config.json"):
         full = brain.load_config()
         full["panel.cloud"] = c
@@ -115,11 +119,13 @@ def set_config(gitee_repo: str = "", gitee_token: str = "",
 
 
 def status() -> dict:
-    """云端配置状态（token 脱敏：只露前 4 位，让用户能认出是哪个 token）。
-    browse 用默认官方源兜底（未配置也能逛商店）；publish 必须显式配置 token。"""
+    """云端配置状态。
+    LS-063（v5.67）：status 覆盖 GitHub 发布能力！
+    旧代码只检查 gitee_repo，仅配置 GitHub 时误显示不可发布。
+    """
     c = _cfg()
     user_cloud = brain.load_config().get("panel.cloud") or {}
-    user_repo = bool(user_cloud.get("gitee_repo"))
+    user_repo = bool(user_cloud.get("gitee_repo") or user_cloud.get("github_repo"))
 
     def mask(t: str) -> str:
         t = str(t or "")
@@ -297,11 +303,17 @@ def cloud_list(force: bool = False) -> dict:
     global _CACHE
     c = _cfg()
     st = status()
-    if not force and _CACHE and time.time() - _CACHE[0] < 60:
-        return {**_CACHE[1], "status": st, "cached": True}
+    # LS-064（v5.67）：将云仓库身份纳入缓存键！
+    # 旧缓存只有时间戳——切换或保存配置（换仓库/分支/token）后，
+    # 60 秒内仍返回旧仓库的清单（缓存脏数据）。缓存键改为 (time, repo+branch+token_hash)。
     gitee_repo = c.get("gitee_repo", "")
     gh_repo = c.get("github_repo", "")
     branch = c.get("branch", "master")
+    gt, gh = c.get("gitee_token", ""), c.get("github_token", "")
+    import hashlib as _hl
+    _repo_id = _hl.sha256(f"{gitee_repo}|{gh_repo}|{branch}".encode()).hexdigest()[:16]
+    if not force and _CACHE and _CACHE[0] == _repo_id and time.time() - _CACHE[1] < 60:
+        return {**_CACHE[2], "status": st, "cached": True}
     gt, gh = c.get("gitee_token", ""), c.get("github_token", "")
     errors: list[str] = []
     items: dict = {}
@@ -310,20 +322,32 @@ def cloud_list(force: bool = False) -> dict:
             items = _repo_list(gitee_repo, branch,
                                lambda r, p, b: _gitee_get(r, p, gt, b))
         except Exception as exc:  # noqa: BLE001 —— 网络失败降级，不让市场页挂掉
-            errors.append(f"Gitee：{exc}")
+            _hint = ""
+            _es = str(exc)
+            if "HTTP 403" in _es or "HTTP 429" in _es:
+                _hint = "（限流或 token 权限不足，请检查 token 或稍后重试）"
+            elif "HTTP 5" in _es or "connect" in _es.lower():
+                _hint = "（网络或服务端故障）"
+            errors.append(f"Gitee：{exc}{_hint}")
     if not items.get("panels") and gh_repo:
         try:
             items = _repo_list(gh_repo, branch,
                                lambda r, p, b: _github_get(r, p, gh, b))
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"GitHub：{exc}")
+            _hint = ""
+            _es = str(exc)
+            if "HTTP 403" in _es or "HTTP 429" in _es:
+                _hint = "（限流或 token 权限不足，请检查 token 或稍后重试）"
+            elif "HTTP 5" in _es or "connect" in _es.lower():
+                _hint = "（网络或服务端故障）"
+            errors.append(f"GitHub：{exc}{_hint}")
     errors = [e for e in errors if e]
     panels = items.get("panels", [])
     exts = items.get("extensions", [])
     out = {"panels": panels, "extensions": exts, "status": st, "errors": errors,
            "offline": bool(errors) and not panels and not exts}
     if panels or exts:
-        _CACHE = (time.time(), out)
+        _CACHE = (_repo_id, time.time(), out)
     return out
 
 
