@@ -42,7 +42,13 @@ def _dialogue_load_offsets() -> dict:
 
 
 def _dialogue_decode(blob: bytes, source: str) -> str:
-    """BOM → UTF-8 严格解码 → GB18030 回退；实际编码留日志，不乱码静默入库。"""
+    """BOM → UTF-8 严格解码 → GB18030 回退；实际编码留日志，不乱码静默入库。
+
+    LS-037（v5.66）：UTF-16 分块按字符边界处理！
+    UTF-16 用 2 字节编码一个字符。如果分块大小不是偶数，
+    切割点可能落在代理对中间导致 decode 报错或产出乱码。
+    修复：对 UTF-16 编码，先检查 blob 长度是否为偶数；如果不是，截掉最后一个字节。
+    """
     if not blob:
         return ""
     encoding = "utf-8"
@@ -50,6 +56,10 @@ def _dialogue_decode(blob: bytes, source: str) -> str:
         encoding = "utf-8-sig"
     elif blob.startswith((b"\xff\xfe", b"\xfe\xff")):
         encoding = "utf-16"
+        if len(blob) % 2 != 0:
+            blob = blob[:-1]
+            core.log_event("dialogue", f"{source}: UTF-16 长度为奇数，截掉尾部 1 字节",
+                           level="info")
     else:
         try:
             return blob.decode("utf-8")
@@ -58,6 +68,8 @@ def _dialogue_decode(blob: bytes, source: str) -> str:
     try:
         text = blob.decode(encoding)
     except UnicodeDecodeError:
+        if encoding == "utf-16" and len(blob) % 2 != 0:
+            blob = blob[:-1]
         text = blob.decode(encoding, errors="replace")
     core.log_event("dialogue", f"对话摄取解码（{source}）：{encoding}", level="info")
     return text
@@ -107,13 +119,19 @@ def _dialogue_turns_from_text(text: str, ext: str) -> list:
 
 
 def _dialogue_chunks(turns: list, max_chars: int = 700) -> list:
-    """相邻轮次拼成块（用户/我 前缀）；块满就切，一块 = 一条 episode 记忆。"""
+    """相邻轮次拼成块；块满就切。LS-052（v5.66）：单轮超长对话也必须执行切分！"""
     chunks, buf, size = [], [], 0
     for role, text in turns:
         if len(text) < 2:
             continue
         prefix = "用户: " if role == "user" else ("我: " if role == "ai" else "")
         piece = prefix + text
+        while len(piece) > max_chars:
+            if buf:
+                chunks.append("\n".join(buf))
+                buf, size = [], 0
+            chunks.append(piece[:max_chars])
+            piece = piece[max_chars:]
         if buf and size + len(piece) > max_chars:
             chunks.append("\n".join(buf))
             buf, size = [], 0
@@ -252,8 +270,13 @@ def ingest_dialogues(paths=None, limit: int | None = None, dry_run: bool = False
             try:
                 core.atomic_json(_dialogue_offsets_path(), offsets)
             except Exception as exc:
-                core.log_event("dialogue", f"对话摄取偏移保存失败：{exc}", level="warn")
-    return {"ok": True, "enabled": True, "files": len(files), "scanned": len(files),
+                # LS-042（v5.66）：偏移写失败必须显式报告！
+                core.log_event("dialogue",
+                               f"对话摄取偏移保存失败：{exc}（下次重试仍会处理同一批文件，"
+                               "内容哈希幂等保证不重复入库）", level="error")
+                result["offset_saved"] = False
+    result = {"ok": True, "enabled": True, "files": len(files), "scanned": len(files),
             "imported": imported, "skipped": skipped, "chars": chars,
-            "dry_run": dry_run, "sources": sources}
+            "dry_run": dry_run, "sources": sources, "offset_saved": True}
+    return result
 

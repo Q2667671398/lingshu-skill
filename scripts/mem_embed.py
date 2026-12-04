@@ -177,7 +177,13 @@ def embed_texts(texts: list) -> list | None:
             vec = data.get("embedding")
             if not isinstance(vec, list) or not vec:
                 return None
-            out.append([float(x) for x in vec])
+            # LS-043（v5.66）：逐元素执行有限数校验！NaN/Infinity 绝不能写入记忆或参与排序
+            import math as _math
+            _fvec = [float(x) for x in vec]
+            if not all(_math.isfinite(x) for x in _fvec):
+                core.log_event("embed", "embedding 返回了 NaN/Infinity 向量，已拒绝", level="warn")
+                return None
+            out.append(_fvec)
         core._EMBED_DOWN_UNTIL = 0.0
         _save_down_until(0)
         return out

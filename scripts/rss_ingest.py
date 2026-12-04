@@ -48,14 +48,18 @@ def load_seen() -> list:
         return []
 
 
-def save_seen(items: list) -> None:
+def save_seen(items: list) -> bool:
+    """LS-045（v5.66）：save_seen 失败返回 False，让调用方知道 seen 持久化失败！"""
     try:
         if getattr(core, "READONLY", False):
-            return
+            return True   # 只读跳过不算失败
         with core._locked(core.HOME / SEEN):
             core.atomic_json(_seen_path(), items[-MAX_KEEP_SEEN:])
-    except Exception:
-        pass
+        return True
+    except Exception as exc:
+        import core as _core
+        _core.log_event("rss", f"seen 持久化失败：{exc}（下轮可能重复摄入）", level="error")
+        return False
 
 
 def _text(el) -> str:
@@ -146,15 +150,17 @@ def ingest(files=None, urls=None, limit: int = DEFAULT_LIMIT, dry_run: bool = Fa
         raws.append(b)
         stats["sources"] += 1
 
+    # LS-044/053（v5.66）：同批 link 去重 + 按成功摄入数计算 limit
+    batch_seen = set()   # 本批已处理的 key（跨文件去重）
     for raw in raws:
         items = parse_feed(raw)
         stats["parsed"] += len(items)
         for it in items:
-            if stats["new"] >= max(1, int(limit)):
-                break
+            if stats["ingested"] >= max(1, int(limit)):
+                break  # LS-053: 按成功摄入数计算 limit（首条失败不阻止后续健康条目）
             k = _key(it)
-            if k in seen_set:
-                continue
+            if k in seen_set or k in batch_seen:
+                continue  # LS-044: 同批同 link 只写一条
             stats["new"] += 1
             if dry_run:
                 continue
@@ -166,10 +172,13 @@ def ingest(files=None, urls=None, limit: int = DEFAULT_LIMIT, dry_run: bool = Fa
                                 tags=["rss"], source=(it.get("link") or "rss")[:200])
                 stats["ingested"] += 1
                 seen.append(k)
+                batch_seen.add(k)
             except Exception as e:  # noqa: BLE001
                 stats["errors"].append(f"{title}: {e}")
     if not dry_run and seen:
-        save_seen(seen)
+        save_ok = save_seen(seen)
+        if not save_ok:
+            stats["errors"].append("seen 持久化失败（下轮可能重复摄入）")
     return stats
 
 
