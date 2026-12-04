@@ -139,10 +139,9 @@ def _open_backup_zip(zp: Path, password: str | None):
     return zipfile.ZipFile(zp)
 
 
-def _latest_valid_backup(bad_path: Path) -> Path | None:
-    """v3.02 #6：坏包回退——在坏包同目录找最近一份 testzip 通过的备份。
-
-    找不到/校验失败返回 None（只有这一个搜索结果，不做任何自动恢复决策）。
+def _latest_valid_backup(bad_path: Path, password: str | None = None) -> Path | None:
+    """v3.02 #6 & LS-025（v5.60）：坏包回退——在坏包同目录找最近一份 testzip 通过的备份。
+    支持将当前 password 传入，当损坏的新包出现时，能够正确解开并校验历史加密备份包（.zip.enc）。
     """
     try:
         cands = sorted(bad_path.parent.glob("brain-memory_*.zip*"),
@@ -155,7 +154,7 @@ def _latest_valid_backup(bad_path: Path) -> Path | None:
         if not p.is_file():
             continue
         try:
-            with _open_backup_zip(p, None) as zf:
+            with _open_backup_zip(p, password) as zf:
                 if zf.testzip() is None:
                     return p
         except Exception:
@@ -362,6 +361,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     无口令备份是明文 zip（含全部记忆原文），交互环境下需显式确认；
     restore 前的自动备份、--yes / 非交互脚本传 assume_yes=True 跳过确认。
     """
+    # LS-002（v5.60）：给备份补上 HOME 安全护栏！
+    # 严禁将盘符根、用户主目录、桌面/文档等危险目标当作 HOME 进行打包遍历。
+    try:
+        safety.assert_safe_home(HOME, action="备份")
+    except (ValueError, safety.UnsafeHomeError) as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
     if not HOME.exists():
         print(f"[错误] 记忆库还不存在：{HOME}（先运行 init）", file=sys.stderr)
         return 1
@@ -425,8 +431,9 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                     continue
                 if f == zip_path:
                     continue  # 别把正在写的备份包自己打包进去（--out 指向记忆库自身时会踩到）
-                if "backups" in f.parts and f.suffix == ".zip":
-                    continue  # 别把上一次的备份打包进去
+                # LS-013（v5.50）：阻止备份递归包含旧 .zip 及加密 .zip.enc 包！
+                if "backups" in f.parts and (f.name.endswith(".zip") or f.name.endswith(".zip.enc")):
+                    continue
                 if _is_sensitive_file(f):
                     skipped += 1
                     continue  # 密钥/凭据不进备份包
@@ -448,10 +455,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                         zf.write(f, rel)
                     n += 1
                 except OSError as exc:
+                    # LS-015（v5.60）：严谨区分并发临时文件消失（FileNotFoundError）与严重读取故障（Permission/IOError）！
+                    # 如果是核心关键文件（cortex/hippo/persona/config）读取故障，必须抛出异常导致备份失败，绝不标为成功！
+                    _is_critical = any(k in rel for k in ("cortex.jsonl", "hippocampus.jsonl", "persona.json", "config.json"))
+                    if _is_critical:
+                        raise RuntimeError(f"备份核心记忆文件读取故障（已中止，不生成残缺包）：{rel} ({exc})") from exc
                     vanished += 1
-                    if vanished == 1:  # 只记第一条，避免刷屏
-                        # LOG-NOISE（v5.49）：单个 handoff/临时文件消失属正常竞态（面板保存/
-                        # cron 移动），降为 info——error 级会触发 doctor 的 log-anomalies 假警报。
+                    if vanished == 1:
                         _lv = "info" if ("handoffs" in str(rel) or ".pruned" in str(rel)) else "warn"
                         log_event("backup",
                                   f"跳过 {rel}（并发写入/移动导致读不到）：{exc}",
@@ -533,14 +543,19 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
         print("[警告] 备份抽样演练未通过：包能打开，但关键文件缺失或解析失败。"
               "建议尽快重做一份备份并人工检查。", file=sys.stderr)
     if password:
-        # 加密：zip 字节 → 口令派生密钥加密 → .zip.enc，明文 zip 不留盘
+        # LS-012（v5.60）：清理加密备份失败后的明文 ZIP！
+        # 若加密过程抛出异常，明文 zip 绝不能遗留盘上，必须立即清理或隔离。
         try:
             enc_path = zip_path.with_name(zip_path.name + ".enc")
             enc_path.write_bytes(_vault_encrypt(zip_path.read_bytes(), password))
-            zip_path.unlink()
+            zip_path.unlink(missing_ok=True)
             zip_path = enc_path
         except Exception as exc:
-            print(f"[错误] 备份加密失败：{exc}", file=sys.stderr)
+            try:
+                zip_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            print(f"[错误] 备份加密失败，已清理明文包：{exc}", file=sys.stderr)
             return 2
     removed = 0
     # 分层保留（GFS，P11 #72）：小时内留最近 N 个、天内每天留 1 个、周内每周留 1 个，
@@ -640,17 +655,24 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     return 0
 
 
-MAX_RESTORE_ENTRIES = 200
+MAX_RESTORE_ENTRIES = 2000  # LS-014 (v5.60): 提高到 2000 项以对齐大库正常备份条目数，防大库恢复被拒
 MAX_RESTORE_BYTES = 512 * 1024 * 1024  # 512 MB，防 zip 炸弹
 
 
 def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 exact: bool = False) -> int:
-    """从备份恢复记忆库。恢复前自动给现状打一份备份。
+    """从备份恢复记忆库。恢复前自��给现状打一份备份。
 
     默认合并语义：只覆盖 zip 内同名文件，备份之后新增的文件保留。
     exact=True 时先清空受管目录（backups/ 除外）再解包，真正回到备份时点。
     """
+    # LS-002（v5.60）：给恢复补上 HOME 安全护栏！
+    # 严防 restore 向用户根目录、系统目录解压覆盖甚至在 exact 下清空整个盘符。
+    try:
+        safety.assert_safe_home(HOME, action="恢复")
+    except (ValueError, safety.UnsafeHomeError) as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
     zp = Path(zip_path).expanduser()
     if not zp.exists():
         print(f"[错误] 找不到备份文件：{zp}", file=sys.stderr)
@@ -669,7 +691,7 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
             print(f"[错误] {exc}", file=sys.stderr)
     if bad:
         # v3.02 #6：坏包自动回退——尝试列表里最近一份通过校验的旧备份
-        prev = _latest_valid_backup(zp)
+        prev = _latest_valid_backup(zp, password)
         if prev:
             print(f"[错误] {zp.name} 是坏包，且发现上一份完好备份：{prev}",
                   file=sys.stderr)
