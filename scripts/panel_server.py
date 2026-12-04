@@ -1148,10 +1148,12 @@ class Handler(BaseHTTPRequestHandler):
                         "stage": st, "health": st.get("health")})
             return
         if path == "/api/doctor/summary":
-            # OPS-02: 运行 doctor 并返回按级别分类的摘要（P0/P1 判据）
+            # OPS-02 & LS-082 (v5.63): 运行 doctor 并返回按级别分类的摘要（P0/P1 判据）
+            # 修复 NameError: name 'SCRIPTS' is not defined —— SCRIPTS 未在该函数或全局定义
             try:
                 import subprocess, sys as _sys
-                proc = subprocess.run([_sys.executable, str(SCRIPTS / "brain.py"), "doctor", "--json"],
+                scripts_dir = Path(__file__).resolve().parent
+                proc = subprocess.run([_sys.executable, str(scripts_dir / "brain.py"), "doctor", "--json"],
                                       capture_output=True, text=True, encoding="utf-8", timeout=30)
                 data = json.loads(proc.stdout) if proc.stdout else {}
             except Exception as exc:
@@ -1199,10 +1201,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"items": panel_settings.all_items()})
             return
         if path == "/api/extensions/ollama/status":
-            # Ollama 扩展状态：安装/服务/模型/配置 + 下载安装进度（轮询用）
-            # 顺带触发一次自动探测接管（后台线程、幂等、失败静默）：
-            # 本机已有 Ollama 在跑 → 无感接入 + 自动拉模型，用户无感知
-            _ollama_auto_probe_async()
+            # Ollama 扩展状态：只读返回安装/服务/模型/配置 + 进度
+            # LS-079 (v5.63): 消除 GET 请求的写副作用！
+            # 旧代码在 GET 中调用 _ollama_auto_probe_async()，后台会自动下载模型并写 config.json，
+            # 违反 HTTP GET 无副作用的规范。自动探测接管改由 POST /api/extensions/ollama/probe 显式触发。
             self._json(ollama_status())
             return
         if path == "/api/panels/market":
@@ -1490,10 +1492,21 @@ def _api_persona_update(self, path, data):
 
 
 def _api_data_backup(self, path, data):
-    """立即备份。keep 可调（默认 20，与 CLI 一致）。"""
+    """立即备份。保留 keep=0 的不修剪语义（LS-073）。"""
     import panel_data
+    # LS-073 (v5.63): 保留手动备份 keep=0 的不修剪语义！
+    # 旧代码 _to_int(data.get("keep"), 20) or 20 会把显式的 0 当作假值再次兜底成 20，
+    # 破坏了 panel_data.make_backup(keep=0) "不修剪" 的明确语义。
+    raw_k = data.get("keep")
+    if raw_k is not None:
+        try:
+            keep_val = int(raw_k)
+        except (ValueError, TypeError):
+            keep_val = 20
+    else:
+        keep_val = 20
     try:
-        r = panel_data.make_backup(keep=_to_int(data.get("keep"), 20) or 20)
+        r = panel_data.make_backup(keep=keep_val)
     except PermissionError as exc:
         self._json({"error": str(exc)}, 403)
         return
@@ -1845,6 +1858,10 @@ def _api_daily(self, path, data):
 
 
 def _api_skill_self_review(self, path, data):
+    # LS-078 (v5.63): 只读模式下禁止通过 self-review 写入历史！
+    if brain.READONLY:
+        self._json({"error": "数据目录当前只读，无法执行 self-review 写历史"}, 403)
+        return
     # P2-4：自审也记一笔（成长阶段要用"self-review 次数"）
     try:
         growth.record_doctor_run(0, 0, 0, kind="self-review")
@@ -2165,9 +2182,12 @@ def _api_skill(self, path, data):
             except KeyError as exc:
                 self._json({"error": f"{_src_pref} 下载源不可用：{exc}"}, 502)
                 return
+        # LS-086 & LS-087 (v5.63): 统一风险确认字段（兼容 accept_risk、accepted_risk 与 yes）
+        # 并统一技能安装结果包装字段：返回 {"ok": True, "result": res, "skill": res} 双键对齐前端契约
+        risk_ok = bool(data.get("accept_risk") or data.get("accepted_risk") or data.get("yes"))
         res = growth.install_skill(_name, force=bool(data.get("force")), from_dir=_from,
-                                   accept_risk=bool(data.get("accept_risk")))
-        self._json({"ok": True, "skill": res, "workspace": workspace()})
+                                   accept_risk=risk_ok)
+        self._json({"ok": True, "result": res, "skill": res, "workspace": workspace()})
     elif act == "uninstall":
         res = growth.uninstall_skill(data.get("name", ""), managed_only=True)
         self._json({"ok": True, "skill": res, "workspace": workspace()})
