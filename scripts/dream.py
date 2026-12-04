@@ -787,6 +787,30 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                     keep_old = True
                     log_event("dream", f"已有未整理的梦（task_id={old['task_id']}，"
                               f"{age / 3600:.1f}h 前触发），本次不重复生成新任务", level="warn")
+                    # LS-030（v5.71）：避免旧 pending 导致新簇永久丢失！
+                    # 沿用旧任务时 new_pending 不写盘——本次新提取的簇原本会静默消失。
+                    # 现在把新簇**合并进旧 pending 的 clusters**：task_id 保持不变
+                    # （AI 拿到的 apply_schema 不失效），新碎片纳入同一场整理。
+                    if clusters:
+                        try:
+                            _old_clusters = old.get("clusters") or []
+                            _merged = _old_clusters + list(clusters)
+                            old["clusters"] = _merged
+                            # report 里的簇计数只属于本场，供日志观察合并规模
+                            old.setdefault("report", {})
+                            atomic_json(HOME / "dreams" / "pending.json", old)
+                            log_event("dream",
+                                      f"新簇已并入未整理任务（+{len(clusters)} 组，"
+                                      f"合并后 {len(_merged)} 组）", level="info")
+                        except Exception as _mg:
+                            log_event("dream", f"新簇并入 pending 失败（新簇暂存 orphaned）：{_mg}",
+                                      level="warn")
+                            try:
+                                atomic_json(HOME / "dreams" / f"orphaned_{task_id}_newclusters.json",
+                                            {"task_id": task_id, "clusters": clusters,
+                                             "created": now})
+                            except Exception:
+                                pass
                 else:
                     orphan_path = HOME / "dreams" / f"orphaned_{old['task_id']}.json"
                     atomic_json(orphan_path, old)
@@ -1037,9 +1061,30 @@ def apply_dream(result: dict) -> dict:
             # AI 整理出来的记忆先标"待审核"：防止做梦合并/编造的内容直接当事实沉淀。
             # 例外：机械聚合摘要（aggregate=True）只是把 N 条原文用「；」连起来的派生视图，
             # 没有可审的"新事实"，进待审只会每天占住"待审核1条"（P9 #64）。
+            # LS-032（v5.71）：禁止 aggregate 标志绕过审核！
+            # AI 结果里 aggregate 可以被任意伪造（想跳审核就标 true）。
+            # 现在必须验证正文确实是源原文的「；」机械拼接才放行——内容与
+            # source_ids 指向的原文完全一致才算机械视图��否则一律进待审。
+            _is_mechanical = False
             if item.get("aggregate"):
+                _src_ids = [x for x in (item.get("source_ids") or []) if isinstance(x, str)]
+                if _src_ids:
+                    _src_texts = []
+                    _by_id = {m.get("id"): m for m in records if isinstance(m, dict)}
+                    for _sid in _src_ids:
+                        _sm = _by_id.get(_sid)
+                        if _sm is not None and str(_sm.get("text") or "").strip():
+                            _src_texts.append(str(_sm.get("text")).strip())
+                    if _src_texts:
+                        _joined = "；".join(_src_texts)
+                        # 正文与机械拼接一致（允许首尾空白差异）才算真聚合
+                        _is_mechanical = text.strip() == _joined.strip()
+            if _is_mechanical:
                 rec["aggregate"] = True
             else:
+                if item.get("aggregate"):
+                    applied["rejected"].append(
+                        "aggregate 标志未通过机械聚合校验（正文≠源原文拼接），已改入待审")
                 rec["review"] = "pending"
                 rec["review_source"] = "dream"
             # #46 Memex 索引解引用：合并/蒸馏产物带 evidence_ids 指针（指向原始证据记忆），

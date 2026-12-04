@@ -295,6 +295,37 @@ def _ensure_utf8_stdout() -> None:
                 pass
 
 
+def test_plan_turns_skips_host_checkpoint_turns():
+    """§54：宿主 compaction 的 checkpoint 说明那段已被压过，我们的折叠计划要跳过。
+
+    LS-115（v5.71）：修复本测试的可执行性——旧实现里 sys.exit 位于
+    test 函数**之前**（__main__ 块在 312 行前），本测试直接运行时永远执行不到。
+    现在 __main__ 块在文件末尾收集全部 test_*（含本函数）；plan_turns 显式导入。
+    """
+    # plan_turns 在 scripts/app_context.py；先确保 scripts 目录在 sys.path（它依赖 core）
+    if "app_context" not in globals():
+        _scripts = str(pathlib.Path(__file__).resolve().parent.parent / "scripts")
+        if _scripts not in sys.path:
+            sys.path.insert(0, _scripts)
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "app_context", str(pathlib.Path(__file__).resolve().parent.parent
+                               / "scripts" / "app_context.py"))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        globals()["app_context"] = _mod
+    msgs = [
+        {"id": "m1", "turn": 1, "chars": 100, "has_tool_call": False, "tool_call_id": ""},
+        {"id": "m2", "turn": 2, "chars": 50, "has_tool_call": False, "tool_call_id": "",
+         "is_checkpoint": True, "source": "compact-checkpoint"},
+        {"id": "m3", "turn": 3, "chars": 80, "has_tool_call": False, "tool_call_id": ""},
+    ]
+    plan = app_context.plan_turns(msgs, completed={1, 2, 3}, max_turn=8, keep_turns=0)
+    turns = [p["turn"] for p in plan]
+    assert 2 not in turns, plan
+    assert turns == [1, 3], plan
+
+
 if __name__ == "__main__":
     _ensure_utf8_stdout()
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
@@ -308,16 +339,3 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {type(exc).__name__}: {exc}")
     print(f"{len(fns) - bad}/{len(fns)} passed")
     sys.exit(1 if bad else 0)
-
-def test_plan_turns_skips_host_checkpoint_turns():
-    """§54：宿主 compaction 的 checkpoint 说明那段已被压过，我们的折叠计划要跳过。"""
-    msgs = [
-        {"id": "m1", "turn": 1, "chars": 100, "has_tool_call": False, "tool_call_id": ""},
-        {"id": "m2", "turn": 2, "chars": 50, "has_tool_call": False, "tool_call_id": "",
-         "is_checkpoint": True, "source": "compact-checkpoint"},
-        {"id": "m3", "turn": 3, "chars": 80, "has_tool_call": False, "tool_call_id": ""},
-    ]
-    plan = plan_turns(msgs, completed={1, 2, 3}, max_turn=8, keep_turns=0)
-    turns = [p["turn"] for p in plan]
-    assert 2 not in turns, plan
-    assert turns == [1, 3], plan

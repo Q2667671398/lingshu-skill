@@ -1,5 +1,50 @@
 # 更新日志
 
+## v5.71（2026-12-05）
+
+### 🎉 150 项审计最终批：全量缺口大收官！
+
+本批一次性闭环最后 29 项待办，150 项审计**全部完成**：
+
+**记忆与人格（高危）**：
+1. **LS-001**：`safety.py` 修复 POSIX 危险路径子目录绕过——系统目录前缀分隔符跟随平台（`/` vs `\`）。
+2. **LS-019**：`memory.py` 归档召回保留缺少 id 的旧记录，按内容哈希合成稳定 id。
+3. **LS-020**：`memory.py` purge 冷静期检查 fail-closed——时间戳缺失/无效拒绝物理删除。
+4. **LS-021**：`memory.py` trash_restore 按 deleted_at 选取最新版本台账记录。
+5. **LS-023**：`memory.py` 批量 discard/delete 遵守置顶保护，跳过并回报。
+6. **LS-026**：`persona.py` 人格自愈回滚在只读模式不写盘。
+7. **LS-027**：`persona.py` 写 lastgood 前执行完整结构校验。
+8. **LS-028**：`emotion.py` 补齐独立导入依赖（mind_state/default_onboarding）。
+9. **LS-030**：`dream.py` 旧 pending 存在时合并新簇，避免新簇永久丢失。
+10. **LS-032**：`dream.py` 禁止 aggregate 标志绕过审核——正文必须等于源原文拼接。
+
+**会话与摄取**：
+11. **LS-046**：`session_rag.py` 脏时间戳单条隔离，不再回滚整批。
+12. **LS-047**：`session_rag.py` search/stats 只读连接，不自动建库建表。
+13. **LS-054**：`checkpoint.py` 同一脏工作区不重复 remember。
+14. **LS-055**：`growth_parts.py` frontmatter 开界独立成行判断。
+15. **LS-056**：`assembler.py` 钳制输出预留在 [0, budget]。
+16. **LS-057**：`session_import.py` 先设置 sys.path 再 import brain。
+
+**面板与云端**：
+17. **LS-062**：`panel_cloud.py` cloud_shot 兼容完整文件名与扩展名两种传法。
+18. **LS-067**：`panel_cloud.py` 发布读-改-写共享索引加互斥锁。
+19. **LS-068**：`panel_cloud.py` 拒绝空扩展 ZIP 安装。
+20. **LS-085**：`panel_server.py` 技能操作协议对齐（check/show/delete/root_rm 别名）。
+21. **LS-122**：`make_checksums.py` 显式发布清单优先于下划线启发式，`_conf_schema.json` 纳入校验。
+
+**Cordis 插件**：
+22. **LS-097**：cron extract 成功只清理已提交前缀，保留运行期间新增文本。
+23. **LS-098**：cron 高水位自救每档位只执行一次（先检查消费状态再跑）。
+24. **LS-105**：IM 后续工具步骤保留召回块，不提前删除。
+25. **LS-106**：IM 会话重绑定后按身份指纹替换旧提示。
+26. **LS-107**：IM capture 节流先原子占用再写回，防并发绕过间隔。
+27. **LS-108**：IM `where.exe` 探测 PATH 真实 python.exe，修复 .cmd 启动。
+28. **LS-110**：cron 水位动作 busy 时不消费档位，下轮可重试。
+29. **LS-115**：`test_app_context.py` __main__ 移到末尾，plan_turns 测试可执行。
+
+---
+
 ## v5.70（2026-12-05）
 
 ### 🏗️ 150 项审计第十四批：发布流水线与测试门禁组大收官

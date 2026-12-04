@@ -460,10 +460,18 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
             raise ValueError("没有可用的标签")
     want = set(ids)
     updated = 0
+    skipped_pinned: list = []
     with _locked(HOME / "hippocampus.jsonl"):
         records = load_all()
         for m in records:
             if m.get("id") not in want:
+                continue
+            # LS-023（v5.71）：批量操作遵守置顶保护！
+            # 单条 forget / set_memory_review(discard) / apply_dream(forget) 都
+            # 硬拒置顶记忆，但批量 discard/delete 原来不看 pinned——面板一次
+            # 全选就能把置顶记忆扫进淡忘区。现在口径统一：置顶记忆跳过并如实回报。
+            if action in ("discard", "delete") and m.get("pinned") and m.get("layer") != "dust":
+                skipped_pinned.append(m["id"])
                 continue
             if action == "confirm":
                 m["review"] = "confirmed"
@@ -507,6 +515,7 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
             # v4 #32：批量操作审计（含批量 delete/importance 等）
             audit_log("panel", f"bulk_{action}", f"{len(ids)}条", f"成功 {updated} 条")
     return {"updated": updated, "requested": len(ids), "action": action,
+            "skipped_pinned": skipped_pinned,
             "review_counts": review_counts()}
 
 
@@ -2465,9 +2474,29 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                    if not str(m.get("agent_id") or "").strip()
                    or str(m.get("agent_id")).strip() == aid]
     if include_archive:
+        # LS-019（v5.71）：保留缺少 ID 的旧归档记录！
+        # 旧实现 `if m.get("id")` 把无 id 的老归档记录整条丢弃——这些是
+        # 早期版本写入的历史，静默丢失。现在按 load_all 同款做法合成稳定
+        # 内容哈希 id（仅内存内生效，不写回 archive.jsonl）。
+        import hashlib as _hashlib
+        _raw_archive = load_archive()
+        archive = []
+        for m in _raw_archive:
+            if not isinstance(m, dict):
+                continue
+            if not m.get("id"):
+                _m = dict(m)
+                try:
+                    _seed = json.dumps({k: _m.get(k) for k in
+                                       ("text", "kind", "created", "layer", "gist")},
+                                       ensure_ascii=False, sort_keys=True, default=str)
+                    _m["id"] = "m_" + _hashlib.sha1(_seed.encode("utf-8")).hexdigest()[:12]
+                except Exception:
+                    _m["id"] = "m_archive_noid"
+                m = _m
+            if _channel_visible(m, channel, group_id, user):
+                archive.append(m)
         # LS-004（v5.58）：归档召回同样必须执行 agent_id 隔离。
-        archive = [m for m in load_archive() if m.get("id")
-                   and _channel_visible(m, channel, group_id, user)]
         if agent_id:
             aid = str(agent_id).strip()
             archive = [m for m in archive
@@ -3173,8 +3202,19 @@ def trash_restore(memory_id: str) -> dict:
         except Exception:
             keep.append(line)
             continue
-        if row.get("id") == memory_id and target is None:
-            target = row          # 取最近一条（后写覆盖前写）
+        if row.get("id") == memory_id:
+            # LS-021（v5.71）：台账恢复应选取最新版本！
+            # 同一记忆可能被删除多次（删→复存→再删），台账里有多条同 id 记录。
+            # 旧实现取文件里的第一条（可能是最旧版本），恢复回的是过期内容。
+            # 现在按 deleted_at 比较，始终保留时间戳最新的那条。
+            if (target is None
+                    or _num(row.get("deleted_at"), 0) > _num(target.get("deleted_at"), 0)):
+                # 之前选中的旧版本行要留在台账里（其他 restore 仍可能需要）
+                if target is not None:
+                    keep.append(json.dumps(target, ensure_ascii=False))
+                target = row
+            else:
+                keep.append(line)
         else:
             keep.append(line)
     if target is None:
@@ -3246,7 +3286,13 @@ def purge(memory_id: str, confirm_token: str) -> dict:
                 target = next((m for m in archive if m.get("id") == memory_id), None)
                 if not target:
                     raise ValueError(f"没有这条记忆：{memory_id}")
-                archived_at = _num(target.get("archived_at") or target.get("forgotten_at"), 0)
+                # LS-020（v5.71）：归档分支同样禁止异常时间戳绕过冷静期
+                _raw_aa = target.get("archived_at") or target.get("forgotten_at")
+                archived_at = _num(_raw_aa, -1)
+                if archived_at <= 0:
+                    raise ValueError(
+                        f"这条归档记忆的时间戳缺失或无效（archived_at={_raw_aa!r}），"
+                        f"无法确认已过 {_PURGE_COOLDOWN_DAYS} 天冷静期，拒绝物理删除。")
                 if archived_at > cutoff:
                     raise ValueError(
                         f"归档记忆需冷静满 {_PURGE_COOLDOWN_DAYS} 天后才能物理删除"
@@ -3267,7 +3313,17 @@ def purge(memory_id: str, confirm_token: str) -> dict:
             raise ValueError(
                 f"只有淡忘区（dust）的记忆才能物理删除，当前层：{target.get('layer')}。"
                 f"先 `memory forget {memory_id}` 转 dust，满 {_PURGE_COOLDOWN_DAYS} 天后再 purge。")
-        forgotten_at = _num(target.get("forgotten_at"), 0)
+        # LS-020（v5.71）：禁止异常删除时间戳绕过冷静期！
+        # 旧实现 _num(forgotten_at, 0) 把缺失/坏值当 0 —— 0 恒小于 cutoff，
+        # 冷静期检查形同虚设，脏数据记忆可直接物理删除。现在 fail-closed：
+        # 时间戳缺失或无法解析时拒绝 purge，要求先修正记录。
+        _raw_fa = target.get("forgotten_at")
+        forgotten_at = _num(_raw_fa, -1)
+        if forgotten_at <= 0:
+            raise ValueError(
+                f"这条记忆的淡忘时间戳缺失或无效（forgotten_at={_raw_fa!r}），"
+                f"无法确认已过 {_PURGE_COOLDOWN_DAYS} 天冷静期，拒绝物理删除。"
+                "请先修复该记录的时间戳或用 forget 重新淡忘。")
         if forgotten_at > cutoff:
             raise ValueError(
                 f"淡忘记忆需冷静满 {_PURGE_COOLDOWN_DAYS} 天后才能物理删除"

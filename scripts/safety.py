@@ -126,8 +126,13 @@ def dangerous_reason(home: Path | str) -> str | None:
     if _is_home_dir(r):
         return "用户主目录本体不能当记忆库（restore --exact 会清空整个用户目录）"
     low = str(r).lower().replace("/", "\\") if sys.platform == "win32" else str(r).lower()
+    # LS-001（v5.71）：修复 POSIX 危险路径子目录绕过！
+    # 旧写法在所有平台都追加 "\\" 做前缀分隔——POSIX 路径分隔符是 "/"，
+    # `/etc/passwd`、`/usr/share/x` 等子目录永远匹配不上前缀，整个系统目录树
+    # 在 Linux/macOS 上漏判。分隔符必须跟随平台。
+    _sep = "\\" if sys.platform == "win32" else "/"
     for pref in _SYSTEM_PREFIXES:
-        if low == pref or low.startswith(pref.rstrip("\\") + "\\"):
+        if low == pref or low.startswith(pref.rstrip("\\/") + _sep):
             return f"系统目录不能当记忆库：{raw}"
     # 所有用户的父目录（C:\Users 本身）
     try:

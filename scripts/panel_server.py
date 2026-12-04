@@ -2190,9 +2190,18 @@ def _api_skill(self, path, data):
         res = growth.install_skill(_name, force=bool(data.get("force")), from_dir=_from,
                                    accept_risk=risk_ok)
         self._json({"ok": True, "result": res, "skill": res, "workspace": workspace()})
-    elif act == "uninstall":
+    elif act == "uninstall" or act == "delete":
+        # LS-085（v5.71）：统一技能操作的 action 协议——delete 是前端实际发送的名字
         res = growth.uninstall_skill(data.get("name", ""), managed_only=True)
         self._json({"ok": True, "skill": res, "workspace": workspace()})
+    elif act == "check":
+        # LS-085: 自检 = 列出技能区 + 全局根目录状态（前端"自检"按钮走这条）
+        res = growth.scan_skills()
+        self._json({"ok": True, "skills": res, "workspace": workspace()})
+    elif act == "show":
+        # LS-085: show = locate（前端查看/编辑入口用它定位技能）
+        res = growth.locate_skill(data.get("name", ""), data.get("root"))
+        self._json({"ok": True, "skill": res})
     elif act == "use":
         res = growth.locate_skill(data.get("name", ""), data.get("root"))
         self._json({"ok": True, "skill": res})
@@ -2203,7 +2212,8 @@ def _api_skill(self, path, data):
     elif act == "root_add":
         res = growth.add_skill_root(data.get("path", ""))
         self._json({"ok": True, "result": res, "workspace": workspace()})
-    elif act == "root_remove":
+    elif act == "root_remove" or act == "root_rm":
+        # LS-085: root_rm 是前端实际发送的名字（与 root_remove 同义）
         res = growth.remove_skill_root(data.get("path", ""))
         self._json({"ok": True, "result": res, "workspace": workspace()})
     elif act == "scan":
