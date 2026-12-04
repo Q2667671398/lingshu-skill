@@ -7193,8 +7193,12 @@ setTimeout(() => checkUpdate(true), 1200);
     fr.id = "custom-panel-frame";
     // entry 来自面板 manifest（/api/panels 列表下发），不是写死的 index.html——
     // manifest 允许作者自定义入口文件名，写死会让这类面板 404 → 被超时兜底误回退
+    // LS-058（v5.58）：iframe 无法通过自定义 Request Headers 传递 Bearer token，
+    // 在 src 查询参数中安全附加 ?token=PANEL_TOKEN，配合后端的等价 token 鉴权通道。
+    const tokParam = (typeof PANEL_TOKEN === "string" && !PANEL_TOKEN.includes("__PANEL_TOKEN__"))
+      ? "&token=" + encodeURIComponent(PANEL_TOKEN) : "";
     fr.src = "/api/panels/file?panel=" + encodeURIComponent(pname) +
-      "&path=" + encodeURIComponent(entry || "index.html") + "&as_page=1";
+      "&path=" + encodeURIComponent(entry || "index.html") + "&as_page=1" + tokParam;
     fr.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:none;z-index:800;background:#14181e";
     fr.onerror = () => fallback(pname, "iframe 加载失败");
     document.body.appendChild(fr);

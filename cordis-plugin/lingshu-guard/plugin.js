@@ -313,7 +313,7 @@ function denyOrShadow(cfg, tool, fields, reason) {
  * 核心判定（同步）：返回 string 表示拒绝原因，undefined 表示放行。
  * 任何内部异常都 fail-closed（影子模式除外），绝不静默放行。
  */
-function checkTool(ctx, bindings, hostConfig, exec, agent) {
+function checkTool(ctx, bindings, hostConfig, exec, agent, knownImSessions = null) {
   let cfg
   try {
     cfg = resolveGuardConfig(hostConfig)
@@ -341,17 +341,19 @@ function checkTool(ctx, bindings, hostConfig, exec, agent) {
     return denyOrShadow(cfg, tool, fields, failClosedReason(tool))
   }
 
-  // v3.75：区分"真桌面会话"与"IM 会话但身份解析失败"。
+  // v3.75 & LS-091（v5.58）：区分"真桌面会话"与"IM 会话但身份解析失败"。
   // 原来 described=null 一律放行——但 describeConversationSync 暂不可用且
   // session-pre-bind 事件漏了时，IM 会话也会被当桌面会话，非 owner 可用
-  // shell/写文件/subagent 且无审计。现在：bindings 里有这个 session（事件侧
-  // 明确登记过 IM 绑定）却解析不出身份 → fail-closed；只有真正无任何绑定
-  // 痕迹的才当桌面会话放行。
+  // shell/写文件/subagent 且无审计。
+  // LS-091: 即使 bindings Map 经历了 LRU 淘汰导致其 payload 丢失，只要
+  // knownImSessions 或 bindings 记录过该 sessionId，就坚决按 fail-closed 拦截，
+  // 杜绝淘汰后漏成桌面会话直接放行高危操作。
   if (!described) {
-    if (sessionId && bindings.has(sessionId)) {
+    const isRecordedIm = sessionId && (bindings.has(sessionId) || (knownImSessions && knownImSessions.has(sessionId)))
+    if (isRecordedIm) {
       const fields = { sender: '', channel: '', group: '' }
       return denyOrShadow(cfg, tool, fields,
-        `灵枢·guard 拒绝：这是已绑定的 IM 会话，但身份解析失败（宿主只读服务不可用），`
+        `灵枢·guard 拒绝：这是已绑定的 IM 会话，但身份解析失败（宿主只读服务不可用或缓存被淘汰），`
         + `无法确认发言人，按 fail-closed 拒绝 "${tool}"。`)
     }
     return undefined
@@ -387,6 +389,13 @@ export function apply(ctx, config) {
   const hostConfig = config && typeof config === 'object' ? config : {}
   // sessionId -> dsh-im/session-pre-bind 载荷（事件侧身份缓存）
   const bindings = new Map()
+  // LS-091（v5.58）：绑定缓存淘汰后仍保持 IM 鉴权标记（Set 只存 sessionId，极轻量）。
+  // 当 bindings 达到 4096 条发生 LRU 淘汰旧条目时，旧会话的完整 payload 被移出，
+  // 但其"曾是 IM 会话"的身份标记绝不抹除！
+  // 否则当旧会话活跃重发指令时，若 describeConversationSync 刚好不可用，
+  // 旧逻辑会因 bindings.has(sessionId) 为 false 将其误判为"纯桌面会话"，
+  // 导致非 owner 免鉴权直接执行高危工具（严重鉴权绕过）。
+  const knownImSessions = new Set()
   let warned = false
   const warn = (message, error) => {
     if (warned) return
@@ -419,6 +428,10 @@ export function apply(ctx, config) {
       const sessionId = asText(payload?.sessionId)
       if (!sessionId) return
       bindings.set(sessionId, { ...payload })
+      knownImSessions.add(sessionId)
+      if (knownImSessions.size > 16384) {
+        for (const key of [...knownImSessions.values()].slice(0, 4096)) knownImSessions.delete(key)
+      }
       if (bindings.size > 4096) {
         for (const key of [...bindings.keys()].slice(0, 1024)) bindings.delete(key)
       }
@@ -427,11 +440,14 @@ export function apply(ctx, config) {
   ctx.on('dsh-im/session-unbind', (payload) => {
     try {
       const sessionId = asText(payload?.sessionId)
-      if (sessionId) bindings.delete(sessionId)
+      if (sessionId) {
+        bindings.delete(sessionId)
+        knownImSessions.delete(sessionId)
+      }
     } catch { /* 坏载荷忽略 */ }
   })
 
-  const check = (exec, agent) => checkTool(ctx, bindings, hostConfig, exec, agent)
+  const check = (exec, agent) => checkTool(ctx, bindings, hostConfig, exec, agent, knownImSessions)
 
   /**
    * 给一个 agent 注册守卫。注册在 agent.ctx 上，作用域随 agent 销毁自动释放：

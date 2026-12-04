@@ -1,5 +1,19 @@
 # 更新日志
 
+## v5.58（2026-12-04）
+
+### 🔐 150 项审计第二批：隐私与鉴权组（高优先级）闭环修复
+
+对照 `灵枢项目-150项问题待办.md` 完成针对性修复与自动化回归覆盖：
+
+1. **LS-003（高·跨群画像泄露）**：`cli.py` 严格收敛第三人查询画像权限——第三人即便获得目标在 G1 群的授权，也仅展示 G1 本群记忆，严格���断其在 G2、G3 群及私聊历史向外泄露。
+2. **LS-004（高·Agent 隔离）**：`memory.py` 补齐归档召回（archive）的 `agent_id` 物理隔离，确保 Agent A 绝不能读取 Agent B 的归档记忆。新增回归单测验证。
+3. **LS-005（高·证据解引用泄露）**：`memory.py` 的 `dereference` 解引用链路全面继承当前 channel、group_id 及 target_user/asker/_consented 隐私约束，防止攻击者通过生成公开摘要侧信道窃取被隔离的私聊敏感证据原文。新增回归单测验证。
+4. **LS-058 / LS-059 / LS-060（高·自定义面板安全）**：`panel_server.py` 与 `panels.js` 全面升级——放宽 CSP 为 `frame-ancestors 'self'` 支持合法同源 iframe 嵌入；为 `/api/panels/file` 增加安全 URL query token 鉴权；向第三方面板 HTML 自动注入专属「当日派生 token」，解决第三方面板未替换占位符导致的 403 瘫痪。
+5. **LS-091（高·IM 鉴权越权绕过）**：`cordis-plugin/lingshu-guard/plugin.js` 引入超轻量 `knownImSessions` 集合持久维护 IM 会话标记，彻底阻断 bindings 在并发 4096 条发生 LRU 淘汰后误将 IM 会话降级为桌面会话从而放行非 owner 高危操作的严重越权漏洞。新增回归单测验证。
+
+---
+
 ## v5.57（2026-12-04）
 
 ### 🚨 150 项审计首批：全部 6 项「严重」级缺陷闭环修复

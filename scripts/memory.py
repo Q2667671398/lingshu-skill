@@ -2276,25 +2276,36 @@ def fetch(memory_id: str, include_archive: bool = True) -> dict:
     return {"ok": True, "memory": rec, "reason": ""}
 
 
-def dereference(memory_id: str) -> list:
+def dereference(memory_id: str,
+                channel: str | None = None, group_id: str | None = None,
+                user: str | None = None,
+                target_user: str | None = None, asker: str | None = None) -> list:
     """#46 Memex 解引用：按 id 取一份摘要/蒸馏产物的证据原文。
 
-    返回 evidence_ids 指向的记忆（含被 supersede 的旧说法——那是"当时的原文"，
-    正是解引用最想拿回的证据；recall 默认跳过被取代者，这里显式放行）。
-    没有指针或证据已被物理清理时返回空列表，调用方按"无证据"降级。
+    LS-005（v5.58）：解引用时必须继承隐私与通道隔离约束！
+    公开/聚合摘要虽然可能在当前群可见，但它底层的 raw evidence 原文可能来自：
+    1) 其他群的私聊/秘密发言（channel/group_id 隔离）
+    2) 其他用户未授权披露给当前 asker 的私密记忆（隐私保护 target_user/asker/_consented）
+    若不继承隐私约束，攻击者只需生成一条可见的聚合摘要，就能通过 dereference
+    非法带出被隔离证据的全文（侧信道越权泄露）。
     """
-    # 唯一前缀解析（与 memory.fetch 共用 _resolve_id，避免两套实现漂移）
     rec, _amb = _resolve_id(memory_id, load_all())
     if rec is None:
         rec, _amb2 = _resolve_id(memory_id, load_archive())
         _amb = _amb or _amb2
     if rec is None:
         return []
+
+    if target_user and asker and str(asker) != str(target_user).strip():
+        if not _consented(target_user, group_id):
+            return []
+
     ev_ids = [str(x) for x in (rec.get("evidence_ids") or rec.get("source_ids") or [])
               if str(x).strip()]
     if not ev_ids:
-        # 没有证据指针：**回退到这条记忆本身**。以前直接 return []，而注入提示
-        # 写着"正文用 dereference <id> 取"——普通记忆照做会拿到空，是实打实的坑。
+        if channel is not None or group_id is not None or user is not None:
+            if not _channel_visible(rec, channel, group_id, user):
+                return []
         rec = dict(rec)
         rec["_self"] = True
         return [rec]
@@ -2302,6 +2313,13 @@ def dereference(memory_id: str) -> list:
     out = []
     for m in load_all() + load_archive():
         if m.get("id") in want:
+            if channel is not None or group_id is not None or user is not None:
+                if not _channel_visible(m, channel, group_id, user):
+                    continue
+            m_u = str(m.get("user") or "").strip()
+            if m_u and asker and str(asker) != m_u:
+                if not _consented(m_u, group_id):
+                    continue
             out.append({"id": m["id"], "kind": m.get("kind", ""), "layer": m.get("layer", ""),
                         "text": m.get("text", ""), "created": m.get("created"),
                         "superseded_by": m.get("superseded_by")})
@@ -2309,7 +2327,6 @@ def dereference(memory_id: str) -> list:
             if not want:
                 break
     return out
-
 
 # ---------------------------------------------------------------- 错卦：否定极性
 # 「错卦」在易经里是六爻全变（按位取反）。借到检索上就是**否定极性**：
@@ -2407,8 +2424,14 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                    if not str(m.get("agent_id") or "").strip()
                    or str(m.get("agent_id")).strip() == aid]
     if include_archive:
+        # LS-004（v5.58）：归档召回同样必须执行 agent_id 隔离。
         archive = [m for m in load_archive() if m.get("id")
                    and _channel_visible(m, channel, group_id, user)]
+        if agent_id:
+            aid = str(agent_id).strip()
+            archive = [m for m in archive
+                       if not str(m.get("agent_id") or "").strip()
+                       or str(m.get("agent_id")).strip() == aid]
         # E-13：归档与现役层同 id 去重——同一记忆既在现役又有归档副本时只计现役一份，
         # 避免重复计分/重复展示。
         seen_ids = {m["id"] for m in records}
@@ -2989,7 +3012,7 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             if not ev_ids:
                 continue
             try:
-                ev = dereference(m["id"])[:2]
+                ev = dereference(m["id"], channel=channel, group_id=group_id, user=user, target_user=target_user, asker=asker)[:2]
                 if ev:
                     parts["evidence"] = [{"id": e["id"], "text": (e.get("text") or "")[:300]}
                                          for e in ev]

@@ -465,7 +465,11 @@ def ensure_home() -> None:
     if not (HOME / "config.json").exists():
         atomic_json(HOME / "config.json", DEFAULT_CONFIG)
     if not (HOME / "persona.json").exists():
-        compile_persona()
+        try:
+            import persona
+            persona.compile_persona()
+        except Exception:
+            pass
     (HOME / "dreams").mkdir(parents=True, exist_ok=True)
     (HOME / "skills").mkdir(parents=True, exist_ok=True)  # 面板「技能根目录」显示此目录，提前建好免得显示"不存在"
     _check_meta()  # v3.02 #16：_meta.json 创建与 schema 版本校验（老库首次静默创建）

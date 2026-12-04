@@ -631,7 +631,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'unsafe-inline'; "
                              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
-                             "frame-ancestors 'none'")  # 防恶意网页 iframe 嵌入面板（点击劫持）
+                             "frame-ancestors 'self'")  # 防恶意网页 iframe 嵌入面板（点击劫持）
             self.end_headers()
             if body:
                 self.wfile.write(body)
@@ -886,8 +886,20 @@ class Handler(BaseHTTPRequestHandler):
         # 读取接口同样要校验来源 + token：记忆是隐私数据，不能被任意页面/进程读走
         # /api/ping 免鉴权：启动器用它判断"面板是否已在跑"，那时它还拿不到 token
         # （token 随进程随机生成、只注入页面）。它只回 app/port/pid，无记忆内容。
+        # LS-058 (v5.58)：/api/panels/file 用于 iframe 加载，浏览器原生 <iframe> src 无法自定义 Request Headers。
+        # 增加对安全 URL query token 的等价鉴权（同 /api/events 一样支持 ?token=）。
+        def _file_token_valid():
+            if self._token_ok():
+                return True
+            qs_t = (parse_qs(url.query).get("token") or [""])[0].strip()
+            if not qs_t:
+                return False
+            day = time.strftime("%Y-%m-%d", time.localtime())
+            derived = hashlib.sha256((TOKEN + "|" + day).encode("utf-8")).hexdigest()[:32]
+            return hmac.compare_digest(qs_t.encode("utf-8"), TOKEN.encode("utf-8")) or hmac.compare_digest(qs_t.encode("utf-8"), derived.encode("utf-8"))
+
         if (path.startswith("/api/") and path != "/api/ping"
-                and (not self._origin_ok() or not self._token_ok())):
+                and (not self._origin_ok() or (path != "/api/panels/file" and not self._token_ok()) or (path == "/api/panels/file" and not _file_token_valid()))):
             self._json({"error": "forbidden"}, 403)
             return
         if path == "/api/overview":
@@ -1248,15 +1260,18 @@ class Handler(BaseHTTPRequestHandler):
             if as_page and "html" in ctype:
                 try:
                     text = body.decode("utf-8")
-                    # 安全：只有内置默认面板才注入主 TOKEN。第三方（非内置）面板
-                    # 一旦不可信，主 TOKEN 注入即可带出全部记忆——第三方面板想调
-                    # API 可通过 Bearer header 携带「当日派生 token」（见 _token_ok，
-                    # 逐日轮换、非 query 传参），服务端不主动下发长期主 TOKEN。
-                    if pname == panels.DEFAULT_NAME:
-                        text = text.replace("/*__PANEL_TOKEN__*/", TOKEN)
-                        if "PANEL_TOKEN" not in text:
-                            # 面板作者没写占位符时补进 <head>：保证 api() helper 能拿到 token
-                            text = text.replace("<head>", '<head>\n<script>const PANEL_TOKEN="' + TOKEN + '";</script>', 1)
+                    # LS-059 (v5.58)：给第三方面板安全注入「当日派生 token」！
+                    # 旧逻辑只对 DEFAULT_NAME 注入主 TOKEN，而第三方面板里的 /*__PANEL_TOKEN__*/
+                    # 占位符从未被替换，导致第三方面板的 api() helper 发出的全部请求携带
+                    # 字符串 "/*__PANEL_TOKEN__*/"，全部被后端 403 拒绝！
+                    # 现计算当日派生 token：SHA256(TOKEN || YYYY-MM-DD)[:32]
+                    day = time.strftime("%Y-%m-%d", time.localtime())
+                    derived_token = hashlib.sha256((TOKEN + "|" + day).encode("utf-8")).hexdigest()[:32]
+                    target_token = TOKEN if pname == panels.DEFAULT_NAME else derived_token
+
+                    text = text.replace("/*__PANEL_TOKEN__*/", target_token)
+                    if "PANEL_TOKEN" not in text:
+                        text = text.replace("<head>", '<head>\n<script>const PANEL_TOKEN="' + target_token + '";</script>', 1)
                     body = text.encode("utf-8")
                 except UnicodeDecodeError:
                     pass  # 非 UTF-8 HTML：原样下发，面板作者自己修
