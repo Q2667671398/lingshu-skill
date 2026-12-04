@@ -410,7 +410,9 @@ const pressureWritten = new Map()
  * 把水位写进 `HOME/_pressure.json`（注入侧读它降档）。
  * 只在"跨 5 个百分点"或"跨档"时真写，减少磁盘写；失败静默返回 false。
  */
-export function writePressure(pct, source, prevMax, extra = null) {
+export function writePressure(pct, source, prevMax, extra = null, agentId = '') {
+    // LS-100（v5.68）：按会话隔离 _pressure.json！
+    // A/B 会话的水位和注入档位互不影响
   try {
     if (pct == null || !Number.isFinite(Number(pct))) return false
     const p = Math.round(Number(pct))
@@ -420,7 +422,8 @@ export function writePressure(pct, source, prevMax, extra = null) {
     const last = pressureWritten.get('last')
     if (last && last.tier === key && Math.abs(p - last.pct) < 5) return false
     pressureWritten.set('last', { pct: p, tier: key })
-    const file = join(memoryHome(), '_pressure.json')
+    const _aid = String(agentId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+    const file = join(memoryHome(), agentId ? `_pressure-${_aid}.json` : '_pressure.json')
     const tmp = `${file}.${randomUUID()}.tmp`
     // extra 落盘估算依据（chars / tokens / limit）：水位报错时能直接看出是"数漏了"
     // 还是"系数不对"，不用再猜。注入侧只读 pct，多出的字段不影响它。
@@ -561,6 +564,9 @@ export function apply(ctx, config) {
 
   const turns = new Map()   // agent -> 本会话轮次
   const running = new Set() // 防并发：同名任务进行中就不重入
+  // LS-104（v5.68）：运行键改为 `${agentId}:${taskId}`，不同 Agent 的任务互不互斥。
+  // 旧实现全局 Set 按任务名去重：Agent A 在跑 extract 时 Agent B 的 extract/usage/speakup 都被丢弃。
+  const runningByAgent = new Map() // `${agentId}:${taskId}` -> true
   const convo = new Map()   // agent -> { text, seen }（即记即存缓冲 + 已处理消息游标，extract 成功后清空）
   const lastReply = new Map() // agent -> 最后一条 assistant 文本（给 usage --reply 用）
   const lastUser = new Map()  // agent -> 最后一条用户文本（给 speak-up 判"是不是在提问"）
@@ -643,10 +649,16 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
 
   /** fire-and-forget：绝不 await、失败允许下轮补跑一次（当日仅一次，再败等明天）。
    *  返回 false 表示同名任务正在进行、本次没有投递（供水位自动执行如实记账）。 */
-  function fire(task) {
-    if (running.has(task.id)) return false
-    running.add(task.id)
+  function _runKey(agentId, taskId) {
+    return (agentId || 'default') + ':' + (taskId || '')
+  }
+
+  function fire(task, agentId) {
+    const rk = _runKey(agentId, task.id)
+    if (runningByAgent.has(rk)) return false
+    runningByAgent.set(rk, true)
     ;(async () => {
+      const _rk = rk
       try {
         const brainPy = await ensureBrainPy()
         if (!brainPy) {
@@ -709,7 +721,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         logTaskFailure(task.id, `执行异常：${err?.message || String(err)}`)
       }
       finally {
-        running.delete(task.id)
+        runningByAgent.delete(_rk || task.id)
       }
     })()
     return true
@@ -788,11 +800,12 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
    * 失败保留缓冲下轮重试。fire-and-forget 三铁律同样适用。
    */
   function fireExtract(agent) {
-    if (running.has('extract')) return
+    const rk = _runKey(agent?.id || agent, 'extract')
+    if (runningByAgent.has(rk)) return
     const buf = convo.get(agent)
     const text = (buf?.text || '').trim()
     if (!text || text.length < cfg.extractMinChars) return // 没攒够有信息量的内容，不跑
-    running.add('extract')
+    runningByAgent.set(rk, true)
     ;(async () => {
       let ok = false
       try {
@@ -826,7 +839,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           try { ctx.logger?.warn?.(`[lingshu-cron] extract 失败且缓冲超 200k，截断保留前 100k 字符（已丢失 ${(text.length - 100_000)} 字符）`) } catch {}
           convo.set(agent, { text: text.slice(0, 100_000), seen: buf?.seen })
         }
-        running.delete('extract')
+        runningByAgent.delete(rk)
       }
     })()
   }
@@ -835,9 +848,10 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
   // 四道闸全在 Python 侧（概率/冷却/理智/是否提问），插件不做判断、不重复实现，
   // 避免两边规则漂移。失败一律静默——它是锦上添花，绝不能拖住回合。
   function fireSpeakUp(agent) {
-    if (running.has('speakup')) return
+    const rk_sp = _runKey(agent?.id || agent, 'speakup')
+    if (runningByAgent.has(rk_sp)) return
     const stmt = (lastUser.get(agent) || '').trim()
-    running.add('speakup')
+    runningByAgent.set(rk_sp, true)
     ;(async () => {
       try {
         const brainPy = await ensureBrainPy()
@@ -861,7 +875,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         } finally {
           try { rmSync(tmp, { force: true }) } catch {}
         }
-      } catch {} finally { running.delete('speakup') }
+      } catch {} finally { runningByAgent.delete(rk_sp) }
     })()
   }
 
@@ -1358,7 +1372,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           // v3.57（保护 A 的写入端）：把真实水位落成 HOME/_pressure.json，注入侧
           // （memory.build_injection 读 core.read_pressure）据此整体降档。
           // 每跨 5 个百分点或跨档时写一次，避免每步都写盘；失败静默（不能拖住 pre-step）。
-          writePressure(pct, est?.source || 'unknown', st.max || 0, est)
+          writePressure(pct, est?.source || 'unknown', st.max || 0, est, agent?.id || agent?.name || '')
 
           // v3.57（保护 B）：95 / 98 两个硬档。90 仍是"建议"（用户可能还想继续干活），
           // 95 改命令式，98 起自动做**无破坏性**自救（auto-archive 只打归档标记、
