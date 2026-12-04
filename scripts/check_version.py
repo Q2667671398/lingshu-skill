@@ -87,12 +87,128 @@ def _changed_files(staged: bool, base: str) -> list[str]:
     return files
 
 
-def check(staged: bool = False, base: str = "HEAD") -> int:
-    if _git(["rev-parse", "--is-inside-work-tree"]) is None:
-        print("[version] 不是 git 仓库，跳过版本绑定检查")
-        return 0
+def _check_version_alignment(git_base_ver: str | None, cur_ver: str | None = None) -> int:
+    """LS-128（v5.64）：版本字符串一致性检查（Git/非 Git 环境通用）。
 
-    # 基准（HEAD）与本次要提交的 SKILL.md
+    五处版本必须对齐：SKILL.md / CHANGELOG 首节 / SKILL-lite / SKILL-tiny / manifest / package.json / README。
+    cur_ver 缺省时从盘上 SKILL.md 读。
+    """
+    if cur_ver is None:
+        p = ROOT / "SKILL.md"
+        if not p.exists():
+            print("[version] 工作区没有 SKILL.md，跳过")
+            return 0
+        cur_ver = _read_version(p.read_text(encoding="utf-8-sig"))
+        if cur_ver is None:
+            print("[version] 读不出 SKILL.md 的 version，跳过")
+            return 0
+
+    # CHANGELOG 首条目标题必须就是当前版本
+    cl_path = ROOT / "CHANGELOG.md"
+    if cl_path.exists():
+        try:
+            cl_head = cl_path.read_text(encoding="utf-8-sig")
+        except OSError:
+            cl_head = ""
+        m_first = None
+        for line in cl_head.splitlines():
+            if re.match(r"^##\s+", line):
+                m_first = line
+                break
+        if m_first is not None:
+            m_v = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", m_first)
+            first_ver = m_v.group(1) if m_v else None
+            if first_ver and first_ver != cur_ver:
+                print(f"[version] 拒绝：CHANGELOG.md 首条目是 v{first_ver}"
+                      f"（{m_first.strip()}），与 SKILL.md version（{cur_ver}）不一致。"
+                      f"先在 CHANGELOG 顶部补 v{cur_ver} 小节。", file=sys.stderr)
+                return 1
+
+    # SKILL-lite / SKILL-tiny 版本必须与 SKILL.md 一致
+    for _rel in ("SKILL-lite.md", "SKILL-tiny.md"):
+        _p = ROOT / _rel
+        if not _p.is_file():
+            continue
+        _m = re.search(r"^version:\s*([\d.]+)", _p.read_text(encoding="utf-8-sig"), re.M)
+        if not _m:
+            continue
+        if _m.group(1) != cur_ver:
+            print(f"[version] 拒绝：{_rel} version（{_m.group(1)}）与 SKILL.md "
+                  f"version（{cur_ver}）不一致。", file=sys.stderr)
+            return 1
+
+    # manifest.json version 必须与 SKILL.md 完全一致
+    mf_path = ROOT / "manifest.json"
+    if mf_path.exists():
+        try:
+            mf_v = str(json.loads(mf_path.read_text(encoding="utf-8")).get("version", ""))
+        except (OSError, ValueError):
+            mf_v = None
+        if mf_v is not None and mf_v != cur_ver:
+            print(f"[version] 拒绝：manifest.json version（{mf_v}）与 SKILL.md version"
+                  f"（{cur_ver}）不一致。运行 python scripts/make_manifest.py 重新生成。",
+                  file=sys.stderr)
+            return 1
+
+    # package.json 版本须为 SKILL.md 的 X.Y.0 映射
+    pkg_path = ROOT / "package.json"
+    if pkg_path.exists():
+        try:
+            pkg_v = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version", ""))
+        except (OSError, ValueError):
+            pkg_v = None
+        expected = f"{cur_ver}.0" if re.fullmatch(r"\d+\.\d+", cur_ver) else None
+        if pkg_v is not None and expected and pkg_v != expected:
+            print(f"[version] 拒绝：package.json version（{pkg_v}）应为 SKILL.md v{cur_ver}"
+                  f" 的映射 {expected}。", file=sys.stderr)
+            return 1
+
+    # README「当前版本 vX.Y」须与 SKILL.md 一致
+    readme_path = ROOT / "README.md"
+    if readme_path.exists():
+        try:
+            rm_text = readme_path.read_text(encoding="utf-8-sig")
+        except OSError:
+            rm_text = ""
+        m_rm = re.search(r"当前版本\s*\*\*?v?(\d+\.\d+(?:\.\d+)?)", rm_text)
+        if m_rm and m_rm.group(1) != cur_ver:
+            print(f"[version] 拒绝：README「当前版本」是 v{m_rm.group(1)}，与 SKILL.md"
+                  f"（{cur_ver}）不一致。", file=sys.stderr)
+            return 1
+
+    # JSON 交付物禁止 UTF-8 BOM
+    for jname in ("package.json", "manifest.json"):
+        jp = ROOT / jname
+        if jp.exists():
+            try:
+                head = jp.read_bytes()[:3]
+            except OSError:
+                continue
+            if head == b"\xef\xbb\xbf":
+                print(f"[version] 拒绝：{jname} 带 UTF-8 BOM，dsh 安装校验会失败。",
+                      file=sys.stderr)
+                return 1
+
+    # Git 环境下额外检查：代码有变更时必须升版本
+    if git_base_ver is not None and git_base_ver != cur_ver:
+        cl_path = ROOT / "CHANGELOG.md"
+        if not cl_path.exists():
+            print("[version] 拒绝：版本升了但 CHANGELOG.md 不存在。", file=sys.stderr)
+            return 1
+        cl = cl_path.read_text(encoding="utf-8-sig")
+        pat = re.compile(r"^##\s+v?" + re.escape(cur_ver) + r"(?:\b|\.)", re.MULTILINE)
+        if not pat.search(cl):
+            print(f"[version] 拒绝：CHANGELOG.md 里没有 v{cur_ver} 的小节", file=sys.stderr)
+            return 1
+    return 0
+
+
+def check(staged: bool = False, base: str = "HEAD") -> int:
+    # LS-128（v5.64）：非 Git 环境也执行版本一致性检查！
+    _inside_git = _git(["rev-parse", "--is-inside-work-tree"]) is not None
+    if not _inside_git:
+        print("[version] 非 Git 环境：执行版本字符串一致性检查（跳过变更检测部分）")
+        return _check_version_alignment(git_base_ver=None)
     head_text = _git(["show", "HEAD:SKILL.md"])
     if head_text is None:
         print("[version] 还没有 HEAD 版本（首次提交），跳过")
@@ -115,98 +231,12 @@ def check(staged: bool = False, base: str = "HEAD") -> int:
         print("[version] 读不出 SKILL.md 的 version，跳过")
         return 0
 
-    # v3.02 #12：版本四处对齐——CHANGELOG 首条目标题必须就是当前版本。
-    # 无论本次是否升版都查：首条目还停在旧版本 = CHANGELOG 没跟上，发布口径失真。
-    cl_path = ROOT / "CHANGELOG.md"
-    if cl_path.exists():
-        try:
-            cl_head = cl_path.read_text(encoding="utf-8-sig")
-        except OSError:
-            cl_head = ""
-        m_first = None
-        for line in cl_head.splitlines():
-            if re.match(r"^##\s+", line):
-                m_first = line
-                break
-        if m_first is not None:
-            m_v = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", m_first)
-            first_ver = m_v.group(1) if m_v else None
-            if first_ver and first_ver != new_ver:
-                print(f"[version] 拒绝：CHANGELOG.md 首条目是 v{first_ver}"
-                      f"（{m_first.strip()}），与 SKILL.md version（{new_ver}）不一致。"
-                      f"先在 CHANGELOG 顶部补 v{new_ver} 小节。", file=sys.stderr)
-                return 1
-    # SKILL-lite / SKILL-tiny 的 version 是"文档对得上哪个引擎"的标记。
-    # 它们**不**触发"改了就必须升版"，但一旦写了 version 就必须与 SKILL.md 一致，
-    # 否则读者会拿一份标着 5.4 的裁剪文档去操作 5.24 的引擎（实测漂了 20 个小版本）。
-    for _rel in ("SKILL-lite.md", "SKILL-tiny.md"):
-        _p = ROOT / _rel
-        if not _p.is_file():
-            continue
-        _m = re.search(r"^version:\s*([\d.]+)", _p.read_text(encoding="utf-8-sig"), re.M)
-        if not _m:
-            continue
-        if _m.group(1) != new_ver:
-            print(f"[version] 拒绝：{_rel} version（{_m.group(1)}）与 SKILL.md "
-                  f"version（{new_ver}）不一致。跑 release.py bump 会自动同步，"
-                  f"或手动改成 {new_ver}。", file=sys.stderr)
-            return 1
+    # 基础版本对齐检查
+    rc = _check_version_alignment(git_base_ver=old_ver, cur_ver=new_ver)
+    if rc != 0:
+        return rc
 
-    # manifest.json 存在时：其 version 必须与 SKILL.md 完全一致
-    mf_path = ROOT / "manifest.json"
-    if mf_path.exists():
-        try:
-            mf_v = str(json.loads(mf_path.read_text(encoding="utf-8")).get("version", ""))
-        except (OSError, ValueError):
-            mf_v = None
-        if mf_v is not None and mf_v != new_ver:
-            print(f"[version] 拒绝：manifest.json version（{mf_v}）与 SKILL.md version"
-                  f"（{new_ver}）不一致。运行 python scripts/make_manifest.py 重新生成。",
-                  file=sys.stderr)
-            return 1
-
-    # package.json 版本须为 SKILL.md 的 X.Y.0 映射（#21）
-    pkg_path = ROOT / "package.json"
-    if pkg_path.exists():
-        try:
-            pkg_v = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version", ""))
-        except (OSError, ValueError):
-            pkg_v = None
-        expected = f"{new_ver}.0" if re.fullmatch(r"\d+\.\d+", new_ver) else None
-        if pkg_v is not None and expected and pkg_v != expected:
-            print(f"[version] 拒绝：package.json version（{pkg_v}）应为 SKILL.md v{new_ver}"
-                  f" 的映射 {expected}。npm/Cordis 侧版本号会失真。",
-                  file=sys.stderr)
-            return 1
-
-    # README「当前版本 vX.Y」须与 SKILL.md 一致（P6 #29）：原来 README 被归为
-    # 文档不算代码，版本号可以无限漂移而 CI 全绿——用户看到错误版本。
-    readme_path = ROOT / "README.md"
-    if readme_path.exists():
-        try:
-            rm_text = readme_path.read_text(encoding="utf-8-sig")
-        except OSError:
-            rm_text = ""
-        m_rm = re.search(r"当前版本\s*\*\*?v?(\d+\.\d+(?:\.\d+)?)", rm_text)
-        if m_rm and m_rm.group(1) != new_ver:
-            print(f"[version] 拒绝：README「当前版本」是 v{m_rm.group(1)}，与 SKILL.md"
-                  f"（{new_ver}）不一致。更新 README 的版本行。", file=sys.stderr)
-            return 1
-
-    # JSON 交付物禁止 UTF-8 BOM：dsh 用严格 JSON.parse 读已装包的 package.json，
-    # 带 BOM 直接 SyntaxError 拒装（v2.87 踩过一次，v2.88 被 PowerShell 写回复发）。
-    for jname in ("package.json", "manifest.json"):
-        jp = ROOT / jname
-        if jp.exists():
-            try:
-                head = jp.read_bytes()[:3]
-            except OSError:
-                continue
-            if head == b"\xef\xbb\xbf":
-                print(f"[version] 拒绝：{jname} 带 UTF-8 BOM，dsh 安装校验会失败。"
-                      f"用无 BOM UTF-8 重写后再提交。", file=sys.stderr)
-                return 1
-
+    # Git 专属：代码变更检测（要求升版本）
     code = [p for p in _changed_files(staged, base) if _is_code(p)]
     if not code:
         return 0
@@ -216,7 +246,6 @@ def check(staged: bool = False, base: str = "HEAD") -> int:
         for p in code[:10]:
             print(f"  - {p}", file=sys.stderr)
         return 1
-    # 版本变了：CHANGELOG.md 里必须有该版本的小节（## v2.33 / ## 2.33 风格）
     cl_path = ROOT / "CHANGELOG.md"
     if not cl_path.exists():
         print("[version] 拒绝：版本升了但 CHANGELOG.md 不存在。", file=sys.stderr)
@@ -224,15 +253,11 @@ def check(staged: bool = False, base: str = "HEAD") -> int:
     cl = cl_path.read_text(encoding="utf-8-sig")
     pat = re.compile(r"^##\s+v?" + re.escape(new_ver) + r"(?:\b|\.)", re.MULTILINE)
     if not pat.search(cl):
-        print(f"[version] 拒绝：CHANGELOG.md 里没有 v{new_ver} 的小节"
-              f"（应为「## v{new_ver} — 标题」风格）。先补 CHANGELOG 再提交。",
-              file=sys.stderr)
+        print(f"[version] 拒绝：CHANGELOG.md 里没有 v{new_ver} 的小节", file=sys.stderr)
         return 1
     print(f"[version] OK：代码变更 {len(code)} 处，版本 v{old_ver} → v{new_ver}，"
           f"CHANGELOG 已含 v{new_ver} 小节")
     return 0
-
-
 def install_hook() -> int:
     hook_dir = ROOT / "scripts" / "hooks"
     if not hook_dir.is_dir():

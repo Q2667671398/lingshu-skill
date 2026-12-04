@@ -56,10 +56,11 @@ GENERATE = [
 ]
 
 
-def _run(args: list, *, capture: bool = False) -> tuple[int, str]:
+def _run(args: list, *, capture: bool = False, timeout: int = 120) -> tuple[int, str]:
     cmd = [PY] + args
+    # LS-127（v5.64）：发布相关子进程必须设置超时，防止挂起进程卡死整条发布链
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", timeout=timeout)
     out = (r.stdout + r.stderr) if capture else ""
     if not capture:
         # 直接透传，用户能看见进度
@@ -80,12 +81,16 @@ def _ver_tuple(v: str) -> tuple:
 
 
 def registry_latest(timeout: int = 15) -> str | None:
+    # LS-126（v5.64）：区分"线上无版本"与"网络/解析故障"！
+    # 网络失败绝不能静默返回 None（调用方会误以为"已发布成功"），而是抛出明确异常
+    # 让调用方 fail-closed 停止发布流程。
     try:
         with urllib.request.urlopen(f"{REGISTRY}/{PKG_NAME}", timeout=timeout) as r:
             d = json.load(r)
-        return str(d.get("dist-tags", {}).get("latest", "")) or None
-    except Exception:
-        return None
+    except Exception as exc:
+        raise RuntimeError(
+            f"registry 查询失败（无法确认线上状态，发布流程必须中止）：{exc}") from exc
+    return str(d.get("dist-tags", {}).get("latest", "")) or None
 
 
 def do_bump(new_ver: str, title: str) -> int:
@@ -109,33 +114,58 @@ def do_bump(new_ver: str, title: str) -> int:
         return 1
 
     # 1) 改四处版本（bytes，保 BOM/换行原样）
+    # LS-124 / LS-125（v5.64）：增加预校验与事务回滚！
+    # 旧实现直接原地改文件，若中途失败（磁盘满/权限/CHANGELOG 结构异常）会留下
+    # 部分文件已改部分未改的混合状态。现在先备份原内容，任何一步失败立即逆序回滚。
     edits = [
         ("SKILL.md", f"version: {old}".encode(), f"version: {new_ver}".encode()),
         ("package.json", f'"version": "{old}.0"'.encode(), f'"version": "{new_ver}.0"'.encode()),
         ("README.md", f"**v{old}**".encode(), f"**v{new_ver}**".encode()),
     ]
+    # 预校验：所有替换锚点必须存在，任何一项不匹配都提前拒绝，绝不半途改坏
+    _pre = {}
     for rel, o, n in edits:
         p = ROOT / rel
         b = p.read_bytes()
         if o not in b:
             print(f"[release] {rel} 没找到版本标记 {o!r}，拒绝继续", file=sys.stderr)
             return 1
-        p.write_bytes(b.replace(o, n, 1))
-    # 1b) SKILL-lite / SKILL-tiny 的 version 跟着走。
-    # 它们不触发"必须升版"（裁剪文档，正文可能长期不动），但头部的 version 若十年不动，
-    # 会让人误判"这份文档对得上引擎"。用字节级正则改，保 BOM 与原换行。
-    for rel in ("SKILL-lite.md", "SKILL-tiny.md"):
-        lp = ROOT / rel
-        if not lp.is_file():
-            continue
-        b = lp.read_bytes()
-        nb, cnt = re.subn(rb"^version:\s*[\d.]+",
-                          f"version: {new_ver}".encode(), b, count=1, flags=re.M)
-        if cnt:
-            lp.write_bytes(nb)
-            print(f"[release] {rel} version → {new_ver}")
+        _pre[rel] = b
+    applied: list = []
+    try:
+        for rel, o, n in edits:
+            p = ROOT / rel
+            b = _pre[rel]
+            nb = b.replace(o, n, 1)
+            p.write_bytes(nb)
+            applied.append((p, b))
+        # 1b) SKILL-lite / SKILL-tiny 的 version 跟着走。
+        # 它们不触发"必须升版"（裁剪文档，正文可能长期不动），但头部的 version 若十年不动，
+        # 会让人误判"这份文档对得上引擎"。用字节级正则改，保 BOM 与原换行。
+        for rel in ("SKILL-lite.md", "SKILL-tiny.md"):
+            lp = ROOT / rel
+            if not lp.is_file():
+                continue
+            b = lp.read_bytes()
+            nb, cnt = re.subn(rb"^version:\s*[\d.]+",
+                              f"version: {new_ver}".encode(), b, count=1, flags=re.M)
+            if cnt:
+                lp.write_bytes(nb)
+                applied.append((lp, b))
+                print(f"[release] {rel} version → {new_ver}")
+    except BaseException as bump_err:
+        # LS-125：回滚已应用的版本文件，绝不留下半改状态
+        for p, old_b in reversed(applied):
+            try:
+                p.write_bytes(old_b)
+            except Exception:
+                pass
+        print(f"[release] 版本文件写入失败，已回滚：{bump_err}", file=sys.stderr)
+        return 1
 
-    # CHANGELOG 首节改写为新版本（占位，正文留空由维护者补）
+    # 1c) CHANGELOG **新增**版本段而非改写旧段（LS-124）
+    # 旧实现直接改写首个 `## vX.Y（date）` 标题，导致旧版本发布记录被永久覆盖丢失。
+    # 现在保留旧标题并在其前插入新版本占位段，维护历史完整性。
     cl = ROOT / "CHANGELOG.md"
     t = cl.read_text(encoding="utf-8")
     first = re.search(r"^## v[\d.]+（[^）]*）", t, re.M)
@@ -143,8 +173,19 @@ def do_bump(new_ver: str, title: str) -> int:
         print("[release] CHANGELOG.md 找不到首节标题，拒绝继续", file=sys.stderr)
         return 1
     today = time.strftime("%Y-%m-%d")
-    t = t[:first.start()] + f"## v{new_ver}（{today}）" + t[first.end():]
-    cl.write_text(t, encoding="utf-8", newline="")
+    cl_old = t
+    t = t[:first.start()] + f"## v{new_ver}（{today}）\n\n（占位：正文由维护者补齐）\n\n" + t[first.start():]
+    try:
+        cl.write_text(t, encoding="utf-8", newline="")
+        applied.append((cl, cl_old.encode("utf-8")))
+    except BaseException as cl_err:
+        for p, old_b in reversed(applied):
+            try:
+                p.write_bytes(old_b)
+            except Exception:
+                pass
+        print(f"[release] CHANGELOG 写入失败，已回滚版本文件：{cl_err}", file=sys.stderr)
+        return 1
 
     # 2) 重生成派生文件
     print(f"[release] 版本 {old} → {new_ver}；重生成派生文件...")

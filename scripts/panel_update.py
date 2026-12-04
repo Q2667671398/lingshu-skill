@@ -72,7 +72,15 @@ def run(force: bool = False, source: str | None = None) -> dict:
         return {"ok": False, "skipped": True, "reason": "auto_update 未开启"}
 
     chk = check(force_pull=True, source=source)
-    if not chk or not chk.get("update_available"):
+    # LS-133（v5.64）：检查失败绝不能报告"已是最新"！
+    # 旧逻辑 `if not chk or not chk.get("update_available")` 把【检查失败】(ok=False)
+    # 与【确实已是最新】混为一谈，返回 {"ok": True, "skipped": True, "reason": "已是最新"}
+    # —— 调用方（面板/监控）看到 ok=True 会误以为更新系统健康运行。
+    # 现在区分：检查失败 → 返回 {"ok": False, "error": ...}，绝不伪装成成功。
+    if not chk or not chk.get("ok", True):
+        return {"ok": False, "error": chk.get("error") or "检查更新失败",
+                "current": chk.get("current"), "latest": chk.get("latest")}
+    if not chk.get("update_available"):
         return {"ok": True, "skipped": True,
                 "reason": "已是最新", "current": chk.get("current"),
                 "latest": chk.get("latest")}
