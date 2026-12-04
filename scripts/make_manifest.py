@@ -54,19 +54,24 @@ def _excluded(rel: str, name: str) -> bool:
     return name.startswith("test_") and name.endswith(".py")
 
 
+# 二进制扩展名白名单（图片、图标、音频等）：绝不执行换行符归一化
+BINARY_EXTS = {".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".woff", ".woff2", ".ttf"}
+
+
 def sha256_file(p: Path) -> tuple[str, int]:
-    """规范形态哈希：CRLF→LF 归一化 + 去 UTF-8 BOM 后再算，返回 (sha256, size)。
-
-    manifest 是发布契约——它必须对应"发布内容的规范形态"，而不是作者本机的
-    磁盘形态。作者机器 core.autocrlf=true + 记事本存盘会把工作区文件写成
-    CRLF+带 BOM，逐字节哈希记录的就是这套形态；用户按 raw / zip 拿到的是
-    LF+无 BOM，逐字节比对永远失败（v2.52 只修了比对侧，没修生成侧）。
-    换行符与 BOM 都不改变内容语义，归一化后哈希才与发布内容对齐；
-    真正的内容篡改仍拦得住。
-
-    分块注意：\r 若恰好落在 64KB 块尾必须暂存到下一块拼回来再替换——否则
-    边界处的 CRLF 被切成 \r|\n 两段各自漏掉，大文件哈希漂移（与比对侧同一坑）。
+    """计算文件的 SHA256 与大小。
+    LS-121（v5.62）：仅对文本文件执行换行符归一化（CRLF→LF + 剥 BOM）；
+    二进制文件（如 png, ico）按原始字节计算哈希与大小，绝不能当作文本替换字节破坏文件哈希！
     """
+    if p.suffix.lower() in BINARY_EXTS:
+        h = hashlib.sha256()
+        size = 0
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                h.update(chunk)
+                size += len(chunk)
+        return h.hexdigest(), size
+
     h = hashlib.sha256()
     size = 0
     first = True
