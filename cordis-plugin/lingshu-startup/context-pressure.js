@@ -47,9 +47,12 @@ export function sampleContextPressure(ctx, agent) {
   let file = ''
   try {
     const dir = memoryHome()
-    file = join(dir, '.context-pressure.json')
-    const meter = typeof ctx?.get === 'function' ? ctx.get('tokenMeter') : (ctx?.tokenMeter ?? null)
     const session = agent?.session ?? null
+    // LS-096（v5.68）：按会话隔离 tokenMeter 压力快照！
+    // 旧实现所有会话共用一个 .context-pressure.json，A 会话的水位会触发 B 会话自救。
+    const _sid = String(session?.id ?? session ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+    file = join(dir, `.context-pressure-${_sid}.json`)
+    const meter = typeof ctx?.get === 'function' ? ctx.get('tokenMeter') : (ctx?.tokenMeter ?? null)
     if (!meter || typeof meter.contextPressure !== 'function' || !session) {
       out.reason = 'tokenMeter 服务或 session 不可用（旧版 DSH 或未挂载）'
       return write(file, out)
@@ -88,8 +91,16 @@ function write(file, out) {
  * 清掉后首轮诚实显示"未知（本次尚未测量）"，pre-step 再写本会话真实值。
  */
 export function clearContextPressure() {
+  // LS-096（v5.68）：同时清理所有 per-session 压力文件
   try {
     rmSync(join(memoryHome(), '.context-pressure.json'), { force: true })
+    const dir = memoryHome()
+    const fs = require('fs')
+    for (const f of fs.readdirSync(dir)) {
+      if (f.startsWith('.context-pressure-') && f.endsWith('.json')) {
+        rmSync(join(dir, f), { force: true })
+      }
+    }
   } catch { /* 清不掉也不影响：首轮只是显示旧值 */ }
 }
 
@@ -100,8 +111,16 @@ export function clearContextPressure() {
  * 采样函数本身会写盘——这里提供一个纯读的出口，避免为判断而多写一次盘。
  * 返回 null = 文件不存在/读不了；否则返回解析后的 JSON（可能 available=false）。
  */
-export function readPressureSample() {
+export function readPressureSample(sessionId) {
   try {
+    // LS-096: 优先读 per-session 文件，无 sessionId 时读全局旧格式
+    if (sessionId) {
+      const _sid = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+      const p = join(memoryHome(), `.context-pressure-${_sid}.json`)
+      if (p && existsSync(p)) {
+        return JSON.parse(readFileSync(p, 'utf8'))
+      }
+    }
     const raw = readFileSync(join(memoryHome(), '.context-pressure.json'), 'utf8')
     return JSON.parse(raw)
   } catch {

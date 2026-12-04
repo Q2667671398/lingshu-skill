@@ -1,24 +1,24 @@
 {
-  "version": "5.67",
+  "version": "5.68",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "af15f2fb6f7b7439dd9afe0b5cc6668292f2ac4b391907ddbd2d7f0c7d924e09",
-      "size": 434949
+      "sha256": "37939a1ff0b6b9f8bc9489a78a2c8b8b4bbe3c619b954427b57817e6cc6c7530",
+      "size": 435506
     },
     "README.md": {
-      "sha256": "3f11f2363b88f9d0394c2a483eab3f09c250ce10f62ecdebaf44a83abaaa1322",
+      "sha256": "7b3be18332bd4b92907ebd4e3ef69512aac3dcf08fcf92890afbb055cf168bc7",
       "size": 114303
     },
     "SKILL-lite.md": {
-      "sha256": "5b5624914ead4feb7c88023b5e32f46c16a8fb059034c7098a89f4a3badb6971",
+      "sha256": "9ee0478042ab653478820820a476917e510be4d8efac6d581f28448d46757de8",
       "size": 4440
     },
     "SKILL-tiny.md": {
-      "sha256": "40a072ad75e55a4330f7c654889adf0cacdfdb1a18e671cf805c9c1bf89842f8",
+      "sha256": "80629e7ffc8e365572414aa675357ab4a85e5da775a12c7974bee807f5bbd5d8",
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "864243d2b85e39139e2634a558d34ced7865836e03ebdde072ba7de4867e41f7",
+      "sha256": "56fddf404e0a42d1d583d56a5814661e866aa4916d4f10f5da1a0665af70ab79",
       "size": 25366
     },
     "assets/lingshu-icon-preview.png": {
@@ -50,8 +50,8 @@
       "size": 2205
     },
     "cordis-plugin/lingshu-cron/plugin.js": {
-      "sha256": "6f0d0ecf97c9396d522f44913d3b737a38092ce08cc17edee3e236365f2d50e9",
-      "size": 73520
+      "sha256": "b5cc646fdc930ac91f5d6d2b1eb2f3bd99612169a8455e30d3646637ab98cef5",
+      "size": 74430
     },
     "cordis-plugin/lingshu-guard/plugin.js": {
       "sha256": "ec8c4a12682dc84f09a72ef71d1b1c1de940d214bcb6f945399f80dcc38a3ad0",
@@ -70,8 +70,8 @@
       "size": 6526
     },
     "cordis-plugin/lingshu-startup/context-pressure.js": {
-      "sha256": "cb2656cae6682f06f44a3436a7553bfae082cbd58371f9a7de8f8e64af7dc1ab",
-      "size": 4510
+      "sha256": "32520abe482fc95a2d865e9cea5dfcd4d31bda24482986110f1005d49c10f5b6",
+      "size": 5462
     },
     "cordis-plugin/lingshu-startup/cordis.patch.yml": {
       "sha256": "8c125c21e0d742527a5ea951012f25a788abd3417ed0e235961750be3af24f91",
@@ -138,7 +138,7 @@
       "size": 5588
     },
     "package.json": {
-      "sha256": "1dbc8eec79fd5e1a2b8882987024d007b390939f292a3e3126c2e6399f2d7d69",
+      "sha256": "b841a917ff92902ad24c65aafe8f0bc72b9dac815b51340fcbffa9e154943d37",
       "size": 1503
     },
     "scripts/anchor_retention.py": {

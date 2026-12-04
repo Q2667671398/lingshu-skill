@@ -1,5 +1,15 @@
 # 更新日志
 
+## v5.68（2026-12-04）
+
+### 🔧 150 项审计第十二批：Cordis 插件多 Agent 隔离修复
+
+1. **LS-096**：`context-pressure.js` 压力快照按会话分文件（`.context-pressure-<sid>.json`），验证一个会话水位不会触发另一个会话自救。
+2. **LS-100**：`cron plugin.js` 的 `writePressure` 按会话隔离 `_pressure.json`，A/B 水位和注入档位互不影响。
+3. **LS-104**：cron 运行互斥粒度改为每 Agent + 任务名（`runningByAgent` Map），A 运行期间 B 的 extract/usage/speakup 不被丢弃。
+
+---
+
 ## v5.67（2026-12-04）
 
 ### 🔒 150 项审计第十一批：面板云端与 IM 鉴权组闭环修复
