@@ -87,8 +87,12 @@ export function applyFolds(decision, maxChars = 1600) {
   // 所以：只要本次请求里出现 hub 的 checkpoint，就让位给宿主（只记一次日志，不打扰）。
   try {
     const hasHostCheckpoint = msgs.some((m) => {
+      // LS-114（v5.69）：识别顶层 checkpoint 来源！
+      // 旧代码只检查 m.data.source / m.data.message.source——宿主在某些路径下
+      // 把 source 挂在**消息顶层**（m.source），这类 checkpoint 会被漏检，
+      // 导致宿主已压缩我们又重复折叠。现在三个位置都查。
       const d = m?.data
-      const src = d?.source ?? d?.message?.source
+      const src = d?.source ?? d?.message?.source ?? m?.source
       return src && src.kind === 'compact-checkpoint'
     })
     if (hasHostCheckpoint) {

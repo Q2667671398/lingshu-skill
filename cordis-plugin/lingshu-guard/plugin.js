@@ -61,9 +61,10 @@ export const name = 'dsh-lingshu-guard'
 const DEFAULT_READ_ONLY = [
   'list_agents',
   'skill',
-  'todo_write',
   'ask_user_question',
 ]
+// LS-101（v5.69）：从只读白名单移除 `todo_write`——它有写副作用（修改用户的
+// 任务列表），非 owner 不应通过 IM 操纵宿主的待办清单。
 
 // guard 段默认值。shadow 默认 false：默认就拦（安全优先），不再"只记日志不拦"。
 // 需要先观察误伤时显式设 shadow=true，启动会打 warn（观察模式，敏感命令不拦）。
@@ -452,13 +453,27 @@ export function apply(ctx, config) {
     } catch { /* 坏载荷忽略 */ }
   })
 
-  const check = (exec, agent) => checkTool(ctx, bindings, hostConfig, exec, agent, knownImSessions)
+  const check = (exec, agent) => {
+    // LS-093（v5.69）：注册失败的 agent 进入拒绝态——所有工具调用直接拒绝
+    if (isRegistrationFailed(agent)) {
+      return 'lingshu-guard: 守卫注册失败（deny-all 拒绝态），工具调用被拒绝。请检查宿主 dsh-tools 版本或重启会话。'
+    }
+    return checkTool(ctx, bindings, hostConfig, exec, agent, knownImSessions)
+  }
+
+  // LS-093: 注册失败的 agent 集合——这些 agent 的工具调用一律拒绝
+  const guardRegistrationFailed = new Set()
+
+  function isRegistrationFailed(agent) {
+    return guardRegistrationFailed.has(agent?.id || agent?.name || 'default')
+  }
 
   /**
    * 给一个 agent 注册守卫。注册在 agent.ctx 上，作用域随 agent 销毁自动释放：
    * 对话结束、会话删除、agent 重建都不会留下悬挂的守卫或重复注册。
    */
   function registerFor(agent) {
+    let registered = false
     try {
       const agentCtx = agent?.ctx
       if (!agentCtx || typeof agentCtx.on !== 'function') return
@@ -470,19 +485,28 @@ export function apply(ctx, config) {
         try {
           // 首选：单调执行守卫（dsh-tools 的正式 API）。
           tools.guard((exec) => check(exec, agent))
-          return
+          registered = true
         } catch (error) {
           warn('lingshu-guard: tools.guard 注册失败，退回 tools/pre-execute', error)
         }
       }
-      // 旧宿主降级：pre-execute waterfall 里做同样的判定。
-      agentCtx.on('tools/pre-execute', async (exec, next) => {
-        const reason = check(exec, agent)
-        if (reason) return { kind: 'deny', reason }
-        return next()
-      })
+      if (!registered) {
+        // 旧宿主降级：pre-execute waterfall 里做同样的判定。
+        agentCtx.on('tools/pre-execute', async (exec, next) => {
+          const reason = check(exec, agent)
+          if (reason) return { kind: 'deny', reason }
+          return next()
+        })
+        registered = true
+      }
     } catch (error) {
-      warn('lingshu-guard: 注册工具守卫失败，IM 鉴权未生效（请检查宿主 dsh-tools 版本）', error)
+      // LS-093（v5.69）：注册失败进入拒绝态！
+      // 两种注册路径都失败 = 本 agent 的 IM 鉴权完全没生效，此时放行任何工具
+      // 等于裸奔。进入 deny-all：所有工具调用直接拒绝并给明确诊断。
+      guardRegistrationFailed.add(agent?.id || agent?.name || 'default')
+      warn('lingshu-guard: 守卫注册全部失败，本 agent 进入拒绝态（deny-all）；'
+           + '请检查宿主 dsh-tools 版本。诊断：'
+           + (error?.message || String(error)).slice(0, 200), error)
     }
   }
 

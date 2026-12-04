@@ -235,12 +235,15 @@ function loadState(path) {
 }
 
 function saveState(path, state) {
+  // LS-111（v5.69）：cron 状态真正原子保存——不得先删除旧状态！
+  // 旧实现在 rename 前先 rmSync(path)：若 rename 失败或进程崩溃，
+  // 旧状态已被删除 → 下次启动 turns/days 全丢，daily/backup 全部重跑。
+  // 同目录 rename 本身就是原子的（Windows/POSIX 语义），无需先删旧文件。
   try {
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.${randomUUID()}.tmp`
     writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
-    try { rmSync(path, { force: true }) } catch {}
-    renameSync(tmp, path) // 原子替换（同目录 rename）
+    renameSync(tmp, path) // 同目录 rename 原子替换；失败时旧状态原样保留
   } catch {}
 }
 
@@ -262,7 +265,18 @@ function agentKey(agent) {
 
 function dueByDays(task, state) {
   const last = state?.days?.[task.id]
-  return last !== todayStr()
+  // LS-103（v5.69）：让 `selfReviewDays` 真正控制间隔！
+  // 旧实现只比较"上次执行日 != 今天"——days:N 配 3 天时仍然每天执行。
+  // 现在按 task.days 计算真实到期时间：last 日期 + N 天后才算 due。
+  const n = Number(task.days) || 1
+  if (!last) return true
+  if (last === todayStr()) return false
+  // 解析本地日期（YYYY-MM-DD），加 N 天与今天比较
+  const parts = String(last).split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return true
+  const lastMs = new Date(parts[0], parts[1] - 1, parts[2]).getTime()
+  const due = lastMs + n * 86400 * 1000
+  return Date.now() >= due
 }
 
 // 按小时间隔判定（P11 #72）。备份原来用 days:1 —— 只在"当天第一次回合"跑一次，
@@ -957,7 +971,11 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
 
   function _calibPaths() {
     try {
-      const home = readBrainHome()
+      // LS-113（v5.69）：修复 token 标定的 HOME 获取函数！
+      // 旧代码调用了不存在的 readBrainHome() → ReferenceError → 样本永远写不进、
+      // 已有拟合也读不到。本文件已有的 memoryHome() 就是权威实现（BRAIN_MEMORY_HOME
+      // > .home 指针 > ~/.brain-memory），直接复用。
+      const home = memoryHome()
       if (!home) return null
       return { samples: join(home, 'token-calib.jsonl'), fit: join(home, 'token-calib.json') }
     } catch { return null }
@@ -1262,10 +1280,18 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           let lastAsst = lastReply.get(agent) || ''
           let batchIds = []
           for (const m of msgs) {
+            // LS-109（v5.69）：extract 只收集允许的真实对话来源！
+            // 工具输出、系统消息及灵枢各插件注入的内容不进对话缓冲——
+            // 敏感工具输出和已有记忆块不能被再次摄入（自我吞噬）。
+            if (m?.role !== 'user' && m?.role !== 'assistant') continue
+            if (m?.source?.name && LINGSHU_SOURCES.has(m.source.name)) continue
             const mid = m?.id
             if (mid != null) {
-              if (seenIds.has(mid)) continue // 上一步已攒过这条，跳过（只加增量）
-              batchIds.push(mid)
+              // LS-102（v5.69）：修复消息 ID 去重键——统一用 `${role}:${mid}` 规范，
+              // 同一数字 id 在 user/assistant 两个角色下不再互相误判为重复。
+              const normMid = `${m.role}:${mid}`
+              if (seenIds.has(normMid)) continue // 上一步已攒过这条，跳过（只加增量）
+              batchIds.push(normMid)
             }
             for (const c of (Array.isArray(m?.content) ? m.content : [])) {
               if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) {

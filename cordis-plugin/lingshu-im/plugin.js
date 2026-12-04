@@ -252,7 +252,13 @@ function toIdentity(described) {
   if (!sender) return null
   const user = `${channel}:${enc(sender)}`
   const chatType = String(described.chatType || '').trim()
+  // LS-095（v5.69）：群聊缺少有效 chatId 时 fail-closed！
+  // 旧代码 group 为空串时照常处理——召回/写回会降级成私聊作用域，
+  // 群消息被错误地记到个人名下（隐私越界）。现在返回 null 让上层拒绝。
   const group = chatType && chatType !== 'dm' ? String(described.chatId || '').trim() : ''
+  if (chatType && chatType !== 'dm' && !group) {
+    return null  // 群聊无有效 chatId：禁止召回和写回，绝不降级成私聊作用域
+  }
   return {
     channel,
     user,
@@ -362,8 +368,19 @@ export function apply(ctx, config) {
     return found
   }
 
-  /** 记忆目录：配置 > 宿主环境变量 > ~/.brain-memory（与 brain.py 默认一致）。 */
-  const memoryHome = () => cfg.memoryHome || process.env.BRAIN_MEMORY_HOME || join(homedir(), '.brain-memory')
+  /** 记忆目录：配置 > 宿主环境变量 > .home 指针 > ~/.brain-memory（与 brain.py 默认一致）。
+   *  LS-094（v5.69）：授权读取跟随真实记忆 HOME——与 Python 一样解析 .home 指针文件，
+   *  旧默认目录的 consent.json 不再覆盖真实库的授权。 */
+  const memoryHome = () => {
+    if (cfg.memoryHome) return cfg.memoryHome
+    if (process.env.BRAIN_MEMORY_HOME) return process.env.BRAIN_MEMORY_HOME
+    const base = join(homedir(), '.brain-memory')
+    try {
+      const ptr = readFileSync(join(base, '.home'), 'utf8').trim()
+      if (ptr) return ptr
+    } catch { /* 没有指针文件就用默认���录 */ }
+    return base
+  }
 
   /** 自动写回授权（consent.json 的 capture 字段），按文件 mtime 缓存：改完下一条即生效。 */
   function captureAllowed(user) {

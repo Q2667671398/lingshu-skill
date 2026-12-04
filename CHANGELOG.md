@@ -1,5 +1,27 @@
 # 更新日志
 
+## v5.69（2026-12-05）
+
+### 🛡️ 150 项审计第十三批：Cordis IM 安全与面板设置组大收官
+
+1. **LS-093（高·guard 注册失败拒绝态）**：`lingshu-guard` 注册全部失败时进入 deny-all——所有工具调用直接拒绝并给明确诊断，IM 鉴权绝不裸奔。
+2. **LS-094（高·IM 授权跟随真实 HOME）**：`lingshu-im` 的 `memoryHome()` 与 Python 一致解析 `.home` 指针，旧默认目录的 consent.json 不再覆盖真实库授权。
+3. **LS-095（高·群聊缺 chatId fail-closed）**：群聊消息无有效 chatId 时返回 null 拒绝召回/写回，绝不降级成私聊作用域。
+4. **LS-099（高·SKILL.md 缺失仍挂 guard）**：`index.js` 技能文档注册失败不再阻断 guard 等安全组件挂载。
+5. **LS-101（中·只读白名单移除 todo_write）**：`lingshu-guard` 的 `DEFAULT_READ_ONLY` 移除有写副作用的 `todo_write`。
+6. **LS-102（中·cron 消息去重键）**：mid 规范统一为 `${role}:${mid}`，user/assistant 同数字 id 不再互相误判。
+7. **LS-103（中·selfReviewDays 真正控制间隔）**：`dueByDays` 按真实日期差��算到期，配 3 天不再每天执行。
+8. **LS-109（中·extract 只收集真实对话）**：工具/系统/插件注入消息不进对话缓冲，防自我吞噬。
+9. **LS-111（中·cron 状态原子保存）**：`saveState` 不再先删旧状态，rename 失败时旧状态原样保留。
+10. **LS-112（中·prior 排除插件注入）**：`lastUserText` 检查 source.name/kind，cron/IM 注入不触发无关 prior 检索。
+11. **LS-113（中·token 标定 HOME 修复）**：`_calibPaths` 改用已有的 `memoryHome()`，修复 readBrainHome 未定义。
+12. **LS-114（中·顶层 checkpoint 识别）**：`context-fold.js` 三个位置检查 compact-checkpoint 来源。
+13. **LS-074（中·损坏 manifest 字段容错）**：`panel_data.py` 单条记录字段级容错，正常备份照常展示。
+14. **LS-075/077（中·enum 设置与 NaN 拒绝）**：`panel_settings.py` 支持 enum 类型校验；float 拒绝 NaN/Infinity。
+15. **LS-076/084（中·enum 渲染与体检契约）**：前端 enum 渲染为 select；dochealth 统一走 api() 并以 items 为准。
+
+---
+
 ## v5.68（2026-12-04）
 
 ### 🔧 150 项审计第十二批：Cordis 插件多 Agent 隔离修复

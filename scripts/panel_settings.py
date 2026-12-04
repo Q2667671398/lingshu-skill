@@ -167,7 +167,13 @@ def all_items() -> list[dict]:
 
 
 def coerce(spec: dict, raw) -> Any:
-    """按 schema 校验并转换一个值；不合法抛 ValueError（消息可直接给用户看）。"""
+    """按 schema 校验并转换一个值；不合法抛 ValueError（消息可直接给用户看）。
+
+    LS-075（v5.69）：实现 enum 设置的后端转换——kind=enum 按 options 校验并返回字符串。
+    LS-077（v5.69）：拒绝 float 配置中的非有限数——NaN/Infinity 落盘后
+    标准 JSON 输出会变 `NaN` 字面量，前端 JSON.parse 直接失败（"已写入但前端解析失败"）。
+    """
+    import math as _math
     kind = spec["kind"]
     if kind == "bool":
         if isinstance(raw, bool):
@@ -178,11 +184,28 @@ def coerce(spec: dict, raw) -> Any:
         if s in ("false", "0", "no", "off"):
             return False
         raise ValueError(f"{spec['label']} 是开关，只接受 true/false")
+    if kind == "enum":
+        # LS-075: enum 类型——按 options 白名单校验，返回字符串
+        opts = spec.get("options") or []
+        s = str(raw).strip()
+        # enum 的 options 可能是 ["a","b"] 或 [{"value":"a","label":"A"},...]
+        vals = []
+        for o in opts:
+            if isinstance(o, dict):
+                vals.append(str(o.get("value", "")))
+            else:
+                vals.append(str(o))
+        if s not in vals:
+            raise ValueError(f"{spec['label']} 只能是 {'/'.join(vals) if vals else '（无可选值）'}")
+        return s
     if kind in ("int", "float"):
         try:
             num = float(raw)
         except (TypeError, ValueError):
             raise ValueError(f"{spec['label']} 需要是数字")
+        # LS-077: 拒绝非有限数
+        if not _math.isfinite(num):
+            raise ValueError(f"{spec['label']} 不能是 NaN 或 Infinity")
         if kind == "int":
             if num != int(num):
                 raise ValueError(f"{spec['label']} 需要是整数")

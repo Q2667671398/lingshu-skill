@@ -1986,6 +1986,14 @@ function _settingRow(it){
     const opts = (it.choices || []).map(c =>
       `<option value="${esc(c)}"${String(it.value) === c ? " selected" : ""}>${esc(c)}</option>`).join("");
     ctl = `<select id="${id}" data-key="${esc(it.key)}">${opts}</select>`;
+  } else if (it.kind === "enum"){
+    // LS-076（v5.69）：enum 设置渲染为选项控件——支持 ["a","b"] 与 [{value,label}] 两种 options
+    const opts = (it.options || []).map(o => {
+      const v = (o && typeof o === "object") ? String(o.value ?? "") : String(o);
+      const label = (o && typeof o === "object") ? String(o.label ?? o.value ?? "") : String(o);
+      return `<option value="${esc(v)}"${String(it.value) === v ? " selected" : ""}>${esc(label)}</option>`;
+    }).join("");
+    ctl = `<select id="${id}" data-key="${esc(it.key)}">${opts}</select>`;
   } else {
     const step = it.step != null ? it.step : (it.kind === "float" ? 0.05 : 1);
     const min = it.min != null ? ` min="${it.min}"` : "";
