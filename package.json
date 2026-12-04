@@ -1,6 +1,6 @@
 {
   "name": "lingshu-skill",
-  "version": "5.61.0",
+  "version": "5.62.0",
   "description": "Brain-inspired persistent memory, persona and growth system for AI coding agents. Local-only, zero-dependency Python. Requires Python 3.10+.",
   "repository": {
     "type": "git",
@@ -16,13 +16,19 @@
     "SKILL-tiny.md",
     "README.md",
     "CHANGELOG.md",
+    "manifest.json",
     "index.js",
     "cordis.patch.yml",
     "start-panel.bat",
     "assets/",
     "docs/",
     "cordis-plugin/",
-    "scripts/"
+    "scripts/",
+    "!scripts/_*",
+    "!scripts/_scratch/**",
+    "!**/_tmp*",
+    "!**/_tmp*/**",
+    "!scripts/astrbot_plugin_lingshu/engine/scripts/_*"
   ],
   "scripts": {
     "prepack": "python scripts/npm_prepack.py"

@@ -25,8 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "scripts" / "astrbot_plugin_lingshu"
-EXCLUDE_DIRS = {"__pycache__"}
-EXCLUDE_SUFFIX = {".pyc", ".pyo", ".log", ".zip"}
+EXCLUDE_DIRS = {"__pycache__", "_scratch", "垃圾桶", "_ui_probe", "tests"}
+EXCLUDE_SUFFIX = {".pyc", ".pyo", ".log", ".zip", ".tmp"}
 EXCLUDE_NAMES = {"panel-token.txt", ".home", "consent.json",
                  "hippocampus.jsonl", "persona.json", "emotions.jsonl"}
 
@@ -36,7 +36,11 @@ def collect() -> list[Path]:
     for p in sorted(SRC.rglob("*")):
         if p.is_dir():
             continue
-        if any(part in EXCLUDE_DIRS for part in p.relative_to(SRC).parts):
+        rel_parts = p.relative_to(SRC).parts
+        if any(part in EXCLUDE_DIRS for part in rel_parts):
+            continue
+        # LS-118（v5.62）：排除开发探针、临时脚本和冒烟代码
+        if p.name.startswith(("_tmp", "_ci_env_probe", "_panel_smoke")):
             continue
         if p.suffix.lower() in EXCLUDE_SUFFIX or p.name in EXCLUDE_NAMES:
             continue

@@ -82,11 +82,24 @@ def build(src: Path = SRC, out: Path | None = OUT) -> bytes:
     """拼装产物；out=None 时只返回字节、不落盘（--check 用，检查不该改文件）。"""
     shell = (src / "index.html").read_bytes()
     meta = json.loads((src / "blocks.json").read_text(encoding="utf-8"))
+    consumed = 0
     for i, blk in enumerate(meta):
         token = f"<!--@@BLOCK:{i}@@-->".encode()
+        if token not in shell:
+            raise ValueError(f"LS-123 缺失占位符：index.html 中未找到 {token.decode()} 无法嵌入块 {blk['file']}")
         body = (src / blk["file"]).read_bytes()
         close = b"</style>" if blk["kind"] == "style" else b"</script>"
         shell = shell.replace(token, blk["open"].encode() + body + close, 1)
+        consumed += 1
+    
+    # LS-123（v5.62）：面板构建校验所有占位符和块均被消费！
+    # 检查产物中是否仍残留未被替换的 <!--@@BLOCK:*@@--> 占位符
+    leftover = re.findall(rb"<!--@@BLOCK:\d+@@-->", shell)
+    if leftover:
+        raise ValueError(f"LS-123 构建产物中残留未消费的占位符：{[x.decode() for x in leftover]}")
+    if consumed != len(meta):
+        raise ValueError(f"LS-123 ���消费不全：定义了 {len(meta)} 个块，实际消费 {consumed} 个")
+
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(shell)

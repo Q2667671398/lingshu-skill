@@ -33,9 +33,26 @@ EXCLUDE_NAMES = {"panel-token.txt", ".env", "LINGSHU_PANEL_TOKEN", "config.json"
 
 def collect() -> list[Path]:
     """manifest 发布文件 + engine/ 全目录（都要先 sync 生成）。"""
-    # manifest.json 里的发布文件（git 跟踪的核心文件）
-    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    files = [ROOT / rel for rel in manifest["files"]]
+    manifest_p = ROOT / "manifest.json"
+    if not manifest_p.is_file():
+        raise SystemExit("[错误] 找不到 manifest.json，拒绝打包")
+    manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+    
+    # LS-119（v5.62）：DSH 打包遇到清单缺文件必须失败非零退出！
+    missing = []
+    files = []
+    for rel in manifest.get("files", {}):
+        p = ROOT / rel
+        if not p.is_file():
+            missing.append(rel)
+        else:
+            files.append(p)
+    if missing:
+        raise SystemExit(f"[错误] DSH 打包失败：manifest 中有 {len(missing)} 个文件在本地缺失！\n  缺失示例: {', '.join(missing[:5])}")
+
+    # LS-120（v5.62）：将 manifest.json 本身加入 DSH tgz 的根目录，保证安装后能做完整哈希校验
+    files.append(manifest_p)
+
     # engine/ 派生副本（打包时生成，不入库）
     engine = ROOT / "scripts" / "astrbot_plugin_lingshu" / "engine"
     if engine.is_dir():

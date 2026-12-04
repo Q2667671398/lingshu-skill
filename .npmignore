@@ -13,3 +13,11 @@ panel-token.txt
 .env
 config.json
 *.jsonl
+_tmp_*
+_tmp*
+scripts/_tmp*
+scripts/_scratch/
+scripts/_ci_env_probe.py
+scripts/_panel_smoke_v299.py
+垃圾桶/
+_ui_probe/

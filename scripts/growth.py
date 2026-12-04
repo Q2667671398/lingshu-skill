@@ -1688,12 +1688,11 @@ def apply_update(src_dir: Path, dst_dir: Path,
                     + ", ".join(sorted(_missing)[:8])
                     + (f" 等 {len(_missing)} 个" if len(_missing) > 8 else ""))
             def _norm_sha(p: Path) -> str:
+                # LS-121（v5.62）：二进制文件（png, ico等）不执行文本换行归一化，直接取原始字节 SHA
+                if p.suffix.lower() in {".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".woff", ".woff2", ".ttf"}:
+                    return _sha256_file(p)
                 # 规范形态哈希：与 make_manifest.py 生成侧完全一致——
                 # CRLF→LF 归一化（autocrlf/git clone 的换行符差异）+ 剥 UTF-8 BOM
-                # （raw 下载/记事本保存可能带 BOM）。字节形态不同但内容没变的文件
-                # 放行，内容真被篡改仍然拦得住。
-                # 注意分块方式：\r 必须暂存到下一块拼回来再 replace——否则恰好在
-                # 64KB 边界被切成 \r|\n 的换行符会漏归一化，大文件哈希对不上。
                 h = hashlib.sha256()
                 first = True
                 tail = b""
