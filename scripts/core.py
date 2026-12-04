@@ -1622,12 +1622,22 @@ def read_jsonl(path: Path) -> list:
             continue
         except Exception:
             pass
-        # 单行解析失败：可能是多行格式化 JSON。按括号配对把整块累积起来再试，
-        # 避免把一条跨行合法记录当成坏行丢掉。
+        # LS-018（v5.61）：防止残缺 JSONL 块吞掉后续合法记录！
+        # 若单行解析失败，尝试多行聚合时，如果后续某一行本身就是独立的合法 JSON，绝不能被吞进坏块！
         block = [lines[i]]
         depth = _brace_balance(lines[i])
         i += 1
-        while i < n and depth > 0 and len(block) < 200:
+        while i < n and depth > 0 and len(block) < 50:
+            next_line = lines[i].strip()
+            # 探测：若下一行本身已经能独立解析为完整合法 JSON 对象，说明上一行只是残缺坏行，不是跨行对象！
+            if next_line.startswith("{") and next_line.endswith("}"):
+                try:
+                    maybe_valid = json.loads(next_line)
+                    if isinstance(maybe_valid, dict):
+                        # 发现独立合法行，终止当前坏块累积，让外部循环正常处理该行
+                        break
+                except Exception:
+                    pass
             block.append(lines[i])
             depth += _brace_balance(lines[i])
             i += 1
@@ -1834,27 +1844,18 @@ def _locked(path: Path, timeout: float = 10.0):
                 #    （_held() 已为 False 才会走到这里）→ 这是我们自己遗留的锁，立刻接管。
                 #    否则会等满 timeout 才失败，实测能把同进程的 remember 循环卡死。
                 try:
-                    _owner = _lock_owner(lock)
+                    _owner, _host = _lock_owner_info(lock)
                     _age = time.time() - lock.stat().st_mtime
-                    # ⚠ 本进程的锁**绝不能只按 pid 判孤儿**：面板是 ThreadingHTTPServer，
-                    # 多个线程会写同一批 jsonl。A 线程持锁超过宽限期时（全量重写上万条、
-                    # _replace_retry 退避都可能 >1s），B 线程会读到 owner pid == 自己进程
-                    # 而误判"遗留孤儿锁"，把 A 的活锁删掉 → 两线程同时读-改-写 → 静默丢记忆。
-                    # 正确判据是"**本线程是否真持有**"（_held 里有 (锁路径, 线程id)）。
                     _held_by_me = _held_any_thread(lock)
-                    _same_proc = (_owner == os.getpid())
-                    # 通道 A：空锁文件（O_CREAT 与写 pid 之间的窗口）。
-                    # 活着的进程不会把锁空着超过宽限期，所以可接管；
-                    # 但若本线程正持有（重入已在函数开头 return），这里不涉及。
-                    # 空锁文件：本进程没人持有它，且已过宽限期 → 是遗留孤儿，可接管。
-                    # 若本进程有线程正持有（刚 create、还没写 pid 的一瞬）→ 是活锁，别动。
+                    _same_host = (not _host or _host == _HOSTNAME)
+                    _same_proc = (_same_host and _owner == os.getpid())
                     _orphan_empty = (_owner is None and not _held_by_me)
-                    # 通道 B：**持锁进程已死**。与时间无关（只要过了宽限），
-                    # 否则会撞上"STALE_LOCK_SECONDS(30) > timeout(10)"的死角。
-                    _owner_dead = (_owner is not None and not _same_proc
+                    # LS-006（v5.61）：修复共享盘远程锁误判！
+                    # 远程机器持有的活锁，其 PID 在本机探活时大概率返回 Dead（ProcessLookupError），
+                    # 旧逻辑仅根据 `not _pid_alive` 就会误将远程活锁当作孤儿锁 unlink 抢占，导致双机并发破坏数据。
+                    # 规定：只有确认是【同一主机】且 PID 已死，才允许按进程死亡接管孤儿锁！
+                    _owner_dead = (_owner is not None and _same_host and not _same_proc
                                    and not _pid_alive(_owner))
-                    # 本进程 + **没有线程持有** = 真孤儿（守卫已在上面排除"有线程持有"），
-                    # 可以安全接管：否则崩溃/异常后同进程后续写入会一直超时。
                     _owner_self_orphan = _same_proc and not _held_by_me
                     if _age > ORPHAN_LOCK_GRACE and (
                             _orphan_empty or _owner_dead or _owner_self_orphan):
@@ -1865,21 +1866,24 @@ def _locked(path: Path, timeout: float = 10.0):
                         continue
                 except OSError:
                     pass
-                # ② 陈旧锁（持锁进程已死）：久到不可能是正常写盘（正常持锁 <2s）才接管。
-                # 阈值别设太小：dream 整理记忆时持锁会久一点，抢早了就是两个进程同时写。
+                # ② 陈旧锁：超过 STALE_LOCK_SECONDS。
+                # 对本机锁进行 PID 探活；对远程锁（_host != _HOSTNAME），仅当极度超时且无更新才清理
                 try:
                     if time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS:
-                        # 再加一道 pid 探活：持锁进程还活着就别抢（work_flush/dream 可能持锁较久）。
-                        # 同进程（含本进程其它线程）持有的锁一律视为"活着"，绝不接管。
-                        owner = _lock_owner(lock)
-                        if owner is not None and _pid_alive(owner):
-                            pass  # 活着的持锁者：继续等，不接管
-                        else:
-                            try:
-                                lock.unlink()
-                            except OSError:
-                                pass
-                            continue
+                        owner, host = _lock_owner_info(lock)
+                        same_host = (not host or host == _HOSTNAME)
+                        if owner is not None:
+                            if same_host and _pid_alive(owner):
+                                pass  # 本机存活持锁者：不抢
+                            elif not same_host:
+                                # LS-006: 远程主机持锁：非本机不能拿本地 PID 判断生死
+                                pass  # 远程锁在超时窗口内严格保持等待，防止跨主机冲突
+                            else:
+                                try:
+                                    lock.unlink()
+                                except OSError:
+                                    pass
+                                continue
                 except OSError:
                     pass
                 if time.time() > deadline:
@@ -1956,13 +1960,23 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+def _lock_owner_info(lock: Path) -> tuple[int | None, str]:
+    """LS-006（v5.61）：读锁持有者 (pid, host)。读不到返回 (None, '')。"""
+    try:
+        raw = lock.read_text(encoding="utf-8", errors="ignore").strip().lstrip("\ufeff")
+        if not raw:
+            return None, ""
+        parts = raw.split()
+        pid = int(parts[0]) if parts else None
+        host = parts[1] if len(parts) > 1 else ""
+        return pid, host
+    except (OSError, ValueError, IndexError):
+        return None, ""
+
+
 def _lock_owner(lock: Path) -> int | None:
     """读锁文件里记录的持有者 pid；读不到/格式不对返回 None。"""
-    try:
-        raw = lock.read_text(encoding="utf-8", errors="ignore").strip()
-        return int(raw.split()[0]) if raw else None
-    except (OSError, ValueError, IndexError):
-        return None
+    return _lock_owner_info(lock)[0]
 
 
 def lock_writers() -> list[dict]:
@@ -2013,7 +2027,12 @@ def _persona_txn(fn):
 
 def _locked_save_all(records: list) -> None:
     """save_all 的加锁版：并发写记忆不丢更新。"""
-    with _locked(HOME / "hippocampus.jsonl"):
+    # LS-007（v5.61）：统一强化与定向补丁的锁口径！
+    # 之前仅持 hippocampus.jsonl 单锁，却跨层改写了 cortex 和 dust，导致与持 cortex 锁的补丁并发互踩丢失字段。
+    # 固定按三层层级顺序持有锁：
+    with _locked(HOME / "hippocampus.jsonl"), \
+         _locked(HOME / "cortex.jsonl"), \
+         _locked(HOME / "dust.jsonl"):
         existing = load_all()
         by_id = {}
         no_id = []   # 缺 id 的畸形记录也原样保留，不能因为无法索引就悄悄丢掉

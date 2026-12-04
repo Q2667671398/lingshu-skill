@@ -294,6 +294,10 @@ def resolve_conflict_pair(winner_id: str, loser_id: str) -> dict:
         raise PermissionError("记忆库当前只读，无法裁决冲突。")
     with _locked(HOME / "hippocampus.jsonl"):
         records = load_all()
+        # LS-024（v5.61）：禁止记录与自身进行冲突裁决！
+        # 否则会生成 superseded_by=自身 的自环，或自身指向自身的死循环链接并导致记忆从回忆中消失。
+        if str(winner_id).strip() == str(loser_id).strip():
+            raise ValueError(f"冲突裁决的胜出记忆与被取代记忆不能是同一条记录：{winner_id}")
         w = next((m for m in records if m.get("id") == winner_id), None)
         l = next((m for m in records if m.get("id") == loser_id), None)
         if not w:
@@ -757,7 +761,8 @@ def load_all() -> list:
         _cur_mtimes = {}
 
     if _load_cache is not None and _cur_mtimes == _load_cache_files:
-        return [dict(m) for m in _load_cache]  # 返回副本防外部修改污染缓存
+        # LS-022（v5.61）：深拷贝防止嵌套列表/对象（tags、links、entities）被外部原地修改污染进程内缓存
+        return [json.loads(json.dumps(m, ensure_ascii=False)) for m in _load_cache]
 
     raw = (read_jsonl(HOME / "hippocampus.jsonl")
            + read_jsonl(HOME / "cortex.jsonl")
@@ -784,7 +789,7 @@ def load_all() -> list:
     _load_cache = good
     _load_cache_files = _cur_mtimes
     _load_cache_ts = time.time()
-    return [dict(m) for m in good]
+    return [json.loads(json.dumps(m, ensure_ascii=False)) for m in good]
 
 
 def count_recent(layer: str, floor_ts: float, predicate=None) -> int:
@@ -1589,6 +1594,10 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
              fras: dict | None = None,
              source_file: str | None = None,
              avoid: bool = False) -> tuple:
+    # LS-008（v5.61）：公共 remember 入口必须在只读模式下立即拒绝写盘！
+    # 覆盖 --ro、环境只读降级与 readonly_scope()。
+    if READONLY:
+        raise PermissionError("记忆库当前只读，无法写入新记忆。")
     ensure_home()
     text = (text or "").strip()
     if not text:
