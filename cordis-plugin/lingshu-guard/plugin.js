@@ -217,6 +217,13 @@ function describeFor(ctx, bindings, sessionId) {
   ]) {
     const v = merged[key]
     if ((v === null || v === undefined || v === '') && base[key] !== undefined) {
+      // LS-090（v5.57）：**身份字段绝不回退**。
+      // 旧实现对 senderId 也执行本回退：实时服务解析不出 sender（群聊
+      // conversationKey 拿不到 sender）时，会把 session-pre-bind 事件里的
+      // 旧 authors 快照顶上去——于是"这一轮到底是谁在说话"变成上一次的人。
+      // 后果：未知/他人发言被误判成旧 owner，直接拿到 owner 级工具权限（提权）。
+      // 现在 senderId 走 fail-closed：实时为空就保持空，owner 判定自然失败。
+      if (key === 'senderId') continue
       merged[key] = base[key]
     }
   }

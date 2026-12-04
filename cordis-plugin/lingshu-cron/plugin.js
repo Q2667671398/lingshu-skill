@@ -23,7 +23,7 @@
 // shadow=false。90% 的 capture 永不自动执行（插件拿不到会话原文，绝不自己拼），
 // 只记一条待人工确认的逃生建议并在会话里提醒一次。详见下方 WATER 段注释。
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -480,14 +480,24 @@ function runBrain(pythonExe, pythonCmdFallback, brainPy, argv, timeoutMs) {
           cwd: homedir(),
         })
       } else {
-        const comspec = process.env.ComSpec ?? 'cmd.exe'
+        // LS-089（v5.57）：原先无 pythonExe 时手工拼 cmd 命令行
+        //   `[`"${pythonCmd}"`, ...args.map(a => `"${a}"`)].join(' ')`
+        // 再交给 cmd.exe /c 执行。cron 的 argv 里含**用户可控的提醒正文**，
+        // 攻击者只要在回复里塞 `& calc.exe &` 之类元字符，双引号内的 `&` 会
+        // 被 cmd.exe 当命令分隔符 → 命令注入（severity: critical）。
+        // 修法：**彻底消除 cmd.exe 这一跳**。pythonExe 缺失时解析出绝对路径
+        // 直接 spawn（不经过 shell，argv 数组逐参传递，元字符不再是分隔符）。
         const pythonCmd = pythonCmdFallback || 'python'
-        const cmdline = [`"${pythonCmd}"`, ...args.map((a) => `"${a}"`)].join(' ')
-        child = spawn(comspec, ['/d', '/s', '/c', cmdline], {
+        let resolvedExe = pythonCmd
+        try {
+          const wh = spawnSync('where', [pythonCmd], { windowsHide: true, encoding: 'utf8', timeout: 3000 })
+          const firstLine = String(wh.stdout || '').split(/\r?\n/).find((s) => s.trim())
+          if (wh.status === 0 && firstLine) resolvedExe = firstLine.trim()
+        } catch { /* 解析失败则用原名，仍走无 shell spawn */ }
+        child = spawn(resolvedExe, args, {
           windowsHide: true,
-          windowsVerbatimArguments: true,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-          cwd: homedir(), // 同上：不把宿主 cwd（可能在插件目录内）占给子进程
+          cwd: homedir(),
         })
       }
     } catch (e) {

@@ -58,16 +58,28 @@ def _wait_up(port, timeout=20):
     return False
 
 
-def _kill_port(port):
+def _safe_kill(proc: subprocess.Popen | None) -> None:
+    """LS-146（v5.57）：禁止按端口结束任意系统进程。
+
+    原 `_kill_port(port)` 会查询监听该端口的所有 PID 并无条件执行 taskkill /F。
+    如果随机端口碰巧撞上无关后台服务（甚至系统服务），会直接误杀用户进程。
+    只终止本测试明确启动并跟踪的 Popen 实例。
+    """
+    if proc is None:
+        return
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                            f"(Get-NetTCPConnection -LocalPort {port} -State Listen "
-                            f"-ErrorAction SilentlyContinue).OwningProcess"],
-                           capture_output=True, text=True, timeout=20)
-        for pid in set(x for x in (r.stdout or "").split() if x.isdigit()):
-            subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, timeout=15)
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            proc.kill()
     except Exception:
         pass
+
+
+def _kill_port(port):
+    # LS-146：已淘汰危险的盲目 taskkill，保留空实现以防外部引用
+    pass
 
 
 def test_port_is_exclusive():
