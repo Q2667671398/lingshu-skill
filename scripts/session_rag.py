@@ -95,7 +95,14 @@ def ingest_messages(rows, *, session: str = "default", platform: str = "",
                 skipped += 1
                 continue
             role = str(r.get("role") or "other").lower()
-            ts = float(r.get("ts") or r.get("created") or 0)
+            # LS-046（v5.71）：隔离会话批次中的脏时间戳！
+            # 旧实现 float("bad") 直接抛 ValueError——一条脏 ts 让**整批**合法
+            # 消息全部回滚。现在单条 try/except：脏时间戳记 skipped 并继续。
+            try:
+                ts = float(r.get("ts") or r.get("created") or 0)
+            except (TypeError, ValueError):
+                skipped += 1
+                continue
             # LS-034（v5.65）：主键纳入 platform 和 workspace 作用域
             mid = _msg_id(session, role, ts, text, platform=platform, workspace=workspace)
             try:
@@ -145,24 +152,39 @@ def _scope_clauses(*, workspace=None, platform=None,
 
 def search(query: str, k: int = 10, *, path=None, workspace=None,
            platform=None) -> list[dict]:
-    """FTS/LIKE 检索；workspace/platform 为可选精确过滤，缺省不过滤（保持旧行为）。"""
+    """FTS/LIKE 检索；workspace/platform 为可选精确过滤，缺省不过滤（保持旧行为）。
+
+    LS-047（v5.71）：检索是只读操作——库不存在时返回空结果，绝不自动建库建表。
+    """
     q = str(query or "").strip()
     if not q:
         return []
     limit = max(1, int(k))
-    with connect(path) as conn:
-        conn.executescript(SCHEMA)
+    # 库不存在：只读语义，返回空而不创建
+    _p = Path(path) if path else db_path()
+    if not _p.is_file():
+        return []
+    try:
+        conn = _connect_readonly(path)
+    except FileNotFoundError:
+        return []
+    with conn:
         # FTS5 trigram 只对 ≥3 字符的词元建索引：中文两字词（"云南"）MATCH 不到，
         # 短查询走 LIKE 兜底（200k 条内可接受；更长的词仍走 FTS 排序）。
         if len(q) < 3:
-            scope, scope_params = _scope_clauses(workspace=workspace, platform=platform)
-            rows = conn.execute(
-                "SELECT id, session, platform, workspace, role, ts, text, 0.0 AS score"
-                f" FROM messages WHERE text LIKE ?{scope} ORDER BY ts DESC LIMIT ?",
-                [f"%{q}%", *scope_params, limit]).fetchall()
-            return [{"id": r["id"], "session": r["session"], "platform": r["platform"],
-                     "workspace": r["workspace"], "role": r["role"], "ts": r["ts"],
-                     "text": r["text"], "score": float(r["score"] or 0.0)} for r in rows]
+            try:
+                scope, scope_params = _scope_clauses(workspace=workspace, platform=platform)
+                rows = conn.execute(
+                    "SELECT id, session, platform, workspace, role, ts, text, 0.0 AS score"
+                    f" FROM messages WHERE text LIKE ?{scope} ORDER BY ts DESC LIMIT ?",
+                    [f"%{q}%", *scope_params, limit]).fetchall()
+                return [{"id": r["id"], "session": r["session"], "platform": r["platform"],
+                         "workspace": r["workspace"], "role": r["role"], "ts": r["ts"],
+                         "text": r["text"], "score": 0.0} for r in rows]
+            except sqlite3.OperationalError:
+                # 表未建（空库文件）：如实返回空
+                return []
+        # 长查询：FTS5 bm25 相关性排序（mode=ro 连接下 FTS 虚表只读可用）
         try:
             scope, scope_params = _scope_clauses(workspace=workspace, platform=platform,
                                                  prefix="m.")
@@ -185,16 +207,41 @@ def search(query: str, k: int = 10, *, path=None, workspace=None,
              "text": r["text"], "score": float(r["score"] or 0.0)} for r in rows]
 
 
+def _connect_readonly(path=None):
+    """LS-047（v5.71）：只读连接——文件不存在或只读时绝不自动建库建表。"""
+    p = Path(path) if path else db_path()
+    if not p.is_file():
+        raise FileNotFoundError(f"会话库不存在：{p}")
+    conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def stats(path=None) -> dict:
-    """库概览：总数 + 按 platform/workspace 分组计数（P1 多平台/多工作区可见性）。"""
-    with connect(path) as conn:
-        conn.executescript(SCHEMA)
-        n = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
-        sess = conn.execute("SELECT count(DISTINCT session) AS n FROM messages").fetchone()["n"]
-        by_platform = {str(r["platform"] or ""): r["n"] for r in conn.execute(
-            "SELECT platform, count(*) AS n FROM messages GROUP BY platform ORDER BY n DESC")}
-        by_workspace = {str(r["workspace"] or ""): r["n"] for r in conn.execute(
-            "SELECT workspace, count(*) AS n FROM messages GROUP BY workspace ORDER BY n DESC")}
+    """库概览：总数 + 按 platform/workspace 分组计数（P1 多平台/多工作区可见性）。
+
+    LS-047（v5.71）：只读查询用 mode=ro 连接且不自动建库建表——
+    查询一个不存在的库应报"不存在"而不是凭空创建一个空库。
+    """
+    try:
+        conn = _connect_readonly(path)
+    except FileNotFoundError as exc:
+        return {"messages": 0, "sessions": 0, "path": str(path or db_path()),
+                "by_platform": {}, "by_workspace": {}, "error": str(exc)}
+    try:
+        with conn:
+            n = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
+            sess = conn.execute("SELECT count(DISTINCT session) AS n FROM messages").fetchone()["n"]
+            by_platform = {str(r["platform"] or ""): r["n"] for r in conn.execute(
+                "SELECT platform, count(*) AS n FROM messages GROUP BY platform ORDER BY n DESC")}
+            by_workspace = {str(r["workspace"] or ""): r["n"] for r in conn.execute(
+                "SELECT workspace, count(*) AS n FROM messages GROUP BY workspace ORDER BY n DESC")}
+    except sqlite3.OperationalError as exc:
+        # 表还没建（空库文件）：如实报告空态，不替用户建表
+        return {"messages": 0, "sessions": 0, "path": str(path or db_path()),
+                "by_platform": {}, "by_workspace": {}, "error": str(exc)}
+    finally:
+        conn.close()
     return {"messages": n, "sessions": sess, "path": str(path or db_path()),
             "by_platform": by_platform, "by_workspace": by_workspace}
 

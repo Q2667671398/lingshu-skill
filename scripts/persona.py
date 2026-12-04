@@ -350,10 +350,12 @@ def load_persona() -> dict:
                 log_event("persona", "检测到人格空态，已自动从 persona.lastgood.json 回滚", level="warn")
                 # AUTOHEAL-COMMIT（v5.56）：立即写回盘，否则下次 load 又读到空态 →
                 # 反复回滚 + 反复告警（实测 5 分钟刷 78 条 warn）。写回失败不影响返回值。
-                try:
-                    atomic_json(HOME / "persona.json", _good)
-                except Exception:
-                    pass
+                # LS-026（v5.71）：人格自愈绝不能在只读模式写盘！
+                if not READONLY:
+                    try:
+                        atomic_json(HOME / "persona.json", _good)
+                    except Exception:
+                        pass
     except Exception:
         pass
 
@@ -426,8 +428,12 @@ def save_persona(p: dict) -> None:
         atomic_json(HOME / "persona.json", p)
         # PERSONA-AUTOHEAL（v5.54）：每次成功保存"有名字"的人格，同步留一份 lastgood。
         # 这样无论哪条路径把人格写空，load_persona 都能自动回滚——不再依赖人工恢复。
+        # LS-027（v5.71）：写回 lastgood 前执行完整结构校验！
+        # lastgood 是人格的最后一道网——若把带坏字段的人格快照进去，
+        # 空态回滚时会原样恢复坏数据。校验失败绝不留底（宁缺勿错）。
         try:
             if str(((p.get("identity") or {}).get("名字") or "")).strip():
+                _validate_persona_struct(p, "persona.lastgood.json")
                 atomic_json(HOME / "persona.lastgood.json", p)
         except Exception:
             pass

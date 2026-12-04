@@ -786,6 +786,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
     const prev = Number(st.max) || 0
     if (level <= prev) return null // 档位只推进一次（首次跨 75/90 各做一次）
     let noticeText = null
+    let delivered = true   // LS-110: 本档动作是否成功投递（busy 等临时状态不算消费）
     // 75%：该做梦了。直接从低位跳到 90% 时也补做这一档（prev < 75）。
     // 复用 turn-stopping 那条任务名 'dream'：全局同一时刻只许一份 dream 在跑
     // （与轮次驱动的 dream 撞车时返回 busy，如实记 executed=false）。
@@ -794,6 +795,10 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       if (consent && wcfg.shadow === false) {
         const fired = fire({ id: 'dream', argv: ['dream', '--auto'] })
         recordWaterAuto(75, 'dream --auto', fired, fired ? 'executed' : 'busy')
+        // LS-110（v5.71）：水位动作失败时允许后续重试！
+        // busy（dream 已在跑）只是暂时的——若此刻消费掉档位，这 75% 的
+        // dream 就永远不会再补做。只有成功投递才推进档位。
+        delivered = fired
       } else {
         // 影子模式或没给同意：只记"本来会做什么"，不动手
         recordWaterAuto(75, 'dream --auto', false, consent ? 'shadow' : 'no-consent')
@@ -804,7 +809,10 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       recordWaterAuto(90, 'capture', false, 'no-verbatim')
       noticeText = escapeSuggestion(pct, source)
     }
-    waterAutoState.set(agent, { max: level })
+    // LS-110: 仅成功投递后消费档位；busy 等临时状态解除后下一轮可重试
+    if (delivered) {
+      waterAutoState.set(agent, { max: level })
+    }
     return noticeText
   }
 
@@ -843,8 +851,18 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         }
       } catch {} // 顶层兜底
       finally {
-        if (ok) convo.set(agent, { text: '', seen: buf?.seen }) // 清空缓冲，但保留游标（防止重复攒旧消息）
-        else if (text.length > 200_000) {
+        // LS-097（v5.71）：extract 成功只清理**已提交前缀**！
+        // 旧实现把整个缓冲清空——子进程运行期间（可达数秒）新攒进来的对话
+        // 会被一并清掉（数据丢失）。现在按快照长度截掉已提交部分，
+        // 保留 extract 运行期间新增的文本和游标。
+        if (ok) {
+          const cur = convo.get(agent) || { text: '', seen: [] }
+          const committed = (buf?.text || '')
+          const curText = cur.text || ''
+          // 快照仍是当前缓冲的前缀 → 截掉前缀；否则（已被截断兜底改写）保守清空
+          const rest = curText.startsWith(committed) ? curText.slice(committed.length) : ''
+          convo.set(agent, { text: rest, seen: buf?.seen })
+        } else if (text.length > 200_000) {
           // 兜底防爆内存：截断保留头部 100k 而非全丢，并至少告警一次（#64）
           // ★ 必须用 ctx.logger（审计 plugin.js:766）：模块作用域里没有裸 `logger`
           // （只有 ctx.logger 和本地 warn()，而后者是 once-only——这里丢的是数据，
@@ -1405,19 +1423,23 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           // diagnose 只报告），绝不自动 capture（拿不到原文）也绝不 purge（物理删除）。
           const th = pressureThresholds()
           if (pct >= th.force_at) {
-            const did = await runForceActions(pythonExe, brainPy)
-            if (st.forceAt !== true) {
-              st.forceAt = true
-              waterState.set(agent, st)
-              return {
-                ...decision,
-                messages: [...decision.messages, notice(
-                  `【灵枢·水位 ${pct}%】已到强制自救线（${th.force_at}%），已自动执行无破坏性压缩：${did || '无可用动作'}。`
-                  + `现在只做三件事之一：① 让用户确认封存 capture；② 结束本轮话题；③ 继续也得先说明风险。不要再开新话题。`,
-                )],
-              }
+            // LS-098（v5.71）：高水位自救每个档位只执行一次！
+            // 旧实现先 await runForceActions 再检查 forceAt 消费状态——
+            // 连续 99% 时每个 pre-step 都会重复启动子进程（auto-archive 风暴）。
+            // 现在先检查档位消费状态，已执行过就只提示不再跑。
+            if (st.forceAt === true) {
+              return decision
             }
-            return decision
+            const did = await runForceActions(pythonExe, brainPy)
+            st.forceAt = true
+            waterState.set(agent, st)
+            return {
+              ...decision,
+              messages: [...decision.messages, notice(
+                `【灵枢·水位 ${pct}%】已到强制自救线（${th.force_at}%），已自动执行无破坏性压缩：${did || '无可用动作'}。`
+                + `现在只做三件事之一：① 让用户确认封存 capture；② 结束本轮话题；③ 继续也得先说明风险。不要再开新话题。`,
+              )],
+            }
           }
           if (pct >= th.hard_at && st.hardAt !== true) {
             st.hardAt = true

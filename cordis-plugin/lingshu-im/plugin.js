@@ -25,7 +25,7 @@
 // 数据安全：只读记忆库 + 仅在用户显式 capture-on 后写回本人原话；不改宿主
 // 人格、不改 dsh-im 配置、不写入任何非本插件命名空间的状态。
 
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -158,6 +158,23 @@ function findPythonExe(configured) {
   )
   for (const p of candidates) {
     if (existsSync(p)) return p
+  }
+  // LS-108（v5.71）：修复 Windows .cmd Python 启动方式！
+  // 旧实现候选全落空时返回 null，runBrain 退化成 spawn('python', ...)——
+  // Node 18+ 出于安全禁止 spawn 直接执行 .cmd/.bat（EINVAL），conda/Store
+  // 的 python 都经过 .cmd shim，导致召回和写回**静默返回 null**。
+  // 现在用 `where python` 同步探测 PATH 里真实的 python.exe/优先 exe。
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('where.exe', ['python'], { encoding: 'utf8', timeout: 3000 })
+      const lines = String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      // 优先真实 .exe（排除 Store 的 python.exe stub 不太好区分，但至少拿到真实路径）
+      const exe = lines.find((s) => s.toLowerCase().endsWith('.exe'))
+      if (exe && existsSync(exe)) return exe
+      // 只有 .cmd/.bat：返回它（runBrain 的数组 spawn 路径 + 元字符校验已防护）
+      const cmd = lines.find((s) => /\.(cmd|bat)$/i.test(s))
+      if (cmd && existsSync(cmd)) return cmd
+    } catch { /* where 失败就走原 null 路径 */ }
   }
   return null
 }
@@ -342,6 +359,7 @@ export function apply(ctx, config) {
   const lastInjected = new Map()   // agent -> 上一条已处理的用户消息 id
   const seenBySession = new Map()  // sessionId -> Set(已注入记忆 id)
   const captureSeen = new Map()    // agent -> 最近已写回的消息 id（防同轮重复）
+  const lastIdentityFp = new Map() // LS-106: agent -> 上次注入身份指纹（channel\u0000user），重绑定时替换旧提示
   const lastCapture = new Map()    // `${channel}\u0000${group}\u0000${user}` -> 毫秒时间戳
   const consentCache = new Map()   // user -> { mt, ok }（按 mtime 失效，授权后下一条即生效）
 
@@ -498,8 +516,16 @@ export function apply(ctx, config) {
     const key = `${id.channel}\u0000${id.group}\u0000${id.user}`
     const now = Date.now()
     if (now - (lastCapture.get(key) || 0) < cfg.captureInterval * 1000) return
+    // LS-107（v5.71）：为 capture 节流增加在飞标记！
+    // 旧实现在 await ensureBrainPy() 之前只读不占——两条快速连续消息
+    // 都能通过节流检查，并发绕过 captureInterval 重复写回。
+    // 现在进入写回前先原子占用节流键：失败路径回退到"半周期后重试"。
+    lastCapture.set(key, now)
     const brainPy = await ensureBrainPy()
-    if (!brainPy) return
+    if (!brainPy) {
+      lastCapture.delete(key)   // 释放占用，下条消息可重试
+      return
+    }
     // 聊天原话是用户亲述 → source=user（冲突时按用户原话取代）。
     const argv = [
       'channel', 'remember', '聊天原话：' + text.slice(0, cfg.maxText),
@@ -514,7 +540,7 @@ export function apply(ctx, config) {
     const out = await runBrain(findPythonExe(cfg.python), cfg.python, brainPy, argv,
       cfg.timeoutMs, cfg.memoryHome)
     if (out === null) {
-      // 失败退避：半个周期后再试，别把一个周期全丢掉
+      // 失败退避：半个周期后再试，别把一个周期全丢掉（释放占用 + 缩短下次窗口）
       lastCapture.set(key, now - cfg.captureInterval * 1000 + Math.min(30, cfg.captureInterval) * 1000)
       return
     }
@@ -570,14 +596,6 @@ export function apply(ctx, config) {
 
       let messages = Array.isArray(decision.messages) ? decision.messages : []
       const original = decision.messages
-      // 清理上一轮自己注入的召回块（身份块留着，工具步骤还要用）。这样无论
-      // cron 包裹在本插件外层还是内层，结果都一致，且召回块只保留最新一份。
-      if (messages.some((m) => m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_RECALL))) {
-        messages = messages.filter((m) => !(m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_RECALL)))
-      }
-      // 清掉了旧召回块但本步不需要再注入时，也要把清理结果交回去。
-      const pruned = messages !== original
-      const finish = () => (pruned ? { ...decision, messages } : decision)
       // 找最新的用户消息（跳过本插件/cron 注入的、跳过 assistant/工具结果）。
       let newest = null
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -589,8 +607,25 @@ export function apply(ctx, config) {
         break
       }
       if (!newest) return finish()
-
       const msgKey = String(newest.m.id ?? createHash('sha1').update(newest.text).digest('hex'))
+      const sameUserTurn = (lastInjected.get(agent) === msgKey)
+      // LS-105（v5.71）：后续工具步骤保留或重建 IM 召回块！
+      // 旧实现无条件清理旧召回块 + 同一 msgKey 提前返回——工具调用后的
+      // 最终回答步骤看不到记忆。同一轮次（msgKey 相同）时保留旧召回块原样返回。
+      if (sameUserTurn) {
+        const stillHasRecall = messages.some(
+          (m) => m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_RECALL))
+        return decision   // 同一轮次：消息原样放行，召回/身份块都在
+      }
+      // 新一轮用户消息：清理上一轮自己注入的召回块（身份块留着，工具步骤还要用）。
+      if (messages.some((m) => m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_RECALL))) {
+        messages = messages.filter((m) => !(m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_RECALL)))
+      }
+      // 清掉了旧召回块但本步不需要再注入时，也要把清理结果交回去。
+      let pruned = messages !== original
+      const finish = () => (pruned ? { ...decision, messages } : decision)
+      if (!newest) return finish()
+
       const sessionId = sessionIdOf(agent) || msgKey
 
       // ---- 自动写回：只写用户原话，先授权后落盘；fire-and-forget 不阻塞回合
@@ -606,14 +641,31 @@ export function apply(ctx, config) {
         }
       }
 
-      // ---- 注入：同一用户消息只处理一次（工具调用的后续步骤不重复）
-      if (lastInjected.get(agent) === msgKey) return finish()
+      // ---- 注入：标记本轮已处理（工具调用的后续步骤走上面的 sameUserTurn 保留路径）
       lastInjected.set(agent, msgKey)
 
       let hint = ''
+      let _fp = ''
       if (cfg.identityHint) {
         const has = messages.some((m) => m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_IDENTITY))
-        if (!has) hint = identityLine(id)
+        // LS-106（v5.71）：会话重绑定后刷新身份提示！
+        // 旧实现只看"有没有身份块"——同一会话换人（重绑定到新 sender）时，
+        // 旧用户的身份提示仍在，新 sender 沿用旧用户提示（张冠李戴）。
+        // 现在记录上次注入的身份指纹（channel+user），不一致时替换旧块。
+        _fp = `${id.channel}\u0000${id.user}`
+        if (has) {
+          if (lastIdentityFp.get(agent) === _fp) {
+            // 同一身份且块还在：不再重复注入
+          } else {
+            // 身份变了：替换旧的（清理后由下面的 text 重新注入）
+            messages = messages.filter((m) => !(m?.source?.name === INJECT_SOURCE && messageText(m).includes(MARK_IDENTITY)))
+            pruned = true
+            hint = identityLine(id)
+          }
+        } else {
+          hint = identityLine(id)
+        }
+        lastIdentityFp.set(agent, _fp)
       }
 
       let recall = ''

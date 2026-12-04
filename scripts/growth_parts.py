@@ -95,7 +95,11 @@ def parse_frontmatter(text: str) -> tuple:
     以及常见简写（值里含冒号、以 # 开头）。够读 DSH / Claude / Trae 各家的 SKILL.md。
     """
     text = text.lstrip("\ufeff")
-    if not text.startswith("---"):
+    # LS-055（v5.71）：开界与闭界采用一致的整行判断！
+    # 旧写法 startswith("---") 会把 "---not-a-delimiter" 这种**整行**误当开界，
+    # 吞掉后面的正文。开界必须也是独立成行的 "---"（行尾只允许空白）。
+    _first_line = text.split("\n", 1)[0].rstrip()
+    if _first_line != "---":
         return {}, text
     # 闭界必须是整行 "---"（行尾可带空白）：裸 find("\n---") 会把正文里
     # "---xxx" 这类行误当边界，导致 head 被提前截断

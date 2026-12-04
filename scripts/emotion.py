@@ -1090,13 +1090,24 @@ def emotion_arc(days: int = 7) -> dict:
 # 原依赖 brain.py 的星号合并命名空间——单独 import emotion 就 NameError
 # （实测：persona.daily_drift 调 _emo.feel 时崩 "load_persona is not defined"）。
 # 这里补一个安全的本地绑定：优先用已有合并名，缺失则直接取 persona 模块的实现。
+# LS-028（v5.71）：补齐 emotion.py 独立导入依赖——mind_state / default_onboarding
+# 同样定义在 persona.py（rational() 等运行路径会用到），一并纳入回退绑定。
 try:
-    load_persona  # noqa: B018  已由 brain 合并命名空间提供
+    load_persona, mind_state  # noqa: B018  已由 brain 合并命名空间提供
 except NameError:  # pragma: no cover - 仅在单独 import 时触发
     try:
-        from persona import load_persona, save_persona  # type: ignore
+        from persona import (load_persona, save_persona, mind_state,
+                             default_onboarding)  # type: ignore
     except Exception:
         pass
+else:
+    try:
+        mind_state  # noqa: B018
+    except NameError:
+        try:
+            from persona import mind_state  # type: ignore
+        except Exception:
+            pass
 
 
 def emotion_cfg() -> dict:

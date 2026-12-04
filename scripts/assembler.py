@@ -61,10 +61,16 @@ def plan(parts: dict, budget: int = 40000, *, ratios: dict | None = None,
     budget = max(1, int(budget))
     ratios = {**DEFAULT_RATIOS, **(ratios or {})}
     # 输出预留：min(max_tokens, 25% 窗口)，与附录 C 的 outputHeadroomMaxPct 一致
+    # LS-056（v5.71）：钳制输出预留和可用上下文范围！
+    # 旧写法不设防——output_reserve 传负数时 reserve<0 → usable > 总预算；
+    # 传 >1 时 reserve 吃掉全部窗口。现在 reserve 强制钳在 [0, budget]。
+    _or = float(output_reserve) if output_reserve is not None else 0.25
+    _or = max(0.0, min(1.0, _or))
     if max_output_tokens:
-        reserve = min(int(max_output_tokens), int(budget * output_reserve))
+        reserve = min(int(max_output_tokens), int(budget * _or))
     else:
-        reserve = int(budget * output_reserve)
+        reserve = int(budget * _or)
+    reserve = max(0, min(budget, reserve))
     usable = max(1, budget - reserve)
 
     texts = {name: str(parts.get(name) or "") for name in SECTIONS}

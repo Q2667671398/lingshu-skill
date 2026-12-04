@@ -143,7 +143,13 @@ def collect(repo: str | None = None) -> dict | None:
 
 
 def decide(ev: dict, state: dict, force: bool = False) -> dict:
-    """是否需要写：HEAD 变了 / 工作区有改动 / 强制。"""
+    """是否需要写：HEAD 变了 / 工作区有**新**改动 / 强制。
+
+    LS-054（v5.71）：避免同一脏工作区重复 checkpoint！
+    旧实现只看 `ev["changed"] > 0`——HEAD 没动、脏文件也没增减时（cron 每轮
+    收尾都会触发），同一份脏工作区会被反复 remember 成重复记忆。
+    现在同时比较上次记录的 changed 数：HEAD 与改动数均未变化 → 不重复记。
+    """
     prev = state.get(ev["repo"]) or {}
     if force:
         return {"write": True, "reason": "force"}
@@ -151,8 +157,13 @@ def decide(ev: dict, state: dict, force: bool = False) -> dict:
         return {"write": True, "reason": "首次收尾"}
     if prev.get("head") != ev["head"]:
         return {"write": True, "reason": f"HEAD {prev.get('head', '?')} → {ev['head']}"}
+    _prev_changed = prev.get("changed")
     if ev["changed"] > 0:
-        return {"write": True, "reason": f"工作区有 {ev['changed']} 处未提交改动"}
+        if _prev_changed == ev["changed"]:
+            return {"write": False,
+                    "reason": f"HEAD 与改动数均未变化（{ev['changed']} 处），不重复记"}
+        return {"write": True,
+                "reason": f"工作区改动 {_prev_changed} → {ev['changed']} 处"}
     return {"write": False, "reason": "与上次收尾一致，不重复记"}
 
 

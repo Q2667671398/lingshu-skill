@@ -43,12 +43,16 @@ def scan() -> dict[str, str]:
         parts = set(rel.parts)
         if parts & EXCLUDE_PARTS or rel.suffix.lower() in EXCLUDE_SUFFIXES or not p.is_file():
             continue
-        # 下划线开头 = 作者本地的临时脚本（.gitignore 里 ``_*`` 永远不推送）。
-        # 算进清单会让本地 --check 通过、CI 干净检出必失败（v3.21 的 CI 红灯）。
-        if rel.name.startswith("_"):
-            continue
+        # LS-122（v5.71）：让 checksum 覆盖 _conf_schema.json！
+        # 下划线开头 = 作者本地的临时脚本（.gitignore 里 ``_*`` 永远不推送），
+        # 但显式列入 INCLUDE_FILES 的发布文件（如 _conf_schema.json）必须
+        # **先于**该启发式判定——否则合法发布文件被当成临时脚本排除，
+        # 引擎改配置校验规则后 checksum 不校验、同步后无人发现漂移。
         if posix in INCLUDE_FILES or any(posix.startswith(x) for x in INCLUDE_PREFIXES):
             out[posix] = _sha(p)
+            continue
+        if rel.name.startswith("_"):
+            continue
     return out
 
 

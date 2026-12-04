@@ -25,6 +25,7 @@ import base64
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -413,6 +414,11 @@ def cloud_extension_download(ext_id: str) -> dict:
         raise FileExistsError("该拓展已安装，请先删除 extensions/installed 下同名目录")
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names = z.namelist()
+        # LS-068（v5.71）：拒绝空扩展 ZIP 安装成功！
+        # 旧实现只查文件数上限——空包（0 个文件）也能"安装成功"，装出一个
+        # 空目录还显示"已安装"。现在要求至少一个有效文件。
+        if not names or all(n.endswith("/") for n in names):
+            raise ValueError("拓展包是空的（没有任何文件），拒绝安装")
         if len(names) > panels.ZIP_MAX_FILES:
             raise ValueError("拓展包文件数超限")
         total = sum(i.file_size for i in z.infolist())
@@ -464,7 +470,25 @@ def _safe_name(name: str) -> bool:
 
 
 def cloud_shot(name: str, ext: str) -> bytes:
-    """取云端截图字节（前端 <img> 直连本机代理端点，避免跨域/混合内容问题）。"""
+    """取云端截图字节（前端 <img> 直连本机代理端点，避免跨域/混合内容问题）。
+
+    LS-062（v5.71）：统一截图清单字段与读取参数！
+    清单里 `screenshot` 存的是**完整文件名**（如 "demo.png"），而旧实现要求
+    调用方把 ext 拆成 ".png" 单独传——前端直接把清单字段塞进 ext 参数时，
+    拼出 "shots/demo{demo.png}" 这种不存在的路径。现在兼容两种传法：
+    ext 以 "." 开头按扩展名处理；否则视为完整文件名（忽略多余的 name 前缀）。
+    """
+    ext = str(ext or "").strip()
+    if not ext.startswith("."):
+        # 传入的是完整文件名（清单 screenshot 字段）：剥掉 name 前缀留扩展名
+        _fname = ext.lower()
+        if _fname == str(name).strip().lower():
+            ext = ".png"          # 只给了面板名（老清单只有名字）：用默认 png
+        elif _fname.startswith(str(name).strip().lower()):
+            ext = _fname[len(str(name).strip()):]
+        if not ext.startswith("."):
+            ext = Path(ext).suffix or ".png"
+    ext = ext.lower()
     if ext not in SHOT_WHITELIST:
         raise ValueError("截图扩展名不支持")
     c = _cfg()
@@ -615,12 +639,34 @@ def _push_one(kind: str, repo: str, token: str, branch: str, name: str,
 
     kind_key 决定子目录与清单键：panels → panels/xxx.zip + index.json.panels，
     extensions → extensions/xxx.zip + index.json.extensions（同一份 index.json）。
+
+    LS-067（v5.71）：防止云发布并发覆盖共享 index！
+    旧实现的"读旧清单→合并→回写"在两个发布同时跑时会互相覆盖：
+    A 读到旧清单、B 读到旧清单、A 写回（带 A 条目）、B 写回（**丢掉 A 条目**）。
+    现在用进程级互斥锁串行化"读-改-写"窗口；锁只保护本机并发，
+    跨机器场景靠回写前二次读取对比 updated 做最后防线。
     """
+    global _PUBLISH_LOCK
     put = _gitee_put if kind == "gitee" else _github_put
     get = _gitee_get if kind == "gitee" else _github_get
     put(repo, f"{kind_key}/{name}.zip", token, branch, zbytes, msg, author)
     if shot is not None:
         put(repo, f"shots/{name}{shot_ext}", token, branch, shot, msg, author)
+    with _PUBLISH_LOCK:
+        _push_index_entry(kind, repo, token, branch, name, entry, msg,
+                          kind_key=kind_key, author=author)
+
+
+# LS-067: 云发布共享 index 的读-改-写互斥锁（进程级；个人市场单机足够）
+_PUBLISH_LOCK = threading.Lock()
+
+
+def _push_index_entry(kind: str, repo: str, token: str, branch: str, name: str,
+                      entry: dict, msg: str, kind_key: str = "panels",
+                      author: dict | None = None) -> None:
+    """index.json 合并回写（必须在 _PUBLISH_LOCK 内调用）。"""
+    put = _gitee_put if kind == "gitee" else _github_put
+    get = _gitee_get if kind == "gitee" else _github_get
     # index.json 合并回写：读旧清单 → 覆盖同名条目 → 写回（并发竞争可接受，个人市场）
     #
     # ⚠ fail-closed：**只有"清单确实不存在"才可以新建空清单**。

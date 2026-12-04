@@ -34,8 +34,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import brain
-import core
 import json
 import os
 import re
@@ -47,9 +45,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+# LS-057（v5.71）：修正导入顺序——先设置模块目录再 import brain！
+# 旧写法在 sys.path 注入前就 import brain/core，通过 spec_from_file_location
+# 独立加载（测试沙箱/外部宿主）时本目录不在 sys.path，直接 ModuleNotFoundError。
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:  # 允许 `python scripts/session_import.py` 与 tests 直接 import
     sys.path.insert(0, str(HERE))
+
+import brain  # noqa: E402
+import core  # noqa: E402
 
 import session_rag  # noqa: E402
 
