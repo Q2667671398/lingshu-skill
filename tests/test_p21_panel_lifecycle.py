@@ -128,14 +128,23 @@ def test_alive_endpoint_exists():
     p = _serve(env, 18815)
     try:
         # 它会被按住最多 25 秒；这里只用 1 秒超时确认"不是 404"
+        # LS-150（v5.70）：仅接受真实端点响应——连接拒绝/重置/DNS 错误都算失败！
+        # 旧实现 `except Exception: got = True` 把所有网络故障都当"服务端按住"，
+        # 服务根本没起来（连接拒绝）也照样通过。现在只有 404 之外的真实 HTTP 响应
+        # 或明确的读超时（服务端按住长轮询）才通过。
         try:
             urllib.request.urlopen("http://127.0.0.1:18815/api/alive", timeout=1).read()
             got = True
         except urllib.error.HTTPError as exc:
             got = exc.code != 404
+        except urllib.error.URLError as exc:
+            reason = getattr(exc, "reason", "")
+            got = isinstance(reason, TimeoutError) or "timed out" in str(reason).lower()
+        except (TimeoutError, socket.timeout):
+            got = True          # 读超时=正常（服务端正按住它）
         except Exception:
-            got = True          # 超时=正常（服务端正按住它）
-        assert got, "/api/alive 返回 404，长轮询端点不存在"
+            got = False         # 连接拒绝/重置/DNS 等其他故障 = 服务不可达 = 失败
+        assert got, "/api/alive 不可达或返回 404，长轮询端点不存在"
     finally:
         p.terminate()
         try:

@@ -218,8 +218,11 @@ def main() -> int:
             os.environ.pop("LINGSHU_PATH", None)
         assert not (plugin.health.startswith("初始化失败")), \
             f"initialize 意外失败：{plugin.health}"
-        assert plugin.health in ("核心与存储可用", "核心调用失败，请检查解释器和权限"), \
-            f"health 状态不可识别：{plugin.health}"
+        # LS-149（v5.70）：核心调用失败时插件冒烟测试必须失败！
+        # 旧断言把"核心调用失败，请检查解释器和权限"当合法状态——解释器缺失/权限
+        # 问题/CLI 故障全部静默通过，冒烟测试失去拦截力。现在核心失败必须 FAIL。
+        assert plugin.health == "核心与存储可用", \
+            f"核心调用不可用（冒烟测试失败）：{plugin.health}"
         assert plugin._capture_worker_task is not None, "_capture_worker 未启动"
 
         # _capture_worker 队列语义：deque(maxlen=500) 满后丢最旧不报 AttributeError

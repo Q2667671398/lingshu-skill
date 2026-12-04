@@ -30,7 +30,16 @@ def _pythonw() -> str:
 
 
 def _desktop_dir() -> Path:
-    """桌面真实路径：先读注册表 Shell Folders，再退回 USERPROFILE\\Desktop。"""
+    """桌面真实路径：先读注册表 Shell Folders，再退回 USERPROFILE\\Desktop。
+
+    LS-145（v5.70）：测试隔离——设置 LINGSHU_TEST_DESKTOP_DIR 时直接用它，
+    绝不在测试中往真实用户桌面写 .lnk。
+    """
+    test_override = os.environ.get("LINGSHU_TEST_DESKTOP_DIR", "").strip()
+    if test_override:
+        p = Path(test_override)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
     try:
         import winreg
         with winreg.OpenKey(

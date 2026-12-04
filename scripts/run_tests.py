@@ -39,14 +39,23 @@ def main(argv: list[str]) -> int:
     # 失败不阻断：同步脚本自己缺失/出错时照常跑测试，只是多一条提示。
     _sync = ROOT / "scripts" / "sync_engine.py"
     if _sync.is_file():
+        # LS-141（v5.70）：run_tests 必须检查 engine 预同步退出码！
+        # 旧实现同步失败只打提示继续跑——engine-sync 相关测试会因产物过期红灯，
+        # 或更糟：过期的 engine 副本让某些测试**假通过**。同步非零退出必须整体失败。
         try:
             _r = subprocess.run([sys.executable, str(_sync)], capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=120)
             _line = next((l for l in (_r.stdout or "").splitlines() if "[sync]" in l), "")
             if _line:
                 print(_line)
+            if _r.returncode != 0:
+                _err = (_r.stderr or _r.stdout or "").strip()[-500:]
+                print(f"[错误] engine 预同步失败（exit {_r.returncode}），中止测试：{_err}",
+                      file=sys.stderr)
+                return 2
         except Exception as _e:  # noqa: BLE001
-            print(f"[提示] engine 预同步跳过：{_e}")
+            print(f"[错误] engine 预同步异常，中止测试：{_e}", file=sys.stderr)
+            return 2
     files = sorted(TESTS.glob("test_*.py"))
     if keywords:
         files = [f for f in files if any(k in f.name for k in keywords)]
@@ -63,13 +72,35 @@ def main(argv: list[str]) -> int:
         env = dict(os.environ)
         env["BRAIN_MEMORY_HOME"] = str(tmp / "home")
         env["LINGSHU_GLOBAL_SKILLS"] = str(tmp / "skills")
+        # LS-145（v5.70）：隔离测试中的桌面快捷方式路径——重定向到临时目录，
+        # 验证真实用户桌面不出现测试 .lnk。
+        env["LINGSHU_TEST_DESKTOP_DIR"] = str(tmp / "desktop")
         env["PYTHONIOENCODING"] = "utf-8"
         (tmp / "home").mkdir(parents=True, exist_ok=True)
         (tmp / "skills").mkdir(parents=True, exist_ok=True)
+        (tmp / "desktop").mkdir(parents=True, exist_ok=True)
         try:
+            # LS-142（v5.70）：测试超时终止整个子进程树！
+            # Windows 上用 CREATE_NEW_PROCESS_GROUP + taskkill /T；POSIX 用进程组 kill。
+            # 超时的测试可能拉起面板/服务等后代进程——只杀直接子进程会留下孤儿占用端口，
+            # 干扰后续重试。
+            import subprocess as _sp
+            _creation = _sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
             r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=1800, env=env)
-        except subprocess.TimeoutExpired:
+                               encoding="utf-8", errors="replace", timeout=1800, env=env,
+                               creationflags=_creation if os.name == "nt" else 0,
+                               start_new_session=(os.name != "nt"))
+        except subprocess.TimeoutExpired as _te:
+            # 超时后杀整棵进程树
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(_te.pid or 0)],
+                                   capture_output=True, timeout=10)
+                else:
+                    import signal
+                    os.killpg(os.getpgid(_te.pid), signal.SIGKILL)
+            except Exception:
+                pass
             failed.append((f.name, "超时（>30 分钟）"))
             print(f"FAIL {f.name} 超时")
             shutil.rmtree(tmp, ignore_errors=True)
@@ -105,9 +136,11 @@ def main(argv: list[str]) -> int:
             env2 = dict(os.environ)
             env2["BRAIN_MEMORY_HOME"] = str(tmp2 / "home")
             env2["LINGSHU_GLOBAL_SKILLS"] = str(tmp2 / "skills")
+            env2["LINGSHU_TEST_DESKTOP_DIR"] = str(tmp2 / "desktop")
             env2["PYTHONIOENCODING"] = "utf-8"
             (tmp2 / "home").mkdir(parents=True, exist_ok=True)
             (tmp2 / "skills").mkdir(parents=True, exist_ok=True)
+            (tmp2 / "desktop").mkdir(parents=True, exist_ok=True)
             try:
                 r2 = subprocess.run([sys.executable, str(f)], capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=1800, env=env2)
@@ -122,6 +155,42 @@ def main(argv: list[str]) -> int:
                 out2 = (r2.stdout or "") + (r2.stderr or "")
                 still.append((name, "\n".join(out2.strip().splitlines()[-40:])))
         failed = still
+
+    # LS-143（v5.70）：将 .mjs 测试纳入统一测试与 CI！
+    # 旧实现只跑 test_*.py——test_resilience.mjs / test_timectx_fold.mjs /
+    # test_ls091_guard_lru.mjs 从未被统一门禁执行，回归发现不了。
+    node_files = sorted(TESTS.glob("test_*.mjs"))
+    node_ok = 0
+    if node_files:
+        _node = shutil.which("node")
+        if _node is None:
+            # LS-144（v5.70）：缺少 Node 时明确 SKIP/FAIL 而非静默 PASS！
+            print("[SKIP] 未找到 node 可执行文件，跳过 %d 个 .mjs 测试"
+                  "（JS 门禁未检查，发布前请安装 Node）" % len(node_files))
+            failed.append((".mjs 测试（全部）", "缺少 node：JS 测试未执行（SKIP 不算通过）"))
+        else:
+            for mf in node_files:
+                ran += 1
+                try:
+                    _env = dict(os.environ)
+                    _env["BRAIN_MEMORY_HOME"] = str(tempfile.mkdtemp(prefix="ls-mjs-") + "/home")
+                    rm = subprocess.run([_node, "--test", str(mf)], capture_output=True,
+                                        text=True, encoding="utf-8", errors="replace",
+                                        timeout=300, env=_env)
+                    out_m = (rm.stdout or "") + (rm.stderr or "")
+                    if rm.returncode == 0:
+                        node_ok += 1
+                        print(f"PASS {mf.name}")
+                    else:
+                        tail_m = "\n".join(out_m.strip().splitlines()[-30:])
+                        failed.append((mf.name, tail_m))
+                        print(f"FAIL {mf.name}（exit {rm.returncode}）")
+                except subprocess.TimeoutExpired:
+                    failed.append((mf.name, "超时（>5 分钟）"))
+                    print(f"FAIL {mf.name} 超时")
+                except Exception as _ne:  # noqa: BLE001
+                    failed.append((mf.name, str(_ne)))
+                    print(f"FAIL {mf.name}：{_ne}")
 
     print()
     if failed:
