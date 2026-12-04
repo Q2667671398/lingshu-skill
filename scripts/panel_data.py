@@ -98,10 +98,22 @@ def list_backups(limit: int = 30) -> dict:
         except OSError:
             continue
         sha_file = p.with_name(p.name + ".sha256")
-        man = _manifest_of(p)
+        # LS-074（v5.69）：隔离损坏备份 manifest 的字段错误！
+        # 单条记录的 manifest 读失败 / 字段类型错不再让它 abort 整个列表——
+        # 按字段级容错，正常备份照常展示。
+        man = None
+        man_err = ""
+        try:
+            man = _manifest_of(p)
+        except Exception as _me:  # noqa: BLE001
+            man_err = str(_me)[:80]
         records = None
-        if man:
-            records = int(man.get("total_records") or 0)
+        if isinstance(man, dict):
+            try:
+                records = int(man.get("total_records") or 0)
+            except (TypeError, ValueError):
+                records = None
+                man_err = "total_records 字段类型异常"
         if records is None:
             records = _count_in_zip(p)      # 老备份没清单：解包数一遍
         age_h = max(0.0, (time.time() - st.st_mtime) / 3600.0)
@@ -120,6 +132,8 @@ def list_backups(limit: int = 30) -> dict:
             "suspicious_why": ("包体过小" if bad_size
                                else (f"记录数 {records} < 阈值 {threshold}" if bad_records else "")),
             "has_sha": sha_file.is_file(),
+            "manifest_ok": bool(isinstance(man, dict) and not man_err),
+            "manifest_error": man_err,
         })
     return {"dir": str(d), "dir_exists": d.is_dir(), "items": items,
             "count": len(items), "current_records": cur,

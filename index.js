@@ -44,28 +44,33 @@ export const inject = ['skills']
 export function apply(ctx, config) {
   const content = loadSkillBody()
   if (content === undefined) {
-    ctx.logger?.warn?.('lingshu-skill: SKILL.md not found next to index.js, bundled skill not registered')
-    return
+    // LS-099（v5.69）：SKILL.md 缺失时仍挂载安全 guard！
+    // 旧实现在技能文档注册失败时直接 return——guard 等安全组件也一起没挂，
+    // IM 鉴权完全失效（裸奔）。技能文档只是"使用说明"，缺它不产生安全问题；
+    // 安全组件必须无条件挂载。
+    ctx.logger?.warn?.('lingshu-skill: SKILL.md not found next to index.js, bundled skill not registered'
+      + '（安全组件仍会挂载——LS-099）')
+  } else {
+    ctx.skills.register({
+      name: 'lingshu',
+      description:
+        'Brain-inspired persistent memory, persona and growth system for AI coding agents. ' +
+        'Local-only, zero-dependency. Requires Python 3 on PATH (or configure the startup plugin).',
+      whenToUse:
+        '需要持久记忆、人格设定、成长记录或跨会话待办时使用；' +
+        '需 Python 3，缺 Python 时 startup 注入不可用但技能文档仍可读。',
+      content,
+      // DSH validateDefinition 要求 source/provider 必须是 string，缺失时
+      // `skill(name="lingshu")` 会抛 "source must be a string"（改进清单 #2）。
+      source: 'bundled:lingshu',
+      provider: 'lingshu-skill',
+      // v3.53：必须声明资源根目录。DSH 的 runtimeCandidate 只在技能带 path/resourceBase
+      // 时才把位置暴露给 list()；此前没给，子插件（startup/cron）就查不到 brain.py，
+      // 注入与即记即存会**静默停摆**——2026-11-20 那次"记忆不录入了"就是这个。
+      resourceBase: { kind: 'directory', path: here },
+      invocation: { modelInvocable: true, userInvocable: true },
+    })
   }
-  ctx.skills.register({
-    name: 'lingshu',
-    description:
-      'Brain-inspired persistent memory, persona and growth system for AI coding agents. ' +
-      'Local-only, zero-dependency. Requires Python 3 on PATH (or configure the startup plugin).',
-    whenToUse:
-      '需要持久记忆、人格设定、成长记录或跨会话待办时使用；' +
-      '需 Python 3，缺 Python 时 startup 注入不可用但技能文档仍可读。',
-    content,
-    // DSH validateDefinition 要求 source/provider 必须是 string，缺失时
-    // `skill(name="lingshu")` 会抛 "source must be a string"（改进清单 #2）。
-    source: 'bundled:lingshu',
-    provider: 'lingshu-skill',
-    // v3.53：必须声明资源根目录。DSH 的 runtimeCandidate 只在技能带 path/resourceBase
-    // 时才把位置暴露给 list()；此前没给，子插件（startup/cron）就查不到 brain.py，
-    // 注入与即记即存会**静默停摆**——2026-11-20 那次"记忆不录入了"就是这个。
-    resourceBase: { kind: 'directory', path: here },
-    invocation: { modelInvocable: true, userInvocable: true },
-  })
 
   // 挂载子插件：startup = 会话启动自动注入人格/记忆；cron = 做梦/清点/用量等例行维护。
   // 各自 try/catch：一个挂载失败不能拖垮另一个和技能注册本身。

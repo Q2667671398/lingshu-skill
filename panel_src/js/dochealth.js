@@ -70,9 +70,9 @@
     const el = body();
     if (!el) return;
     try {
-      const r = await fetch("/api/doctor-history?limit=90", { cache: "no-store" });
-      const j = await r.json();
-      const hist = Array.isArray(j) ? j : (j.history || j.rows || []);
+      // LS-083/084（v5.69）：统一 API helper 携带 token；items 字段前后端同一契约
+      const j = await api("/api/doctor-history?limit=90");
+      const hist = Array.isArray(j) ? j : (j.items || j.history || j.rows || []);
       if (sum()) {
         const st = (!Array.isArray(j) && j.stage) || null;
         const g = st ? ` · 成长阶段：${esc(st.name || st.stage || "")}` : "";

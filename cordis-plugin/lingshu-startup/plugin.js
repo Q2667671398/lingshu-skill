@@ -286,12 +286,20 @@ function runPrior(pythonExe, pythonCmdFallback, brainPy, taskText, budget, timeo
   })
 }
 
-/** 从 pre-step 决策的 messages 里抽出最后一条用户文本（含多模态里的 text 段） */
+/** 从 pre-step 决策的 messages 里抽出最后一条用户文本（含多模态里的 text 段）。
+ *  LS-112（v5.69）：排除插件注入的用户角色消息！
+ *  cron / IM / startup 等灵枢插件注入的消息也带 role='user'，但不代表用户真的
+ *  说了话——拿它们去查 prior 会触发无关检索。同时检查 source.name 与 source.kind。 */
 export function lastUserText(messages) {
   if (!Array.isArray(messages)) return ''
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (!m || m.role !== 'user') continue
+    // 插件注入的 user 消息（source.name 或 source.kind 标明来源��跳过
+    const srcName = m?.source?.name || ''
+    const srcKind = m?.source?.kind || ''
+    if (srcName && srcName !== 'user') continue
+    if (srcKind && srcKind !== 'user') continue
     const c = m.content
     if (typeof c === 'string') return c.trim()
     if (Array.isArray(c)) {
