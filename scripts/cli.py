@@ -6241,8 +6241,22 @@ def _main(argv=None) -> int:
                           f"或由其本人查询（对方可用 `lingshu 同意` 授权）。", file=sys.stderr)
                     return 4
             # 跨群用户画像：user 标识匹配的所有记忆聚合（含归档），按时间倒序
-            hits = [m for m in load_all() + load_archive()
-                    if str(m.get("user") or "") == str(args.user)]
+            # LS-003（v5.58）：第三人查询时，即使目标已对某个群授权（或全域 * 授权），
+            # 也绝不能越权读出目标在其他未授权群或私聊里的秘密记忆。
+            # 若本人查询（asker == user 或本机无 asker 查询），可查看本人全部跨群画像；
+            # 第三人查询：仅当目标在 grant_group 授权时，且只展示该群范围内的记忆！
+            # 目标在 G1 授权，不能让 G1 的第三人窥见其在 G2、G3 或私聊中的记录。
+            all_hits = [m for m in load_all() + load_archive()
+                        if str(m.get("user") or "") == str(args.user)]
+            if asker and str(asker) != str(args.user).strip():
+                req_group = (getattr(args, "group", "") or "").strip()
+                if req_group and req_group != "*":
+                    hits = [m for m in all_hits if str(m.get("group_id") or "") == req_group]
+                else:
+                    # 全域查询第三人：要求目标授予全域 '*' 授权；此时仍严格排除私聊记录（群聊环境不可外泄私聊）
+                    hits = [m for m in all_hits if m.get("group_id") and str(m.get("group_id")) != "私聊"]
+            else:
+                hits = all_hits
             hits.sort(key=lambda m: _num(m.get("created"), 0), reverse=True)
             groups = sorted({str(m.get("group_id") or "私聊") for m in hits})
             print(f"用户 {args.user}：共 {len(hits)} 条记忆，出现在 {len(groups)} 个群（{'、'.join(groups)}）")
