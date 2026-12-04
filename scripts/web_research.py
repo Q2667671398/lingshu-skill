@@ -31,7 +31,12 @@ MAX_HTML = 4 << 20     # 4MB 上限，防超大页面拖死
 
 
 def _get(url: str, timeout: float = 12.0) -> tuple:
-    """返回 (status, text)。失败返回 (0, 错误信息)。只在 HTTP 错误时也尽量读 body。"""
+    """返回 (status, text, truncated)。失败返回 (0, 错误信息, False)。
+
+    LS-048（v5.66）：显式标记网页响应截断！
+    r.read(MAX_HTML) 读取到上限时可能**恰好在 HTML/JSON 中间断开**，
+    把不完整的正文当成功返回。现在通过多读一字节检测是否截断。
+    """
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": UA,
@@ -40,20 +45,22 @@ def _get(url: str, timeout: float = 12.0) -> tuple:
         })
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read(MAX_HTML)
+            # LS-048: 多读一字节检测截断——如果还有数据说明被截断了
+            truncated = bool(r.read(1))
             charset = r.headers.get_content_charset() or "utf-8"
             try:
                 text = raw.decode(charset, "replace")
             except LookupError:
                 text = raw.decode("utf-8", "replace")
-            return r.status, text
+            return r.status, text, truncated
     except Exception as exc:  # noqa: BLE001
-        return 0, f"{type(exc).__name__}: {exc}"
+        return 0, f"{type(exc).__name__}: {exc}", False
 
 
 def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
-    """Bing HTML 搜索，返回 {ok, query, results:[{title,url}]}。"""
+    """Bing HTML 搜索，返回 {ok, query, results:[{title,url}], truncated}。"""
     q = urllib.parse.quote_plus(query)
-    status, body = _get(f"https://www.bing.com/search?q={q}&setlang=zh-CN", timeout)
+    status, body, truncated = _get(f"https://www.bing.com/search?q={q}&setlang=zh-CN", timeout)
     if status != 200:
         return {"ok": False, "query": query, "error": body, "results": []}
     out, seen = [], set()
@@ -78,12 +85,12 @@ def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
         out.append({"title": title, "url": url})
         if len(out) >= max(1, int(n)):
             break
-    return {"ok": bool(out), "query": query, "results": out}
+    return {"ok": bool(out), "query": query, "results": out, "truncated": truncated}
 
 
 def fetch(url: str, max_chars: int = 20000, timeout: float = 15.0) -> dict:
-    """抓页面并抽正文纯文本（去 script/style/标签，压缩空白）。"""
-    status, body = _get(url, timeout)
+    """抓页面并抽正文纯文本。返回 truncated=True 表示响应被截断。"""
+    status, body, truncated = _get(url, timeout)
     if status != 200:
         return {"ok": False, "url": url, "error": body, "text": ""}
     t = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<!--[\s\S]*?-->", " ", body, flags=re.I)
@@ -92,7 +99,7 @@ def fetch(url: str, max_chars: int = 20000, timeout: float = 15.0) -> dict:
     t = _html.unescape(t)
     t = re.sub(r"[ \t\u00a0]+", " ", t)
     t = re.sub(r"\n\s*\n+", "\n\n", t).strip()
-    return {"ok": True, "url": url, "chars": len(t), "text": t[:max_chars]}
+    return {"ok": True, "url": url, "chars": len(t), "text": t[:max_chars], "truncated": truncated}
 
 
 def render_search(d: dict) -> list:

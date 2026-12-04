@@ -1,5 +1,21 @@
 # 更新日志
 
+## v5.66（2026-12-04）
+
+### 🔧 150 项审计第十批：记忆摄取与数据完整性修复
+
+1. **LS-037（高·UTF-16 分块边界）**：`mem_dialogue.py` 修复 UTF-16 编码在奇数字节长度时解码崩溃——截断到偶数边界再解码。
+2. **LS-042（中·偏移写失败幂等）**：`mem_dialogue.py` 偏移保存失败时显式标记 `offset_saved=False`，内容哈希幂等保证下次重试不重复入库。
+3. **LS-043（高·拒绝 NaN/Infinity 向量）**：`mem_embed.py` 逐元素校验有限性，NaN/Infinity 绝不写入记忆或参与排序。
+4. **LS-044/045/053（中·RSS 同批去重与持久化）**：`rss_ingest.py` 同批 link 去重、save_seen 返回持久化状态、按成功摄入数计算 limit。
+5. **LS-048（中·网页响应截断标记）**：`web_research.py` 多读一字节检测响应截断，返回 `truncated` 字段。
+6. **LS-049 / LS-035 / LS-036（中·交换格式完整元数据）**：`mem_exchange.py` 导入保留 `created/emotion/layer/project/session` 元数据；导出写入真实 `src/dst/rel` 关联边；导入恢复关联边端点映射。
+7. **LS-052（中·拆分单轮超长对话）**：`mem_dialogue.py` 空缓冲区装入超大 piece 时也执行切分，所有块符合 `max_chars` 上限。
+8. **LS-039（中·摘要轮转失败保留当前版本）**：`session_summary.py` 先备份旧当前版，轮转失败恢复旧版本并返回失败。
+9. **LS-040/041/051（中·检索预算与脏数据容错）**：`retriever.py` 首条也检查预算、模型结果裁剪到预算内、脏 score 回退默认值。
+
+---
+
 ## v5.65（2026-12-04）
 
 ### 🔧 150 项审计第九批：会话检索、checkpoint 与数据完整性修复

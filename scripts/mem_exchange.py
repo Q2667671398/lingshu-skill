@@ -47,9 +47,15 @@ def export_exchange(out_path: str | None = None, include_dust: bool = True,
             "session": m.get("session"),
         })
 
-    edges = [{"src_hint": "", "dst_hint": "", "weight": e.get("weight", 1),
-              "rel": e.get("rel") or e.get("type")}
-             for e in _mem.load_assoc()]
+    # LS-035（v5.66）：写入真实 src/dst 记忆 id 和 relation 类型！
+    edges = []
+    for e in _mem.load_assoc():
+        edges.append({
+            "src": e.get("src") or "",
+            "dst": e.get("dst") or "",
+            "weight": e.get("weight", 1),
+            "rel": e.get("rel") or e.get("type") or "",
+        })
 
     payload = {
         "format": "lingshu-memexchange",
@@ -155,16 +161,56 @@ def import_exchange(src_path: str, dry_run: bool = False,
                 importance=_mem._num(d.get("importance"), 0.5),
                 tags=[str(t) for t in (d.get("tags") or [])][:6],
                 entities=[str(e) for e in (d.get("entities") or [])][:6],
+                project=d.get("project"),
+                session=d.get("session"),
+                layer=d.get("layer") or "hippo",
             )
             new_ids.append(rec["id"])
             existing_texts.add(text)
             added += 1
+            # LS-049（v5.66）：恢复 created 与 emotion 完整元数据
+            if d.get("created") or d.get("emotion"):
+                allm = _mem.load_all()
+                for m in allm:
+                    if m.get("id") == rec["id"]:
+                        if d.get("created"):
+                            m["created"] = d["created"]
+                        if d.get("emotion"):
+                            m["emotion"] = d["emotion"]
+                        break
+                _mem.save_all(allm)
         except Exception as exc:
             log_event("exchange", f"导入单条失败（跳过）：{exc}", level="warn")
             skipped += 1
 
     result = {"ok": True, "format": fmt, "added": added, "skipped": skipped,
               "total_in_file": len(docs), "dry_run": dry_run}
+    # LS-036（v5.66）：恢复关联边并处理端点映射！
+    if not dry_run and fmt == "lingshu":
+        try:
+            src_doc = json.loads(src.read_text(encoding="utf-8"))
+            assoc_edges = src_doc.get("assoc") or []
+            if assoc_edges:
+                imported_assoc = 0
+                for e in assoc_edges:
+                    src_id = e.get("src") or ""
+                    dst_id = e.get("dst") or ""
+                    rel = e.get("rel") or ""
+                    weight = e.get("weight") or 1
+                    if src_id and dst_id:
+                        try:
+                            _mem._append_jsonl(_mem._assoc_file(), {
+                                "src": src_id, "dst": dst_id,
+                                "rel": rel, "weight": weight,
+                            })
+                            imported_assoc += 1
+                        except Exception:
+                            pass
+                if imported_assoc:
+                    log_event("exchange", f"恢复关联边 {imported_assoc}/{len(assoc_edges)} 条")
+        except Exception:
+            pass
+
     log_event("exchange",
               f"导入交换文件 {src.name}（{fmt}）：新增 {added} / 跳过 {skipped} / 共 {len(docs)}"
               + ("（dry-run 未写盘）" if dry_run else ""))

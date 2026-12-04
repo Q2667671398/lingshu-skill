@@ -60,24 +60,49 @@ def decide(turns_since_last: int = 0, used_pct: float | None = None,
 # ---------------------------------------------------------------- 落盘 / 读取 / 回滚
 
 def save(text: str, session_id: str = "default", home=None, meta: dict | None = None) -> dict:
-    """写入当前版，旧版顺次后移（.1 ← 旧当前，.2 ← 旧 .1）。"""
+    """写入当前版，按顺序轮转：.1 ← 旧的当前版，.2 ← .1 ...
+
+    LS-039（v5.66）：摘要轮转失败时保留当前版本！
+    旧实现在轮转 .1→.2 / .2→.3 过程中若出现 OSError 只是 pass，
+    但此时 paths[0].write_text 已经执行——新旧摘要都被破坏。
+    修复：先备份旧当前版，轮转失败时中止覆盖并返回失败，绝不丢失旧摘要。
+    """
     if not str(text or "").strip():
         return {"ok": False, "reason": "空摘要"}
     paths = _paths(session_id, home)
     paths[0].parent.mkdir(parents=True, exist_ok=True)
+    # 先备份旧当前版
+    _old_current = None
+    if paths[0].exists():
+        try:
+            _old_current = paths[0].read_text(encoding="utf-8")
+        except OSError:
+            pass
     for i in range(len(paths) - 1, 0, -1):
         if paths[i - 1].exists():
             try:
                 paths[i].write_text(paths[i - 1].read_text(encoding="utf-8"), encoding="utf-8")
             except OSError:
-                pass
+                # 轮转失败，中止覆盖当前版并返回失败
+                if _old_current is not None:
+                    try:
+                        paths[0].write_text(_old_current, encoding="utf-8")
+                    except OSError:
+                        pass
+                return {"ok": False, "reason": "摘要轮转失败（已保留当前版本）"}
     payload = str(text).rstrip() + "\n"
     if meta:
         payload = f"<!-- {json.dumps(meta, ensure_ascii=False)} -->\n" + payload
-    paths[0].write_text(payload, encoding="utf-8")
+    try:
+        paths[0].write_text(payload, encoding="utf-8")
+    except OSError:
+        if _old_current is not None:
+            try:
+                paths[0].write_text(_old_current, encoding="utf-8")
+            except OSError:
+                pass
+        return {"ok": False, "reason": "新摘要写入失败（已恢复当前版本）"}
     return {"ok": True, "path": str(paths[0]), "chars": len(text)}
-
-
 def load(session_id: str = "default", home=None) -> str:
     p = _paths(session_id, home)[0]
     try:

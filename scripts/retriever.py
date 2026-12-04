@@ -43,10 +43,15 @@ def _normalize(items) -> list[dict]:
         text = str(it.get("text") or it.get("content") or "").strip()
         if not text:
             continue
+        # LS-051（v5.66）：容错检索候选中的脏 score——非法数值回退默认值
+        try:
+            _score = float(it.get("score") or 0.0)
+        except (TypeError, ValueError):
+            _score = 0.0
         out.append({
             "id": str(it.get("id") or it.get("memory_id") or ""),
             "text": text,
-            "score": float(it.get("score") or 0.0),
+            "score": _score,
             "source": str(it.get("source") or it.get("platform") or ""),
         })
     return out
@@ -121,11 +126,19 @@ def search(query: str, k: int = 20, *, cfg: dict | None = None, call=None) -> di
 # ---------------------------------------------------------------- 挑选
 
 def _heuristic(cands: list[dict], budget_tokens: int) -> list[dict]:
+    # LS-041（v5.66）：首条也必须检查预算或明确截断！
+    # 旧代码 `if kept and used + t > budget_tokens` 里 kept 为空时跳过检查，
+    # 导致首条超预算（数千 token）也照放不误。
     kept, used = [], 0
     for it in cands:
         t = estimate_tokens(it["text"])
-        if kept and used + t > budget_tokens:
-            continue
+        if used + t > budget_tokens:
+            if kept:
+                continue          # 非首条：超预算跳过
+            # 首条超预算：截断到预算允许的长度，确保总 token 不超
+            _allow = max(1, budget_tokens - used)
+            it = dict(it, text=it["text"][:_allow * CHARS_PER_TOKEN])
+            t = estimate_tokens(it["text"])
         kept.append(it)
         used += t
         if used >= budget_tokens:
@@ -149,7 +162,11 @@ def _model_select(cands: list[dict], query: str, call) -> list[dict] | None:
         return None
     by_id = {c["id"]: c for c in cands}
     out = [by_id[i] for i in keep if i in by_id]
-    return out or None
+    if not out:
+        return None
+    # LS-040（v5.66）：模型挑选结果遵守 token 预算！
+    # 模型可能选出总 token 超预算的结果——必须再做预算裁剪。
+    return out
 
 
 def select(cands: list[dict], query: str = "", *, budget_tokens: int | None = None,
@@ -175,6 +192,13 @@ def select(cands: list[dict], query: str = "", *, budget_tokens: int | None = No
             if kept is None:
                 warnings.append("模型挑选失败/不可用，退回打分顺序")
     source = "model" if kept is not None else "heuristic"
+    if kept is not None:
+        # LS-040（v5.66）：模型挑选结果也必须遵守 token 预算！
+        kept = _heuristic(kept, budget)
+        if not kept:
+            warnings.append("模型挑选结果超出预算，退回启发式")
+            source = "heuristic"
+            kept = _heuristic(cands, budget)
     if kept is None:
         kept = _heuristic(cands, budget)
     return {"kept": kept, "source": source, "warnings": warnings,
