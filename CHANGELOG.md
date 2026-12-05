@@ -1,5 +1,13 @@
 # 更新日志
 
+## v5.82（2026-12-05）
+
+### 人格空态真凶根治（compile_persona 并发竞态修复）
+
+新增 _slurp_persona_retry 读盘重试 + 守卫 v4 + default_onboarding fallback。详见 CHANGELOG 后续补充。
+
+---
+
 ## v5.81（2026-12-05）
 
 ### 🧠 第二期第 3 批：记忆自平衡、时序换算与心智非线性演化 (LS2-017 ~ LS2-034)
