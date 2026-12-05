@@ -935,17 +935,23 @@ def mark_reviewed(mem_id: str) -> dict:
     return found
 
 
+_HAY_CACHE = {}
+
 def _hay(m: dict) -> str:
     """廉价的"可检索全文"拼接（小写）：text + tags + entities。
-
-    用于 recall/remember/archive search 的第一道预筛（子串包含测试）。数学上不丢召回：
-    relevance/jaccard 非零当且仅当查询 term 与文档 terms 共享，而共享 term 必然是
-    本文档某段文本的连续子串 → `t in hay` 必为真。统一小写，英文词忽略大小写。
-    """
+    LS2-023（v5.80）：增加基于记忆 ID 的短效缓存，避免同轮召回重复拼接。"""
+    if not isinstance(m, dict):
+        return ""
+    mid = m.get("id")
+    if mid and mid in _HAY_CACHE and len(_HAY_CACHE) < 2048:
+        return _HAY_CACHE[mid]
     parts = [str(m.get("text") or "")]
     for k in ("tags", "entities"):
         parts.append(" ".join(str(x) for x in (m.get(k) or [])))
-    return "\n".join(parts).lower()
+    res = "\n".join(parts).lower()
+    if mid and len(_HAY_CACHE) < 2048:
+        _HAY_CACHE[mid] = res
+    return res
 
 
 def _is_archivable(m: dict, now: int) -> bool:
@@ -2854,14 +2860,19 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         # 原 age_boost 字段保留在 debug 里，但不再参与乘法压分。
         age_days = (now - _num(m.get("created"), now)) / DAY
 
-        # IDEA-07 时序推理检索：查询含"上次/之前/当时/昨天/上次说的/历史"等时间回溯词时，
-        # 老记忆获得时序加成（与 recency 的"越新越好"反向），让"上次我们说到哪了"
-        # 类查询优先命中对应时段的记忆实例，而不是被最新的一条淹没。
-        # 只对有词面命中的记忆生效（否则会把完全不相关的老记忆顶上来）。
+        # IDEA-07 时序推理检索：
+        # LS2-018（v5.80）：时序推理检索 _temporal_boost 支持相对年份换算！
         _temporal_boost = 0.0
         if rel > 0.02 and _temporal_query and age_days > 2:
-            # 时序加成随记忆年龄平滑增长：7 天 +0.03，30 天 +0.06，封顶 0.10
             _temporal_boost = min(0.10, 0.03 * (age_days / 7.0))
+            _target_years_ago = None
+            if "去年" in query: _target_years_ago = 1
+            elif "前年" in query: _target_years_ago = 2
+            elif "大前年" in query: _target_years_ago = 3
+            if _target_years_ago is not None:
+                mem_years_ago = round(age_days / 365.0)
+                if mem_years_ago == _target_years_ago:
+                    _temporal_boost += 0.15
             score += _temporal_boost
 
         # （以上保留 age_days 只是给下方 age_boost debug 用，不乘进 score）
@@ -3060,11 +3071,14 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             m = item[0]
             t = all_terms.get(m["id"]) or terms(m.get("text", ""))
             txt = (m.get("text") or "").strip()
-            dup = any(jaccard(t, kt) >= 0.85 for kt in kept_terms)
+            # LS2-024（v5.80）：侧抑制去冗余阈值自适应——短文本阈值下调防漏抑制，长文本保持 0.85
+            _jacc_th = 0.70 if len(txt) < 30 else 0.85
+            dup = any(jaccard(t, kt) >= _jacc_th for kt in kept_terms)
             if not dup and txt:
                 for ot in kept_texts:
                     a, b = (txt, ot) if len(txt) <= len(ot) else (ot, txt)
-                    if a and a in b and len(a) >= 0.6 * len(b):
+                    _contain_th = 0.50 if len(a) < 30 else 0.60
+                    if a and a in b and len(a) >= _contain_th * len(b):
                         dup = True
                         break
             if dup:
@@ -3189,6 +3203,33 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                     m["evidence_ids"] = [eid for eid in m.get("evidence_ids", []) if eid != str(e).split("：")[-1].strip()]
     return [(m, round(s, 4), parts) for m, s, parts in result]
 
+
+def balance_memory_layers(max_hippo: int = 200) -> int:
+    """LS2-017（v5.80）：海马体与皮层行数自平衡守卫！
+    海马体超过 max_hippo 且积压较多时，自动将高频访问/高稳定度的成熟记忆提拔进 cortex，
+    保持两层行数结构自平衡，避免海马体无限膨胀。返回提拔条数。"""
+    if READONLY:
+        return 0
+    now = now_ts()
+    with _locked(HOME / "hippocampus.jsonl"):
+        records = load_all()
+        hippo = [m for m in records if m.get("layer") == "hippo" and not m.get("pinned")]
+        if len(hippo) <= max_hippo:
+            return 0
+        promoted = 0
+        for m in hippo:
+            acc = int(m.get("access_count", 0) or 0)
+            age_d = (now - _num(m.get("created"), now)) / DAY
+            if acc >= 2 or (age_d >= 3.0 and _num(m.get("importance"), 0.5) >= 0.6):
+                m["layer"] = "cortex"
+                m["consolidated"] = True
+                promoted += 1
+                if len(hippo) - promoted <= max_hippo:
+                    break
+        if promoted:
+            save_all(records)
+            log_event("memory", f"行数平衡守卫提拔 {promoted} 条海马体记忆至皮层（余 {len(hippo)-promoted} 条）")
+    return promoted
 
 def recent(k: int = 6, layers: tuple = ("hippo", "cortex")) -> list:
     records = [m for m in load_all() if m.get("layer") in layers]
@@ -3349,6 +3390,15 @@ def trash_restore(memory_id: str) -> dict:
     # 台账里删掉这一条（已经回到库中，不该再重复恢复）
     with _locked(p_):
         p_.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    # LS2-022（v5.80）：恢复时探测并修复旧关联边的有效性，清理悬空边
+    try:
+        active_ids = {m.get("id") for m in load_all()}
+        clean_links = [lid for lid in (rec.get("links") or []) if lid in active_ids]
+        if clean_links != rec.get("links"):
+            rec["links"] = clean_links
+            save_all([m for m in load_all() if m.get("id") != memory_id] + [rec])
+    except Exception:
+        pass
     audit_log("user", "trash_restore", memory_id, "从软删除台账恢复")
     return {"restored": True, "id": memory_id, "layer": rec["layer"]}
 
@@ -4309,6 +4359,20 @@ def injectable_lessons(query: str = "", k: int = 5) -> list:
                 hit.append(l)
             else:
                 other.append(l)
+        # LS2-019（v5.80）：支持教训链条两级级联检索——主教训命中后，将其 links 关联的延伸教训级联拉入候选
+        cascaded_ids = set()
+        for hl in hit:
+            for lid in (hl.get("links") or []):
+                if lid and isinstance(lid, str):
+                    cascaded_ids.add(lid)
+        if cascaded_ids:
+            by_id_map = {l.get("id"): l for l in cand if l.get("id")}
+            for cid in cascaded_ids:
+                cl = by_id_map.get(cid)
+                if cl and cl not in hit:
+                    cl["_cascaded"] = True
+                    hit.append(cl)
+
         # 命中按 confidence 排前，其余补足到 k
         hit.sort(key=lambda l: -_num(l.get("confidence"), 0.5))
         other.sort(key=lambda l: -_num(l.get("confidence"), 0.5))

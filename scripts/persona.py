@@ -72,7 +72,20 @@ def set_trait(traits: dict, name: str, value, why: str = "", evidence=None) -> N
 #   3) 改完把基线朝新值挪一小步——一次性事件大部分会回落，持续偏离才沉淀成真改变。
 # 每次写入路径都已先拍 persona_snapshots.jsonl 快照，回滚走既有的 persona rollback。
 TRAIT_RELAX_HALF_LIFE = 30 * DAY   # 偏差半衰期：30 天回到基线的一半
-TRAIT_BASELINE_ADOPT = 0.15        # 每次真实改动沉淀进基线的比例
+TRAIT_BASELINE_ADOPT = 0.15        # 默认基线沉淀比例
+
+def _get_adopt_rate(p: dict) -> float:
+    """LS2-029（v5.80）：基线沉淀率随天数动态平滑衰减。
+    前 30 天采用 0.15 快速塑形，30 天后平滑衰减至 0.05 维持成熟人格稳重度。"""
+    try:
+        onb = p.get("onboarding") or {}
+        st = _num(onb.get("started") or onb.get("completed_at"), now_ts())
+        days = (now_ts() - st) / DAY
+        if days < 30:
+            return 0.15
+        return max(0.05, 0.15 - min(0.10, (days - 30) / 60.0 * 0.10))
+    except Exception:
+        return 0.15
 
 
 def _trait_int(value):
@@ -148,7 +161,7 @@ def _trait_adopt(p: dict, name: str, old, new, now: float | None = None) -> None
     if base is None:
         tb[name] = {"value": old_v if old_v is not None else new_v, "ts": now}
         return
-    item["value"] = _trait_int(base + (new_v - base) * TRAIT_BASELINE_ADOPT)
+    item["value"] = _trait_int(base + (new_v - base) * _get_adopt_rate(p))
     item["ts"] = now
 
 
@@ -306,6 +319,11 @@ def _validate_persona_struct(obj, where: str = "persona.json") -> None:
         raise ValueError(f"{where} identity 字段不是 dict，请检查备份。")
     if not isinstance(obj["traits"], dict):
         raise ValueError(f"{where} traits 字段不是 dict，请检查备份。")
+    # LS2-034（v5.80）：增加 traits 数值区间 [0, 100] 强校验，拦截非法值
+    for t_name, t_val in obj["traits"].items():
+        v = trait_value(t_val)
+        if v is not None and (v < 0 or v > 100):
+            raise ValueError(f"{where} 特质 {t_name!r} 数值 {v} 越界（需在 [0, 100] 范围内）")
     if not isinstance(obj["history"], list):
         raise ValueError(f"{where} history 字段不是 list，请检查备份。")
 
@@ -350,7 +368,13 @@ def load_persona() -> dict:
                     _merged.update({kk: vv for kk, vv in p["state"].items() if vv is not None})
                     _good["state"] = _merged
                 p = _good
-                log_event("persona", "检测到人格空态，已自动从 persona.lastgood.json 回滚", level="warn")
+                # LS2-030（v5.80）：空态回滚时精确记录异常文件的字节数与修改时间
+                _p_sz, _p_mt = 0, 0
+                try:
+                    _p_st = (HOME / "persona.json").stat()
+                    _p_sz, _p_mt = _p_st.st_size, int(_p_st.st_mtime)
+                except Exception: pass
+                log_event("persona", f"检测到人格空态（盘上 size={_p_sz}B, mtime={_p_mt}），已自动从 persona.lastgood.json 回滚", level="warn")
                 # AUTOHEAL-COMMIT（v5.56）：立即写回盘，否则下次 load 又读到空态 →
                 # 反复回滚 + 反复告警（实测 5 分钟刷 78 条 warn）。写回失败不影响返回值。
                 # LS-026（v5.71）：人格自愈绝不能在只读模式写盘！
@@ -427,8 +451,14 @@ def save_persona(p: dict) -> None:
                 return
     except Exception:
         pass   # 守卫自身绝不阻塞正常保存
+    # LS2-026（v5.80）：save_persona 防备临时写文件竞争
     with _locked(HOME / "persona.json"):
-        atomic_json(HOME / "persona.json", p)
+        try:
+            atomic_json(HOME / "persona.json", p)
+        except PermissionError as _pe:
+            # Windows 瞬时文件占用重试
+            time.sleep(0.1)
+            atomic_json(HOME / "persona.json", p)
         # PERSONA-AUTOHEAL（v5.54）：每次成功保存"有名字"的人格，同步留一份 lastgood。
         # 这样无论哪条路径把人格写空，load_persona 都能自动回滚——不再依赖人工恢复。
         # LS-027（v5.71）：写回 lastgood 前执行完整结构校验！

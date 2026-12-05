@@ -659,7 +659,7 @@ def mood_now(at: float | None = None) -> dict:
     if not rows:
         return _finalize_mood({"valence": 0.0, "arousal": 0.1, "label": "平静",
                                "category": "静", "intensity": 0.0, "active": [],
-                               "groups": [], "complex": False, "storm": False,
+                               "groups": [], "sub_emotions": [], "complex": False, "storm": False,
                                "note": "还没有情绪记录"})
     sv = sa = sw = 0.0
     active = []
@@ -721,14 +721,20 @@ def mood_now(at: float | None = None) -> dict:
     strong = [g for g in groups if g["pct"] >= 15 and g["group"] != "静"]
     complex_flag = len(strong) >= 2
     _base_label = _label_with_gate(v, a, active)
+    # LS2-028（v5.80）：返回次要情绪强度百分比列表（sub_emotions），方便前端雷达图细分
+    sub_emotions = []
+    if groups:
+        for grp in groups[1:4]:
+            if grp.get("pct", 0) > 0:
+                sub_emotions.append({"group": grp["group"], "pct": grp["pct"], "weight": grp["weight"]})
+
     base = {"valence": round(v, 3), "arousal": round(a, 3),
             "label": _base_label,
-            # 透明度：门控前的即时标签也带上，别让"标签没变"被误读成"情绪没动"
             "raw_label": _base_label,
             "category": groups[0]["group"] if groups else "静",
             "intensity": round(min(1.0, sw), 3),
-            # active 截断只影响展示；active_total 供门控用（见 _apply_label_gate）
             "active": active[:6], "active_total": len(active), "groups": groups,
+            "sub_emotions": sub_emotions,
             "complex": complex_flag, "storm": a >= STORM_AROUSAL,
             "note": "悲喜交加" if complex_flag else ""}
     # 跃迁阈值 + 2 轮确认：**必须在 EMA 之后**——`_mood_ema` 自己会重算 label，
@@ -1156,7 +1162,11 @@ def rationality() -> dict:
     m = mood_now()
     pressure = sum(_num(x.get("weight"), 0) * _num(x.get("arousal"), 0.3)
                    for x in m["active"]) if m.get("active") else 0.0
-    suppress = min(EMOTION_SUPPRESS_MAX, pressure * 0.30)
+    # LS2-032（v5.80）：理智压制引入平滑非线性 S 型阻尼，防止压制幅度阶梯式突变
+    # 采用平滑 Sigmoid 函数变形：2 / (1 + exp(-2*pressure)) - 1
+    import math as _math
+    _s_factor = 2.0 / (1.0 + _math.exp(-2.0 * max(0.0, pressure))) - 1.0
+    suppress = min(EMOTION_SUPPRESS_MAX, _s_factor * EMOTION_SUPPRESS_MAX)
     effective = round(base * (1 - suppress), 1)
     return {
         "base": base, "effective": effective,
