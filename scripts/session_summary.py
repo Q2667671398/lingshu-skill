@@ -16,6 +16,17 @@ import time
 from pathlib import Path
 
 KEEP_VERSIONS = 3
+
+
+def _keep_versions() -> int:
+    """LS2-112（v5.91）：版本轮转深度可配置——config.json 的
+    session_summary_keep_versions 覆盖默认 3。"""
+    try:
+        import core
+        v = int((core.load_config() or {}).get("session_summary_keep_versions") or KEEP_VERSIONS)
+        return max(1, min(10, v))
+    except Exception:
+        return KEEP_VERSIONS
 DEFAULT_TURNS = 8
 DEFAULT_PCT = 0.60
 
@@ -33,10 +44,11 @@ def _home():
 
 
 def _paths(session_id: str, home=None) -> list[Path]:
-    """[当前, .1, .2] 三个版本槽。"""
+    """[当前, .1, .2] 三个版本槽。LS2-112（v5.91）：深度走 _keep_versions() 可配置。"""
     safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in str(session_id or "default"))
     base = summaries_dir(home)
-    return [base / f"{safe}.md"] + [base / f"{safe}.{i}.md" for i in range(1, KEEP_VERSIONS)]
+    _kv = _keep_versions()
+    return [base / f"{safe}.md"] + [base / f"{safe}.{i}.md" for i in range(1, _kv)]
 
 
 # ---------------------------------------------------------------- 触发

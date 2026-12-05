@@ -163,10 +163,18 @@ def ingest(files=None, urls=None, limit: int = DEFAULT_LIMIT, dry_run: bool = Fa
                 continue  # LS-044: 同批同 link 只写一条
             stats["new"] += 1
             if dry_run:
+                # LS2-116（v5.91）：--dry-run 打印即将摄入的详细条目列表
+                print(f"  [将摄入] {(it.get('title') or '(无标题)')[:60]}"
+                      f" | {(it.get('published') or '无时间')[:25]}"
+                      f" | {(it.get('link') or '')[:50]}")
                 continue
             title = (it.get("title") or "(无标题)")[:80]
             summary = (it.get("summary") or "")[:400]
-            text = f"[RSS] {title}" + (f" —— {summary}" if summary else "")
+            _pub = (it.get("published") or "").strip()
+            # LS2-107（v5.91）：记忆文本带原始发布时间戳（增强时序检索）
+            text = (f"[RSS] {title}"
+                    + (f"（发布于 {_pub}）" if _pub else "")
+                    + (f" —— {summary}" if summary else ""))
             try:
                 memory.remember(text, kind="episode", importance=0.4,
                                 tags=["rss"], source=(it.get("link") or "rss")[:200])

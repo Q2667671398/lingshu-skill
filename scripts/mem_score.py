@@ -117,6 +117,24 @@ def actr_base_level(m: dict, now: int, d: float = 0.5) -> float:
     for j in range(n):
         t_days = max(1e-3, (now - (last - j * step)) / day)
         total += t_days ** (-d)
+    # LS2-062（v5.91）：衰减曲线综合优化——高频访问记忆获得保留保护
+    #（激活值随访问频次上浮），低重要度但高频的流水不再被误淡忘。
+    # 重要性 ≥0.7 时频次加成 ×1.2，<0.4 时 ×0.8（防止纯流水霸榜）。
+    try:
+        _imp = float(m.get("importance") or 0.5)
+    except Exception:
+        _imp = 0.5
+    _imp_mult = 1.2 if _imp >= 0.7 else (0.8 if _imp < 0.4 else 1.0)
+    total *= _imp_mult
+    # LS2-062（v5.91）：衰减曲线综合优化——高频访问记忆获得保留保护
+    #（激活值随访问频次上浮），低重要度但高频的流水不再被误淡忘。
+    # 重要性 ≥0.7 时频次加成 ×1.2，<0.4 时 ×0.8（防止纯流水霸榜）。
+    try:
+        _imp = float(m.get("importance") or 0.5)
+    except Exception:
+        _imp = 0.5
+    _imp_mult = 1.2 if _imp >= 0.7 else (0.8 if _imp < 0.4 else 1.0)
+    total *= _imp_mult
     if total <= 0:
         return 0.0
     b = math.log(total)

@@ -1,24 +1,24 @@
 {
-  "version": "5.90",
+  "version": "5.91",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "546d23381c2ec61455430671861dd91c18d2356c7a2732d62a38e72efa012140",
-      "size": 467732
+      "sha256": "260220607afede7d8d794ddb0c14b8e1e0770d9028d300dd75a8a8d501209813",
+      "size": 469480
     },
     "README.md": {
       "sha256": "5ab87b76dc757e6edd6ef1d760e9a979e55df48b2b8c2b76552747fabb7b1026",
       "size": 114306
     },
     "SKILL-lite.md": {
-      "sha256": "3cad305819519e6cb6b84eb1ab2014fcb78340741fae36e602a6bfa8c7768c68",
+      "sha256": "2179c6279788dd0d886d942fce0111a0b2f45a2e277ca6646ec296db02aee2ba",
       "size": 4440
     },
     "SKILL-tiny.md": {
-      "sha256": "7236a20e53ebcc3dc5bb6e26f37a8eca77950c754be67385b5f2428120a7e339",
+      "sha256": "53f6d36ea3e1965acde5dfcd57d49c741f78e53ef8381df8d8806eadc126b9c5",
       "size": 1913
     },
     "SKILL.md": {
-      "sha256": "3659ac566ee6daefffe97fd7718c7636c0620188926dc465d98e96ddf6337d33",
+      "sha256": "f8134f335a64b75930cc871e25aa3eedffd4069780488ec96549167140becb6a",
       "size": 25366
     },
     "assets/lingshu-icon-preview.png": {
@@ -138,7 +138,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "499cd1d7e9e2fa71300dc20d67e0af6e46af3394ec7f822efb00e88ae80da8c0",
+      "sha256": "c6bbdb43c1539e4549e3a476c1191447da535e9ff60058cb99b163c6a606faba",
       "size": 1551
     },
     "scripts/anchor_retention.py": {
@@ -218,12 +218,12 @@
       "size": 8071
     },
     "scripts/dream.py": {
-      "sha256": "ffc677148e573e5ea865750d2a2b06b4ecbc9f029641c4dabf666bcd1a7addf1",
-      "size": 71629
+      "sha256": "74627996cbbe0c01ea7b3167ed88b16501bc928e04daf15dbbce3ba9178333b6",
+      "size": 72521
     },
     "scripts/emotion.py": {
-      "sha256": "b7f82ae06cc9322fabe4639e03151c6b3660e8ef3797b76baa70555935889c49",
-      "size": 79921
+      "sha256": "a809cd74c5518b7573e660e5d9cc170a6dd51380b802b6fa516ccba9390dd77b",
+      "size": 81779
     },
     "scripts/failures.py": {
       "sha256": "3a16234a1871f62e3ba7b7b743110b4044fb7b715b4d0e924b8ebf1cf0be50d0",
@@ -294,8 +294,8 @@
       "size": 8603
     },
     "scripts/mem_score.py": {
-      "sha256": "4d736f8cfe193a3bd915c8b80addaa5ee16fe6f888f47687474a6280974839d6",
-      "size": 13126
+      "sha256": "1b5df302bf1e6df05aeda4437f2e902075c471ec2af8860881dc6530000771e0",
+      "size": 14072
     },
     "scripts/mem_topic.py": {
       "sha256": "59b95aedc40eed95d6c928512ce7609a320aa3d8fd16d6d4e156925ddcff5c84",
@@ -362,8 +362,8 @@
       "size": 28739
     },
     "scripts/persona.py": {
-      "sha256": "60a76e1cc940a3b1833781703db6ce5c67b11334457650678a8331e0714af97a",
-      "size": 144832
+      "sha256": "c3e7108c0698146ba147f3337baa30175e0d55ea71fb0269ffe82528ff3e5eee",
+      "size": 149726
     },
     "scripts/prepublish_tests.py": {
       "sha256": "53cf8df5c8491c9173d798b3030a925aea4d74d3fd91a9f944425b8917a2e7dc",
@@ -378,8 +378,8 @@
       "size": 8944
     },
     "scripts/rss_ingest.py": {
-      "sha256": "21532e5798081872f46638a9b57ea5ebaefea90dff20ebabc05dfd727b30f220",
-      "size": 7009
+      "sha256": "1b868ec5108bce26dc6aaf4dc0402391be8919412469e7d369fd37ba4145da60",
+      "size": 7549
     },
     "scripts/run_tests.py": {
       "sha256": "9e3cc47a35c50448c07562d4ff0623aa6c018e4836874bf19dbd4d27d92724f8",
@@ -402,8 +402,8 @@
       "size": 14218
     },
     "scripts/session_summary.py": {
-      "sha256": "290d6cff75c68461f03bcad8d691793fb9c79612d4c44b3da22679fab021a149",
-      "size": 6497
+      "sha256": "0ea35d86668200f05d78d50330bb8b95f34ca3c3eacacef843a26c3e7dbd3a26",
+      "size": 6949
     },
     "scripts/shadow_memory.py": {
       "sha256": "3543198649a9b8b70cdcaa591f71eeb48da1eb47440b988cfbe31f2c63a3715a",
@@ -454,8 +454,8 @@
       "size": 3851
     },
     "scripts/web_research.py": {
-      "sha256": "d1b809f554af15c74393c370149598b0250af809ee19a669911189f578562aa7",
-      "size": 6881
+      "sha256": "79148fd989aa3fede16c651b17bf44913c04b30e07b97e8fdce66b3a8df5d005",
+      "size": 7623
     },
     "start-panel.bat": {
       "sha256": "1f189106b4c25f28bc7159b740921d7dc48a7a3a5e54c30d8a06ee0e099b9657",

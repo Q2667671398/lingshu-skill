@@ -250,6 +250,49 @@ def desire_nudge(changes: dict, cooldown: float | None = None) -> dict:
     return {"applied": applied, "skipped": skipped}
 
 
+def compress_old_emotions(keep_days: float = 90.0) -> int:
+    """LS2-036（v5.91）：超期情绪事件压缩为月度轮廓——
+    远期（>90 天）事件按月聚合均值存 emotions_monthly.jsonl，主文件删旧行。
+    返回压缩的事件条数。"""
+    if READONLY:
+        return 0
+    from collections import defaultdict as _dd
+    path = HOME / "emotions.jsonl"
+    if not path.exists():
+        return 0
+    _cut = now_ts() - max(1.0, float(keep_days)) * 86400
+    rows = read_jsonl(path)
+    _old = [r for r in rows if _num(r.get("ts"), now_ts()) < _cut]
+    if len(_old) < 50:   # 少量旧事件不值得压缩
+        return 0
+    _keep = [r for r in rows if r not in _old]
+    # 月度聚合
+    _monthly: dict = _dd(lambda: {"n": 0, "v": 0.0, "a": 0.0, "i": 0.0})
+    for r in _old:
+        _m = datetime.fromtimestamp(_num(r.get("ts"), 0)).strftime("%Y-%m")
+        _g = _monthly[_m]
+        _g["n"] += 1
+        _g["v"] += _num(r.get("valence"), 0)
+        _g["a"] += _num(r.get("arousal"), 0)
+        _g["i"] += _num(r.get("intensity"), 0)
+    _profile_rows = [{"_schema": "monthly_profile", "month": m,
+                      "n": g["n"],
+                      "avg_valence": round(g["v"] / g["n"], 3),
+                      "avg_arousal": round(g["a"] / g["n"], 3),
+                      "avg_intensity": round(g["i"] / g["n"], 3)}
+                     for m, g in sorted(_monthly.items())]
+    try:
+        _prof_path = HOME / "emotions_monthly.jsonl"
+        with _prof_path.open("a", encoding="utf-8") as f:
+            for r in _profile_rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        write_jsonl(path, _keep)
+        log_event("emotion", f"压缩 {len(_old)} 条超期情绪事件为 {len(_profile_rows)} 个月度轮廓")
+        return len(_old)
+    except OSError:
+        return 0
+
+
 def emotion_events(limit: int = 0) -> list:
     """情绪事件流（append-only）。每条带初始强度与发生时间。"""
     rows = read_jsonl(HOME / "emotions.jsonl")
