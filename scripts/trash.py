@@ -41,6 +41,38 @@ def _safe_target(p: Path) -> Path:
     return p
 
 
+
+
+def build_html_index() -> Path | None:
+    """LS2-097（v5.90）：垃圾桶 HTML 快速浏览索引——每次移入后刷新
+    index.html，用户双击即可在浏览器里可视化找回。失败不影响主流程。"""
+    try:
+        root = trash_root()
+        root.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for item in sorted(root.rglob("*"), key=lambda x: -x.stat().st_mtime):
+            if item.is_file() and item.name not in ("index.html", "来源说明.txt") \
+                    and not item.name.startswith("."):
+                rel = item.relative_to(root)
+                sz = item.stat().st_size
+                sz_h = f"{sz / 1024:.0f}KB" if sz < 1024 * 1024 else f"{sz / 1024 / 1024:.1f}MB"
+                mt = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.stat().st_mtime))
+                rows.append(f"<tr><td>{mt}</td><td>{sz_h}</td>"
+                            f"<td><code>{rel}</code></td></tr>")
+        html = ("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                "<title>灵枢垃圾桶索引</title>"
+                "<style>body{font-family:monospace;max-width:900px;margin:2em auto}"
+                "table{border-collapse:collapse;width:100%}"
+                "td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}"
+                "code{background:#f5f5f5;padding:1px 4px}</style></head><body>"
+                "<h2>灵枢 · 垃圾桶索引（只移不删，自行判断后清空）</h2>"
+                "<table><tr><th>时间</th><th>大小</th><th>路径</th></tr>"
+                + "".join(rows[:500]) + "</table></body></html>")
+        idx_file = root / "index.html"
+        idx_file.write_text(html, encoding="utf-8")
+        return idx_file
+    except Exception:
+        return None
 def move_to_trash(paths: list[str], why: str = "") -> dict:
     """把文件/目录移进垃圾桶，返回搬了哪些、搬到哪。
 

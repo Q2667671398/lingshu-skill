@@ -836,7 +836,8 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         // 临时文件放 APP profile 目录（与状态文件同层），用完由 brain.py 删除
         const base = process.env.APP_DSH || join(homedir(), '.dsh')
         mkdirSync(base, { recursive: true })
-        const tmp = join(base, `lingshu-extract-${randomUUID()}.txt`)
+        // LS2-143（v5.90）：临时文件名附当前进程 PID——多实例部署时不互撞
+        const tmp = join(base, `lingshu-extract-${process.pid}-${randomUUID()}.txt`)
         try {
           writeFileSync(tmp, text, 'utf8')
           const pythonExe = findPythonExe(cfg.python)

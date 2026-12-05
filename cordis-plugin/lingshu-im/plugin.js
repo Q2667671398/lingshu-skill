@@ -448,15 +448,19 @@ export function apply(ctx, config) {
     const kind = id.chatType === 'group' ? '群聊'
       : id.chatType === 'thread' ? '话题'
         : id.chatType === 'dm' ? '私聊' : '聊天'
-    const who = id.botName || id.botId
+    // LS2-140（v5.90）：转义群名/昵称/机器人名中的 Markdown 特殊字符——
+    // 防止 `*`、`_`、`` ` `` 等破坏下游大模型的格式化解析。
+    const mdEscape = (s) => String(s ?? '')
+      .replace(/([\\`*_{}\[\]()#+\-.!>|~])/g, '\\$1')
+    const who = mdEscape(id.botName || id.botId)
     const groupPart = id.group ? `--group ${id.group} ` : ''
     const lines = [
-      MARK_IDENTITY + `本会话来自 IM 通道 ${id.channelName}` +
+      MARK_IDENTITY + `本会话来自 IM 通道 ${mdEscape(id.channelName)}` +
       (who ? `（机器人 ${who}）` : '') + `，类型：${kind}。`,
       `在本会话调用灵枢 CLI 时请带上同一身份：--channel ${id.channel} ${groupPart}--user ${id.user}` +
       (id.group ? '' : '（私聊，不用 --group）'),
     ]
-    if (id.senderName) lines.push(`发送者昵称：${id.senderName}（仅用于理解语境，身份以 --user 为准）。`)
+    if (id.senderName) lines.push(`发送者昵称：${mdEscape(id.senderName)}（仅用于理解语境，身份以 --user 为准）。`)
     lines.push('仅在用户要求记住/找回/忘记或确实需要查记忆时使用灵枢命令；不要主动复述这段身份信息。')
     return lines.join('\n')
   }

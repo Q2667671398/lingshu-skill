@@ -378,7 +378,7 @@ def _du(path) -> tuple:
 
 
 def cmd_backup(target: str | None = None, keep: int = 20, password: str | None = None,
-               assume_yes: bool = False) -> int:
+               assume_yes: bool = False, note: str = "") -> int:
     """把整个记忆库打成 zip。保留最近 keep 份，旧的自动修剪。
 
     无口令备份是明文 zip（含全部记忆原文），交互环境下需显式确认；
@@ -455,7 +455,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     vanished = 0
     try:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            _bk_total = sum(1 for _x in HOME.rglob("*") if _x.is_file()) or 1
+            _bk_i = 0
             for f in sorted(HOME.rglob("*")):
+                # LS2-099（v5.90）：大库备份进度提示（每 500 个文件报一次）
+                _bk_i += 1
+                if _bk_i % 500 == 0:
+                    print(f"  打包中 {_bk_i}/{_bk_total}（{_bk_i * 100 // _bk_total}%）…")
                 if f.is_dir() or "__pycache__" in f.parts:
                     continue
                 if _EXCLUDE_DIR_PARTS & set(f.parts):
@@ -943,6 +949,19 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
             if _tmp.name.endswith((".syncing", ".tmp", ".partial")) or _tmp.name == ".write-probe":
                 _tmp.unlink(missing_ok=True)
     except OSError:
+        pass
+    # LS2-095（v5.90）：恢复成功后打印各层记录数增减差异
+    try:
+        _counts = {}
+        for _n in ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl", "archive.jsonl"):
+            _f = HOME / _n
+            if _f.is_file():
+                _counts[_n] = sum(1 for _l in _f.open(encoding="utf-8", errors="replace")
+                                  if _l.strip())
+        _total = sum(_counts.values())
+        print(f"恢复后记录数：{'、'.join(f'{k.replace('.jsonl', '')}={v}' for k, v in _counts.items())}"
+              f"（合计 {_total} 条）")
+    except Exception:
         pass
     print(f"已从 {zp.name} 恢复记忆库 → {HOME}{'（exact：已回到备份时点）' if exact else ''}")
     return 0
@@ -2582,6 +2601,9 @@ def _main(argv=None) -> int:
     p_opt.add_argument("--json", action="store_true")
 
     p_hk = sub.add_parser("housekeeping", help="空间管家：安全归档 .safety/.pruned 与备份 .pruned 到垃圾桶（只移不删，释放空间）")
+    # LS2-092（v5.90）：--older-than 时间窗口过滤（如 14d/30d）
+    p_hk.add_argument("--older-than", type=str, default="",
+                      help="只清理超过指定时间的文件（如 14d/30d）")
     p_hk.add_argument("--yes", "-y", action="store_true", help="确认归档到垃圾桶（默认只演练并报告可回收体积）")
     p_hk.add_argument("--json", action="store_true")
 

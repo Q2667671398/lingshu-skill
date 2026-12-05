@@ -312,7 +312,14 @@ function failClosedReason(tool) {
 function denyOrShadow(cfg, tool, fields, reason) {
   const action = cfg.shadow ? 'shadow-deny' : 'deny'
   appendLog(cfg.logPath, { ts: nowIso(), action, tool, ...fields })
-  return cfg.shadow ? undefined : reason
+  if (cfg.shadow) return undefined
+  // LS2-142（v5.90）：拦截消息附上当前可用的合法只读工具清单，
+  // 让非 owner 知道还能做什么，而不是只看到一句拒绝。
+  const ro = Array.isArray(cfg.readOnlyAllow) && cfg.readOnlyAllow.length
+    ? cfg.readOnlyAllow
+    : DEFAULT_READ_ONLY
+  const hint = ro.length ? `\n（你仍可使用的只读工具：${ro.join('、')}）` : ''
+  return reason + hint
 }
 
 /**
