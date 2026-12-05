@@ -320,6 +320,18 @@ def compile_persona() -> dict:
         _disk_sub = (bool(str((_disk_now.get("identity") or {}).get("名字") or "").strip())
                      or bool(_disk_now.get("traits") or {})
                      or bool(_disk_now.get("history") or [])) if isinstance(_disk_now, dict) else _disk_existed
+        # LS2-ROOT-2（v5.84）：lastgood 死保险——只要 lastgood 存在且有名字，
+        # compile_persona 就绝不允许把空态写盘（不管盘上是缺文件、半截还是空态）。
+        # 这是堵 750B 空态的最后铁闸：竞态窗口读失败的一切路径都会撞上它。
+        _lg_exists = (HOME / "persona.lastgood.json").exists()
+        _empty_incoming = not _incoming_named and not (p.get("traits") or {})
+        if _lg_exists and _empty_incoming:
+            _good = _slurp_json(HOME / "persona.lastgood.json")
+            if isinstance(_good, dict) and str(((_good.get("identity") or {}).get("名字") or "")).strip():
+                log_event("persona",
+                          f"compile_persona 死保险拦截空态写盘（pid={os.getpid()}），已返回 lastgood 快照",
+                          level="warn")
+                return _good
         if _disk_sub and not _incoming_named and not (p.get("traits") or {}):
             log_event("persona",
                       "compile_persona 拒绝覆盖：盘上已有实质人格（或文件在写中）而被空态重建覆盖——已拦下。",
@@ -490,6 +502,13 @@ def save_persona(p: dict) -> None:
             # Windows 瞬时文件占用重试
             time.sleep(0.1)
             atomic_json(HOME / "persona.json", p)
+        # LS2-ROOT-3（v5.84）：写盘 provenance——记录 pid 与 argv，空态来源可精确回溯
+        try:
+            import sys as _sys
+            _argv = " ".join(_sys.argv[:6])[:120]
+            log_event("persona", f"save_persona pid={os.getpid()} argv={_argv}", level="info")
+        except Exception:
+            pass
         # PERSONA-AUTOHEAL（v5.54）：每次成功保存"有名字"的人格，同步留一份 lastgood。
         # 这样无论哪条路径把人格写空，load_persona 都能自动回滚——不再依赖人工恢复。
         # LS-027（v5.71）：写回 lastgood 前执行完整结构校验！
