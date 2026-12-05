@@ -1232,6 +1232,20 @@ def apply_dream(result: dict) -> dict:
                     continue
                 if jaccard(new_terms, old_terms) >= 0.55 and str(old.get("text", "")).strip() != text:
                     old["superseded_by"] = rec["id"]
+                    # LS2-071（v5.91）：矛盾事实自动关联冲突检测池——
+                    # 观念更新类取代（非纯时间更新）打 conflict_flag 待人工复核。
+                    rec.setdefault("tags", [])
+                    if "矛盾更新" not in rec["tags"]:
+                        rec["tags"].append("矛盾更新")
+                    try:
+                        _cf = HOME / "conflicts.jsonl"
+                        with _cf.open("a", encoding="utf-8") as _f:
+                            _f.write(json.dumps({
+                                "ts": now_ts(), "new_id": rec["id"], "old_id": old["id"],
+                                "new_text": text[:200], "old_text": str(old.get("text", ""))[:200],
+                                "status": "pending"}, ensure_ascii=False) + "\n")
+                    except OSError:
+                        pass
                     rec.setdefault("links", [])
                     if old["id"] not in rec["links"]:
                         rec["links"].append(old["id"])

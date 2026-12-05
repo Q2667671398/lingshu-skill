@@ -89,6 +89,26 @@ def set_trait(traits: dict, name: str, value, why: str = "", evidence=None) -> N
 TRAIT_RELAX_HALF_LIFE = 30 * DAY   # 偏差半衰期：30 天回到基线的一半
 TRAIT_BASELINE_ADOPT = 0.15        # 默认基线沉淀比例
 
+
+def _relax_half_life(p: dict) -> float:
+    """LS2-039（v5.91）：特质半衰期按性格偏好调节——
+    persona.values/style 里偏好"稳重/谨慎"时拉长到 60 天，"敏感/随性"时缩短到 14 天。"""
+    try:
+        _prefs = " ".join(
+            [str(x) for x in (p.get("values") or [])]
+            + [str(x.get("text") if isinstance(x, dict) else x)
+               for x in (p.get("evolved", {}).get("habits") or [])]
+            + [str(x) for x in (p.get("style") or [])])
+        _stable_kw = ("稳重", "谨慎", "沉稳", "内敛", "守成")
+        _sensitive_kw = ("敏感", "随性", "善变", "灵活", "冲动")
+        if any(k in _prefs for k in _stable_kw):
+            return 60 * DAY
+        if any(k in _prefs for k in _sensitive_kw):
+            return 14 * DAY
+    except Exception:
+        pass
+    return TRAIT_RELAX_HALF_LIFE
+
 def _get_adopt_rate(p: dict) -> float:
     """LS2-029（v5.80）：基线沉淀率随天数动态平滑衰减。
     前 30 天采用 0.15 快速塑形，30 天后平滑衰减至 0.05 维持成熟人格稳重度。"""
@@ -147,7 +167,7 @@ def _trait_relax(p: dict, now: float | None = None) -> dict:
         item["ts"] = now
         if elapsed < 1:
             continue
-        factor = 0.5 ** (elapsed / TRAIT_RELAX_HALF_LIFE)
+        factor = 0.5 ** (elapsed / _relax_half_life(p))   # LS2-039：动态半衰期
         new = _trait_int(base + (cur - base) * factor)
         if new is None or new == cur:
             continue
@@ -526,6 +546,37 @@ def _snapshot_path() -> Path:
     return HOME / "persona_snapshots.jsonl"
 
 
+def _archive_old_snapshots(keep_days: float = 30.0) -> int:
+    """LS2-033（v5.91）：超期快照按周归档到 persona_snapshots_archive.jsonl——
+    主文件行数保持精简，归档文件不删（追溯需求）。返回归档行数。"""
+    if READONLY:
+        return 0
+    path = _snapshot_path()
+    if not path.exists():
+        return 0
+    _cut = now_ts() - max(1.0, float(keep_days)) * DAY
+    _keep, _old = [], []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            ts = _num(json.loads(line).get("ts"), 0)
+        except Exception:
+            ts = 0
+        (_old if ts and ts < _cut else _keep).append(line)
+    if not _old:
+        return 0
+    try:
+        arch = HOME / "persona_snapshots_archive.jsonl"
+        with arch.open("a", encoding="utf-8") as f:
+            f.write("\n".join(_old) + "\n")
+        path.write_text("\n".join(_keep) + ("\n" if _keep else ""), encoding="utf-8")
+        log_event("persona", f"归档 {len(_old)} 条超 {keep_days:.0f} 天旧快照")
+        return len(_old)
+    except OSError:
+        return 0
+
+
 def _next_snapshot_version() -> int:
     """快照版本号：读 jsonl 最后一行 + 1；空文件从 1 开始。
 
@@ -777,13 +828,42 @@ def persona_brief(p: dict, mood: bool = True) -> str:
     else:
         lines.append("性格：还没有。等初识时问用户，用户不知道就由我自己定。")
     if p.get("style"):
-        lines.append("我说话的方式：" + "；".join(p["style"][:5]) + "。")
+        # LS2-044（v5.91）：说话风格按当前心境动态重排——严肃工作态前置严谨风格，
+        # 轻松态前置幽默/轻松风格。只影响展示顺序，不增删条目。
+        _style = list(p["style"])
+        try:
+            import emotion as _emo
+            _m = _emo.mood_now()
+            _v = _num(_m.get("valence"), 0.0)
+            _ar = _num(_m.get("arousal"), 0.0)
+            _formal_kw = ("严谨", "正式", "简洁", "专业", "克制", "准确")
+            _casual_kw = ("幽默", "轻松", "俏皮", "口语", "活泼")
+            if _v < -0.2 or _ar > 0.6:
+                # 严肃/紧张态：formal 风格前置
+                _style.sort(key=lambda s: 0 if any(k in str(s) for k in _formal_kw) else 1)
+            elif _v > 0.3 and _ar < 0.5:
+                # 轻松态：casual 风格前置
+                _style.sort(key=lambda s: 0 if any(k in str(s) for k in _casual_kw) else 1)
+        except Exception:
+            pass
+        lines.append("我说话的方式：" + "；".join(_style[:5]) + "。")
     if p.get("values"):
         lines.append("我的底线：" + "；".join(p["values"][:5]) + "。")
-    likes = p.get("likes", []) + _bucket_texts(p.get("evolved", {}).get("learned_likes", []))
+    # LS2-031（v5.91）：learned_likes/dislikes 带证据计数透出——
+    # 有 evidence_ids 的条目标注"（有 N 条证据）"，避免无凭据空穴来风。
+    def _fmt_bucket(bucket):
+        out = []
+        for x in (p.get("evolved", {}).get(bucket) or [])[:6]:
+            if isinstance(x, dict):
+                ev_n = len(x.get("evidence") or [])
+                out.append(f"{x.get('text')}（有{ev_n}条证据）" if ev_n else str(x.get("text")))
+            else:
+                out.append(str(x))
+        return out
+    likes = p.get("likes", []) + _fmt_bucket("learned_likes")
     if likes:
         lines.append("我喜欢：" + "、".join(_dedupe(likes)[:6]) + "。")
-    dislikes = p.get("dislikes", []) + _bucket_texts(p.get("evolved", {}).get("learned_dislikes", []))
+    dislikes = p.get("dislikes", []) + _fmt_bucket("learned_dislikes")
     if dislikes:
         lines.append("我讨厌：" + "、".join(_dedupe(dislikes)[:5]) + "。")
     if p.get("relationship"):
@@ -1690,8 +1770,15 @@ def daily_drift(days: int = 1) -> dict:
             _corr_n = sum(1 for m0 in recent if m0.get("correction"))
             _dcur = 2 if _explore_n >= 3 else (1 if _explore_n >= 1 else 0)
             _drea = 2 if (_corr_n >= 1 or _rigor_n >= 3) else (1 if _rigor_n >= 1 else 0)
+            # LS2-027（v5.91）：第三维度"谨慎度（caution）"——
+            # 报错/回滚频次驱动谨慎度上升，长期零事故缓慢回落（每日最多 ±1）。
+            _caution_n = sum(1 for t0 in texts
+                             if any(w in t0 for w in ("报错", "回滚", "崩溃", "事故",
+                                                      "翻车", "丢失", "修复", "排查")))
+            _dcau = 1 if _caution_n >= 2 else (-1 if _caution_n == 0 else 0)
             for _k, _dv, _why0 in (("curiosity", _dcur, f"近{days}天探索类请求 {_explore_n} 条"),
-                                    ("reason", _drea, f"近{days}天纠正 {_corr_n} 条 / 严谨类 {_rigor_n} 条")):
+                                    ("reason", _drea, f"近{days}天纠正 {_corr_n} 条 / 严谨类 {_rigor_n} 条"),
+                                    ("caution", _dcau, f"近{days}天报错回滚类 {_caution_n} 条")):
                 if not _dv:
                     continue
                 _old = dr.get(_k)
@@ -2255,11 +2342,15 @@ def _persona_pending_path() -> Path:
 
 
 def _read_persona_pending() -> list:
-    """读全部候选（含 adopted/discarded，供去重与追溯）。坏行跳过不抛。"""
+    """读全部候选（含 adopted/discarded，供去重与追溯）。坏行跳过不抛。
+    LS2-048（v5.91）：pending 超 30 天未确认自动标记 expired（保留行作追溯，
+    但不再出现在待审清单里）。"""
     path = _persona_pending_path()
     if not path.exists():
         return []
     rows = []
+    _expire_cut = now_ts() - 30 * DAY
+    _dirty = False
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
@@ -2267,9 +2358,22 @@ def _read_persona_pending() -> list:
         try:
             r = json.loads(line)
             if isinstance(r, dict):
+                # LS2-048：超 30 天的 pending 标 expired
+                if (r.get("status") == "pending"
+                        and _num(r.get("ts"), now_ts()) < _expire_cut):
+                    r["status"] = "expired"
+                    r["expired_at"] = now_ts()
+                    _dirty = True
                 rows.append(r)
         except (ValueError, TypeError):
             continue
+    if _dirty and not READONLY:
+        try:
+            with path.open("w", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
     return rows
 
 

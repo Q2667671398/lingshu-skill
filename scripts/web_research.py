@@ -108,16 +108,31 @@ def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
 
 
 def fetch(url: str, max_chars: int = 20000, timeout: float = 15.0) -> dict:
-    """抓页面并抽正文纯文本。返回 truncated=True 表示响应被截断。"""
+    """抓页面并抽正文纯文本。返回 truncated=True 表示响应被截断。
+    LS2-106（v5.91）：抽取正文前保护 <pre>/<code> 块——占位替换再还原，
+    防止 HTML 清洗把代码缩进压扁（代码语义靠换行与缩进保持）。"""
     status, body, truncated = _get(url, timeout)
     if status != 200:
         return {"ok": False, "url": url, "error": body, "text": ""}
+    # LS2-106: 先摘出代码块占位
+    _code_slots: list[str] = []
+
+    def _stash(m):
+        _code_slots.append(m.group(0))
+        return f"\x00CODE{_len_hint if False else len(_code_slots) - 1}\x00"
+
+    body = re.sub(r"<pre[\s\S]*?</pre>|<code[\s\S]*?</code>", _stash, body, flags=re.I)
     t = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<!--[\s\S]*?-->", " ", body, flags=re.I)
     t = re.sub(r"<br\s*/?>|</p>|</div>|</h[1-6]>|</li>", "\n", t, flags=re.I)
     t = re.sub(r"<[^>]+>", " ", t)
     t = _html.unescape(t)
     t = re.sub(r"[ \t\u00a0]+", " ", t)
     t = re.sub(r"\n\s*\n+", "\n\n", t).strip()
+    # 还原代码块（去标签保留内容与换行）
+    for i, slot in enumerate(_code_slots):
+        _code = re.sub(r"<[^>]+>", "", slot)
+        _code = _html.unescape(_code).strip()
+        t = t.replace(f"\x00CODE{i}\x00", f"\n\n```\n{_code}\n```\n")
     return {"ok": True, "url": url, "chars": len(t), "text": t[:max_chars], "truncated": truncated}
 
 
