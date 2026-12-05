@@ -189,7 +189,12 @@ def _check_meta() -> None:
         prev_total = int(prev_seen.get("bytes") or 0)
         prev_sizes = prev_seen.get("sizes") or {}
         persona_lost = bool(prev_sizes.get("persona.json")) and not sizes.get("persona.json")
-        if (prev_total > 0 and total == 0) or persona_lost:
+        # LS2-089（v5.89）：空库判定阈值按历史均值动态浮动——
+        # 大库（>50MB）部分文件丢失（总量骤降 >70%）也触发告警，
+        # 不再只认"全空"这一种灾难形态。
+        _partial_loss = (prev_total > 50 * 1024 * 1024
+                         and total > 0 and total < prev_total * 0.3)
+        if (prev_total > 0 and total == 0) or persona_lost or _partial_loss:
             WIPE_ALERT = {
                 "prev_bytes": prev_total,
                 "prev_ts": prev_seen.get("ts"),
@@ -197,7 +202,8 @@ def _check_meta() -> None:
                 "persona_lost": persona_lost,
                 "backup": newest_backup_hint(),
             }
-            log_event("wipe", f"疑似记忆库被清空：上次 {prev_total} 字节 / 现在 {total} 字节"
+            log_event("wipe", f"疑似记忆库被清空{'或部分丢失' if _partial_loss else ''}："
+                              f"上次 {prev_total} 字节 / 现在 {total} 字节"
                               f"{'，人格档案消失' if persona_lost else ''}", level="error")
         meta["seen"] = {"ts": now_ts(), "bytes": total, "sizes": sizes}
         atomic_json(path, meta)

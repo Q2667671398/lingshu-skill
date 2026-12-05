@@ -604,6 +604,15 @@ def _bounded_growth(records: list, now: int) -> list:
 
 
 def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
+    # LS2-069（v5.89）：触发日志记录调用者进程信息（pid/argv/父进程），
+    # 多终端部署时可直接定位是哪个入口发起的做梦。
+    import os as _os
+    try:
+        import sys as _sys
+        log_event("dream", f"做梦触发 trigger={trigger} pid={_os.getpid()} "
+                  f"argv={' '.join(_sys.argv[:4])[:100]}")
+    except Exception:
+        pass
     ensure_home()
     now = now_ts()
     report = {"trigger": trigger, "at": now, "forgotten": [], "promoted": [], "faded": 0,
@@ -880,6 +889,16 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
         st = load_dream_state()
         st["last_dream"] = now
         st["last_task"] = task_id if clusters else None
+        # LS2-070（v5.89）：连续做梦长期无新认知时提示——
+        # 连续 5 次做梦合并组为 0 时在状态里标注 stale 提醒用户开新话题。
+        if not clusters:
+            _stale = int(st.get("stale_dreams") or 0) + 1
+            st["stale_dreams"] = _stale
+            if _stale >= 5:
+                log_event("dream", f"连续 {_stale} 次做梦无新合并组——"
+                          "记忆库可能进入平稳期，建议探讨新主题或导入新对话")
+        else:
+            st["stale_dreams"] = 0
         atomic_json(HOME / "dream_state.json", st)
 
     return report
@@ -888,12 +907,24 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
 def write_dream_report(report: dict) -> Path:
     now = report["at"]
     base = f"{datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M%S')}"
-    path = HOME / "dreams" / f"{base}.md"
+    # LS2-059（v5.89）：报告按月归档 dreams/YYYY-MM/——目录扁平精简，
+    # 大量做梦历史不再全部堆在根目录。
+    _month_dir = HOME / "dreams" / datetime.fromtimestamp(now).strftime("%Y-%m")
+    _month_dir.mkdir(parents=True, exist_ok=True)
+    path = _month_dir / f"{base}.md"
     n = 1
     while path.exists():  # 同秒多次做梦时不要覆盖上一份
         n += 1
-        path = HOME / "dreams" / f"{base}_{n}.md"
-    lines = [f"# 梦境整理 · {fmt_time(now)}", "", f"触发：{report['trigger']}", ""]
+        path = _month_dir / f"{base}_{n}.md"
+    # LS2-075（v5.89）：标题下附会话活跃时间跨度摘要（数据来源起止时段）
+    _span = report.get("span") or {}
+    _span_txt = ""
+    if _span.get("oldest") and _span.get("newest"):
+        _span_txt = (f"（数据来源：{fmt_time(_span['oldest'])} ～ {fmt_time(_span['newest'])}）")
+    lines = [f"# 梦境整理 · {fmt_time(now)} {_span_txt}", "", f"触发：{report['trigger']}", ""]
+    # LS2-054（v5.89）：报告头部附触发进程元数据（排查多终端触发来源）
+    import os as _os
+    lines.append(f"- 触发进程：pid={_os.getpid()}")
     lines.append(f"- 重放片段：{sum(len(c['texts']) for c in report['clusters'])} 条 / {len(report['clusters'])} 组")
     lines.append(f"- 巩固入长期：{len(report['promoted'])} 条")
     lines.append(f"- 淡忘归档：{len(report['forgotten'])} 条")
@@ -1165,7 +1196,9 @@ def apply_dream(result: dict) -> dict:
                 rec["text"] = text
             rec["impact"] = {
                 "chars": len(text),                      # 确认后进入注入文本的字数
-                "entities": list(rec.get("entities", []) or []),
+                # LS2-068（v5.89）：剔除单字符噪音实体（标点/单个无意义文字）
+            "entities": [e for e in (rec.get("entities") or [])
+                         if len(str(e).strip()) > 1],
                 "superseded": sum(1 for old in records
                                   if old.get("superseded_by") == rec["id"]),
             }
