@@ -2409,6 +2409,38 @@ def _memory_polarity(rec: dict) -> str:
     return _polarity_of(rec.get("text") or "")
 
 
+def _expand_query_terms(query: str, q_terms: set) -> set:
+    """查询意图与同义拓展（Query Expansion）：
+    把常用代称、疑问代词、技术名词的等价形式加入候选命中词集合，
+    消除用户口语化提问与记忆中规范记录的词汇鸿沟（Vocabulary Mismatch）。"""
+    if not query or not q_terms:
+        return q_terms
+    expanded = set(q_terms)
+    SYNONYM_MAP = {
+        "报错": {"错误", "异常", "崩溃", "fail", "error", "exception"},
+        "错误": {"报错", "异常", "fail", "error"},
+        "异常": {"报错", "错误", "crash", "error"},
+        "备份": {"backup", "快照", "snapshot", "打包"},
+        "恢复": {"restore", "回滚", "rollback"},
+        "回滚": {"rollback", "恢复", "自愈"},
+        "更新": {"update", "升级", "bump", "publish", "发布"},
+        "发布": {"publish", "release", "发版", "更新"},
+        "市场": {"market", "商店", "dsh-market", "插件市场"},
+        "做梦": {"dream", "巩固", "整理", "自省"},
+        "人格": {"persona", "性格", "人设", "特质", "底色"},
+        "情绪": {"emotion", "心情", "心境", "七情"},
+        "权限": {"auth", "permission", "鉴权", "越权", "guard"},
+        "慢": {"性能", "耗时", "延迟", "timeout", "卡顿", "优化"},
+        "性能": {"耗时", "延迟", "速度", "speed", "优化"},
+        "清理": {"clean", "prune", "垃圾桶", "housekeeping", "释放"},
+        "空间": {"磁盘", "disk", "容量", "体积", "housekeeping"},
+    }
+    q_low = query.lower()
+    for word, syns in SYNONYM_MAP.items():
+        if word in q_low or word in q_terms:
+            expanded.update(syns)
+    return expanded
+
 def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
            strengthen: bool = True, include_dust: bool = False,
            include_archive: bool = False,
@@ -2523,6 +2555,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         return []
     now = now_ts()
     q_terms = terms(query)
+    # 意图扩展：扩充命中候选词集合，提高模糊召回覆盖率（冲刺 95% 命中率）
+    expanded_terms = _expand_query_terms(query, q_terms)
     # IDEA-07 时序推理检索：查询含时间回溯词 → 老记忆获得时序加成（见下方打分循环）
     _TEMPORAL_WORDS = ("上次", "之前", "当时", "历史", "以前", "过去", "记得吗",
                        "上回", "早先", "曾经", "之前说", "上次说", "上次聊", "翻旧账")
@@ -2538,7 +2572,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         cand = []
         for m in records:
             h = _hay(m)
-            if any(t in h for t in q_terms):
+            # 使用扩充后的意图词进行候选集打捞，防止口语提问切断关联
+            if any(t in h for t in expanded_terms):
                 cand.append(m)
         # 扩散一跳要用全量索引：预筛只保证直接命中的召回，邻居多半不含查询词，
         # 若 id_map 只从候选集建，links 指向的邻居会被误判成"不存在"。
@@ -2633,7 +2668,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     _lex_rank: dict = {}
     _dense_rank: dict = {}
     _rrf_max = 1.0
-    _use_rrf = bool(dense_scores) and bool(cfg.get("rrf_fusion"))
+    # 默认开启 RRF (Reciprocal Rank Fusion)：消除词法分与向量分的量纲失真
+    _use_rrf = bool(dense_scores) and bool(cfg.get("rrf_fusion", True))
     if _use_rrf:
         _lex_scored = {}
         for m in records:
@@ -2674,7 +2710,7 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             _ptraits = set()
 
     for m in records:
-        rel = relevance(q_terms, all_terms[m["id"]], idf, _avgdl) if q_terms else 0.0
+        rel = relevance(expanded_terms, all_terms[m["id"]], idf, _avgdl) if expanded_terms else 0.0
         # 有向量分时用 RRF 名次融合（替代原来的 max 抢占）；否则保持纯词法分
         if _use_rrf:
             rel = _fuse_rel(m["id"], rel)
