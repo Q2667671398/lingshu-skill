@@ -17,6 +17,7 @@ docs，以前从没人同步，实测插件里躺着一份 v2.87 的 SKILL.md（
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -64,6 +65,11 @@ def sync() -> int:
         dst = DST / src.name
         if dst.exists() and _norm(_read(dst)) == _norm(_read(src)):
             continue
+        # LS2-149（v5.88）：同步遇到只读属性时先赋予写权限再复制
+        try:
+            os.chmod(src, src.stat().st_mode | 0o200)
+        except OSError:
+            pass
         shutil.copy2(src, dst)
         changed += 1
     # 反向清理：副本里有、根目录已删掉的脚本一并移除，避免僵尸核心

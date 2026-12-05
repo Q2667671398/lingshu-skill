@@ -153,8 +153,14 @@ def _model_select(cands: list[dict], query: str, call) -> list[dict] | None:
     prompt = (f"查询：{query}\n下面是从记忆里检索到的候选片段。只挑和查询真正相关的，"
               f"最多 5 条。只输出 JSON：{{\"keep\":[\"id\", ...]}}\n\n{brief}")
     try:
-        raw = call(prompt)
-        data = json.loads(str(raw or "").strip())
+        raw = str(call(prompt) or "").strip()
+        # LS2-111（v5.88）：模型输出常被包在 ```json ... ``` 代码块里——
+        # 防御性剥离代码围栏再解析，杜绝 json.loads 直接崩溃。
+        import re as _re
+        _m = _re.search(r"```(?:json)?\s*([\[{].*?[\]}])\s*```", raw, _re.S)
+        if _m:
+            raw = _m.group(1)
+        data = json.loads(raw)
         keep = [str(x) for x in (data.get("keep") or [])]
     except Exception:
         return None

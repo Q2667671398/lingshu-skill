@@ -612,6 +612,11 @@ def import_session_file(log: SessionLog, *, decoder: Decoder, dry_run: bool = Fa
         except Exception:
             _idem = False
         _seen_keys = load_seen_keys() if _idem else set()
+        # LS2-118（v5.88）：_seen_keys 内存集合定期淘汰——超 10 万行时限制
+        # 容量在 50000 以内（保留最新），防超大会话内存暴涨。
+        _SEEN_CAP = 50000
+        if len(_seen_keys) > _SEEN_CAP:
+            _seen_keys = set(sorted(_seen_keys)[-_SEEN_CAP:])
         _pending_keys: set = set()
         batch: list[dict] = []
 

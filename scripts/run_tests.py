@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import json
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,20 @@ TESTS = ROOT / "tests"
 def main(argv: list[str]) -> int:
     verbose = "-v" in argv or "--verbose" in argv
     keywords = [a for a in argv if not a.startswith("-")]
+    # LS2-147（v5.88）：--failed-only 只重跑上次失败的用例——
+    # 上次运行的结果记在 tests/.last_failed.json（文件名列表），敏捷迭代时省时间。
+    failed_only = "--failed-only" in argv
+    _last_failed_file = TESTS / ".last_failed.json"
+    if failed_only:
+        try:
+            _prev = json.loads(_last_failed_file.read_text(encoding="utf-8"))
+            _prev_names = [x for x in (_prev.get("failed") or []) if x]
+        except Exception:
+            _prev_names = []
+        if not _prev_names:
+            print("[提示] 没有上次失败记录（或记录为空）——全部通过，无事可做。")
+            return 0
+        keywords = [Path(n).stem for n in _prev_names]
     # 跑测前先把 engine 派生产物刷一遍（幂等）：否则"改了 scripts 忘了 sync"会让
     # engine-sync 相关的测试红灯，看起来像业务 bug，实际只是产物过期（2026-11-29 连踩 3 次）。
     # 失败不阻断：同步脚本自己缺失/出错时照常跑测试，只是多一条提示。
@@ -200,7 +216,19 @@ def main(argv: list[str]) -> int:
             print(detail)
         print()
         print(f"{ran - len(failed)}/{ran} 通过，{len(failed)} 个失败")
+        # LS2-147（v5.88）：记录失败清单，供 --failed-only 敏捷重跑
+        try:
+            _last_failed_file.write_text(json.dumps(
+                {"ts": time.time(), "failed": [n for n, _ in failed]},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
         return 1
+    # 全部通过：清掉失败记录
+    try:
+        _last_failed_file.unlink(missing_ok=True)
+    except Exception:
+        pass
     print(f"{ran}/{ran} 通过")
     return 0
 
