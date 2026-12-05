@@ -24,7 +24,19 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-from core import *
+from core import *  # noqa: F401,F403
+
+# LS2-028-补（v5.81）：default_onboarding 定义在 emotion.py（跨模块星号合并命名空间
+# 依赖），单独 import persona 或 compile_persona 场景会 NameError——补安全 fallback。
+try:
+    default_onboarding  # noqa: B018
+except NameError:
+    try:
+        from emotion import default_onboarding  # type: ignore
+    except Exception:
+        def default_onboarding() -> dict:
+            return {"stage": "awaiting_user", "asked": False, "user_unsure": False,
+                    "answers": {}, "completed": False, "started": 0, "completed_at": None}
 
 
 # ---------------------------------------------------------------- traits 兼容层
@@ -255,20 +267,39 @@ def _ensure_self_model(p: dict) -> bool:
     return fixed
 
 
+def _slurp_persona_retry(max_attempts: int = 3):
+    """LS2-ROOT（v5.82）：读 persona.json 带竞态重试——并发 save_all 的
+    os.replace 瞬间可能读到半截 JSON，旧实现当 None 处理会误判"档案不存在"
+    → 走 default_persona() 写出 750B 空态。现在解析失败时短退避重试，
+    3 次仍失败才判定真损坏（并留 corrupt 副本）。"""
+    path = HOME / "persona.json"
+    for attempt in range(max_attempts):
+        if not path.exists():
+            return None, False   # 文件真不存在（首次初始化场景）
+        data = _slurp_json(path)
+        if isinstance(data, dict):
+            return data, True
+        time.sleep(0.05 * (attempt + 1))   # 50/100/150ms 退避，等 os.replace 完成
+    # 3 次都失败：真损坏，留 corrupt 副本
+    try:
+        shutil.copy2(path, HOME / f"persona.json.corrupt-{int(now_ts())}")
+        log_event("persona", "persona.json 连续 3 次解析失败，已留 corrupt 副本", level="error")
+    except OSError:
+        pass
+    return None, True
+
+
 def compile_persona() -> dict:
-    """人格不来自预写模板：从默认空档案开始，保留已有的自我设定。"""
+    """人格不来自预写模板：从默认空档案开始，保留已有的自我设定。
+    LS2-ROOT（v5.82）：读盘竞态修复——旧实现 _slurp_json 读到半截 JSON 当
+    None → 走 default_persona 写出 750B 空态（每次 3 条告警的来源）。
+    现在读盘失败先重试，二次读盘守卫同样重试，并发窗口被彻底堵死。"""
     if not READONLY:
         HOME.mkdir(parents=True, exist_ok=True)
-    old = None
-    if (HOME / "persona.json").exists():
-        old = _slurp_json(HOME / "persona.json")
-        if old is None and not READONLY:
-            # 档案存在但读不出来（真损坏，不是 BOM）：先留一份副本再重建，绝不静默丢人格
-            try:
-                shutil.copy2(HOME / "persona.json",
-                             HOME / f"persona.json.corrupt-{int(now_ts())}")
-            except OSError:
-                pass
+    # 第一读：带重试（old=None + existed=True = 真损坏）
+    old, existed = _slurp_persona_retry()
+    if old is None and existed and not READONLY:
+        pass  # corrupt 副本已在 _slurp_persona_retry 里留好
     p = default_persona()
     if old:
         for key, val in old.items():
@@ -277,21 +308,18 @@ def compile_persona() -> dict:
         p["drives"] = {}
     p.setdefault("onboarding", default_onboarding())
     if not READONLY:
-        # 空态守卫（与 save_persona 同一闸）：盘上有人格且待写入为空态时拒绝——
-        # compile_persona 原先直写 atomic_json 绕过了 save_persona 的守卫，
-        # 曾导致 startup 路径在竞态窗口把清空态合法化写盘（12-03 18:20 事故）。
-        _disk_now = _slurp_json(HOME / "persona.json") if (HOME / "persona.json").exists() else None
-        _disk_named = bool((( _disk_now or {}).get("identity") or {}).get("名字"))
+        # 空态守卫 v4：二次读盘也带重试，杜绝"两次都读到半截 → 误判盘上为空 → 放行写空态"
+        _disk_now, _disk_existed = _slurp_persona_retry(max_attempts=2)
+        _disk_named = bool(((( _disk_now or {}).get("identity") or {}).get("名字") or "").strip())
         _incoming_named = bool(((p.get("identity") or {}).get("名字") or "").strip())
-        # PERSONA-GUARD v3：只在【会丢数据】时拦（盘上已有实质内容 + 产物为空），
-        # 首次创建（无文件/盘上空）必须放行——v2 的无条件拒绝让初始化返回 None，
-        # 连锁崩掉 overview 与全部单测（12-04 03:22 实测）。
+        # PERSONA-GUARD v4：文件存在但解析失败 = 有内容（可能是并发写），一律拒绝空态覆盖！
+        # 只有"文件真不存在"才允许首次创建。
         _disk_sub = (bool(str((_disk_now.get("identity") or {}).get("名字") or "").strip())
                      or bool(_disk_now.get("traits") or {})
-                     or bool(_disk_now.get("history") or [])) if isinstance(_disk_now, dict) else False
+                     or bool(_disk_now.get("history") or [])) if isinstance(_disk_now, dict) else _disk_existed
         if _disk_sub and not _incoming_named and not (p.get("traits") or {}):
             log_event("persona",
-                      "compile_persona 拒绝覆盖：盘上已有实质人格而被空态重建覆盖——已拦下。",
+                      "compile_persona 拒绝覆盖：盘上已有实质人格（或文件在写中）而被空态重建覆盖——已拦下。",
                       level="error")
             return _disk_now if isinstance(_disk_now, dict) else default_persona()
         atomic_json(HOME / "persona.json", p)
