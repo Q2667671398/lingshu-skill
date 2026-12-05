@@ -328,7 +328,21 @@ function checkTool(ctx, bindings, hostConfig, exec, agent, knownImSessions = nul
   }
   if (!cfg.enabled) return undefined
 
+  // LS2-136（v5.87）：嵌套复杂参数结构防护——exec.name 必须是纯字符串。
+  // 数组/对象等复合结构（如 ["shell","rm -rf /"]）用 String() 强转会得到
+  // "shell,rm -rf /" 这类逗号拼接视图，正则语义失真（分隔符丢失）；
+  // 一律按 fail-closed 拒绝，杜绝复合命令对象借嵌套结构绕过字符串检测。
+  if (exec?.name != null && typeof exec.name !== 'string') {
+    return denyOrShadow(cfg, asText(exec?.name), { sender: '', channel: '', group: '' },
+      `灵枢·guard 拒绝：工具名是非字符串复合结构（${Array.isArray(exec.name) ? 'array' : typeof exec.name}），`
+      + `无法安全解析命令语义，按 fail-closed 拒绝。`)
+  }
   const tool = asText(exec?.name)
+  // 工具名字符串里若嵌入逗号拼接的数组痕迹或控制字符，同样 fail-closed
+  if (/\u0000|\u0001|\u001f/.test(tool)) {
+    return denyOrShadow(cfg, tool, { sender: '', channel: '', group: '' },
+      '灵枢·guard 拒绝：工具名含控制字符（疑似嵌套结构拼接痕迹），按 fail-closed 拒绝。')
+  }
   const subject = agent || exec?.agent || null
   const sessionId = sessionIdOf(subject) || sessionIdOf(exec?.agent)
 
@@ -395,13 +409,14 @@ export function apply(ctx, config) {
   const hostConfig = config && typeof config === 'object' ? config : {}
   // sessionId -> dsh-im/session-pre-bind 载荷（事件侧身份缓存）
   const bindings = new Map()
-  // LS-091（v5.58）：绑定缓存淘汰后仍保持 IM 鉴权标记（Set 只存 sessionId，极轻量）。
+  // LS-091（v5.58）：绑定缓存淘汰后仍保持 IM 鉴权标记（极轻量，只存 sessionId）。
   // 当 bindings 达到 4096 条发生 LRU 淘汰旧条目时，旧会话的完整 payload 被移出，
   // 但其"曾是 IM 会话"的身份标记绝不抹除！
   // 否则当旧会话活跃重发指令时，若 describeConversationSync 刚好不可用，
   // 旧逻辑会因 bindings.has(sessionId) 为 false 将其误判为"纯桌面会话"，
   // 导致非 owner 免鉴权直接执行高危工具（严重鉴权绕过）。
-  const knownImSessions = new Set()
+  // LS2-138（v5.87）：knownImSessions 改 Map 近似 LRU（声明见下方初始化处，
+  // Map 迭代序即访问序，淘汰时删最旧而非随机切片）。
   let warned = false
   const warn = (message, error) => {
     if (warned) return
@@ -429,14 +444,27 @@ export function apply(ctx, config) {
   } catch { /* 配置读取异常交给 checkTool 按 fail-closed 处理，这里不重复报错 */ }
 
   // dsh-im 绑定通告：只登记，不做 IO（事件在消息处理链路里同步发出）。
+  // LS2-138（v5.87）：knownImSessions 淘汰改 LRU（Map 按插入序 = 访问序近似）——
+  // 老实现 Set 切片删除最旧的 4096 个，新会话若恰好插在最前会被误删。
+  // Map 在 add 已存在 key 时会刷新插入位置，配合 touch 即近似 LRU。
+  const knownImSessions = new Map()
+  const _touchIm = (sessionId) => {
+    if (knownImSessions.has(sessionId)) knownImSessions.delete(sessionId)
+    knownImSessions.set(sessionId, Date.now())
+  }
   ctx.on('dsh-im/session-pre-bind', (payload) => {
     try {
       const sessionId = asText(payload?.sessionId)
       if (!sessionId) return
       bindings.set(sessionId, { ...payload })
-      knownImSessions.add(sessionId)
+      _touchIm(sessionId)
       if (knownImSessions.size > 16384) {
-        for (const key of [...knownImSessions.values()].slice(0, 4096)) knownImSessions.delete(key)
+        // LRU：删最旧（Map 迭代序 = 插入序）
+        let n = 4096
+        for (const key of knownImSessions.keys()) {
+          knownImSessions.delete(key)
+          if (--n <= 0) break
+        }
       }
       if (bindings.size > 4096) {
         for (const key of [...bindings.keys()].slice(0, 1024)) bindings.delete(key)

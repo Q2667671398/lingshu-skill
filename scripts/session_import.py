@@ -188,7 +188,12 @@ def default_sessions_dir() -> Path:
 # ---------------------------------------------------------------- 解码器探测
 
 def _run_quiet(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, **kwargs)
+    # LS2-101（v5.87）：探测调用默认超时兜底（调用方已传 timeout 时不覆盖），
+    # 且命令必须是列表形式（subprocess.list2cmdline，绝无 shell 解析注入面）。
+    kwargs.setdefault("timeout", 30.0)
+    if not isinstance(cmd, (list, tuple)):
+        raise TypeError("session_import 命令必须是列表形式（防 shell 注入）")
+    return subprocess.run(cmd, capture_output=True, shell=False, **kwargs)
 
 
 def _node_has_zstd(exe: str, timeout: float = 20.0) -> bool:

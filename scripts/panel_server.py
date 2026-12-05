@@ -102,6 +102,8 @@ def _idle_minutes() -> int:
 
 
 TOKEN = os.environ.get("LINGSHU_PANEL_TOKEN") or secrets.token_urlsafe(24)
+# LS2-133（v5.87）：/api/overview 短效缓存 {("light"/"full"): {"ts", "data"}}（5s TTL）
+_OVERVIEW_CACHE: dict = {}
 # 环境变量给了空串/空白时不能退化成空 token（否则任何请求都能过鉴权）——直接拒启
 if not TOKEN.strip():
     print("[面板] LINGSHU_PANEL_TOKEN 为空，拒绝启动（空 token 等于不设防）", file=sys.stderr)
@@ -559,6 +561,13 @@ def _migrate_home(target_raw: str) -> dict:
     target = Path(target_raw).expanduser().resolve()
     if not str(target.name).strip() or target_raw.strip() in ("", "/", "\\"):
         raise ValueError("目标目录不能为空")
+    # LS2-121（v5.87）：Windows UNC/设备路径逃逸防护——\\\\?\\ 前缀、UNC 共享
+    # （\\\\server\\share）与纯设备名一律拒绝，防止迁移目标逃出本机文件系统管辖。
+    _raw_norm = target_raw.strip()
+    if _raw_norm.startswith("\\\\") or _raw_norm.startswith("\\\\?\\") or "\\\\.\\" in _raw_norm:
+        raise ValueError("拒绝 UNC/设备路径（\\\\server\\share 或 \\\\?\\）：请选本机盘符路径")
+    if target.drive and len(target.drive) > 2:
+        raise ValueError(f"拒绝非本机盘符：{target.drive}（UNC 网络共享不支持迁移）")
     if target == brain.HOME.resolve():
         raise ValueError("目标目录与当前数据目录相同")
     # ★ 目标不能落在数据目录**内部**（审计 panel_server.py:559）：
@@ -905,7 +914,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/overview":
             qs = parse_qs(url.query)
             light = (qs.get("light") or ["0"])[0] in ("1", "true", "yes")
-            self._json(overview(light=light))
+            # LS2-133（v5.87）：概览 5 秒短效缓存——面板定时轮询同一 light 档时
+            # 复用上次统计结果，省掉重复读盘计数（大库时 overview 每次数百 ms）。
+            global _OVERVIEW_CACHE
+            try:
+                _ck = ("light" if light else "full")
+                _c = _OVERVIEW_CACHE.get(_ck)
+                if _c and (time.time() - _c["ts"]) < 5.0:
+                    self._json(_c["data"])
+                    return
+            except Exception:
+                pass
+            _ov = overview(light=light)
+            try:
+                _OVERVIEW_CACHE[("light" if light else "full")] = {"ts": time.time(), "data": _ov}
+            except Exception:
+                pass
+            self._json(_ov)
             return
         if path == "/api/insights":
             # v3.36 运行洞察：一次聚合上下文账单 / 原文库 / 收尾 / 鉴权 / 嵌入。

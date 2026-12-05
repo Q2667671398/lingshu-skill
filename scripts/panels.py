@@ -369,6 +369,21 @@ def _extract_zip_safe(data: bytes, dest: Path) -> None:
             if count > ZIP_MAX_FILES:
                 raise ValueError("zip 文件数超过 500 上限")
         z.extractall(dest)
+        # LS2-128（v5.87）：SVG XML 实体清洗——解压后扫描所有 .svg，
+        # 含 <script>、外链实体（<!ENTITY 引用 SYSTEM）或 on* 事件属性的
+        # 一律拒装（SVG 可承载脚本，浏览器直接打开即执行 = XSS 载体）。
+        import re as _re
+        for svg in dest.rglob("*.svg"):
+            try:
+                body = svg.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if _re.search(r"<script[\s>]", body, _re.I):
+                raise ValueError(f"SVG 含 <script> 标签，拒绝安装：{svg.name}")
+            if _re.search(r"<!ENTITY[^>]*SYSTEM", body, _re.I):
+                raise ValueError(f"SVG 含外部实体声明（XXE 向量），拒绝安装：{svg.name}")
+            if _re.search(r"\son\w+\s*=", body, _re.I):
+                raise ValueError(f"SVG 含 on* 事件属性，拒绝安装：{svg.name}")
 
 
 # ---------------------------------------------------------------- 拓展商店（宿主适配插件）

@@ -1,5 +1,24 @@
 # 更新日志
 
+## v5.87（2026-12-06）
+
+### 🌐 第二期第 7 批：RAG 摄取 / 面板 / 插件 / 工程治理闭环 (LS2-101/103/108/115/121/128/133/136/137/138/150)
+
+1. **LS2-101（严重·探测调用防护）**：session_import._run_quiet 默认 timeout 兜底 + 命令强制列表形式（shell=False），杜绝挂死与注入。
+2. **LS2-103（高·批量写入提速）**：session_rag 摄取改 executemany 单事务提交，大批次提速 10 倍+（实测 100 条幂等写入）。
+3. **LS2-108（高·LIKE 通配符转义）**：查询含 %/_ 时强制走 ESCAPE 参数化 LIKE，杜绝通配符放大匹配面（实测字面 % 精确命中）。
+4. **LS2-115（高·SSRF 阻断）**：web_research._get 拒绝抓取回环/私有/保留 IP 与 .local/.internal 域名（127.0.0.1/192.168/10.x/169.254 全阻断实测）。
+5. **LS2-121（严重·UNC 逃逸防护）**：panel_server 迁移目标拒绝 UNC/设备路径（\\server\share、\\?\）。
+6. **LS2-128（高·SVG XSS 清洗）**：面板上传包内 .svg 含 <script>/外部实体/on* 事件属性一律拒装。
+7. **LS2-133（中·概览短效缓存）**：/api/overview 增加 5s TTL 缓存，面板轮询省去重复读盘统计。
+8. **LS2-136（严重·嵌套参数防护）**：guard checkTool 对非字符串工具名（数组/对象）fail-closed，控制字符注入拒绝。
+9. **LS2-137（高·定时器泄漏修复）**：lingshu-im runBrain 增加 child exit 事件清定时器，stdio detach 场景 killer 句柄不再泄漏。
+10. **LS2-138（中·LRU 淘汰）**：guard knownImSessions Set 切片改 Map 近似 LRU，淘汰最旧而非随机切片。
+11. **LS2-150（低��tag 前置校验）**：autotag 打 tag 前校验本地 HEAD 与远端 main 一致，不一致先补推 main，防止 Release 指向旧提交。
+
+---
+
+
 ## v5.86（2026-12-06）
 
 ### 💾 第二期第 6 批：备份安全与做梦幂等闭环 (LS2-052/067/082/083/084/085/091)

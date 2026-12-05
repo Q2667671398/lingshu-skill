@@ -44,6 +44,26 @@ def main() -> int:
     # ① 本地已有 → 只补推；没有 → 创建 annotated tag
     rc, out = run(["git", "rev-parse", tag])
     if rc != 0:
+        # LS2-150（v5.87）：打 tag 前强校验本地 HEAD 与远端 main 的提交一致性——
+        # 防止在 main 尚未推送成功时抢先打出陈旧 tag（Release 会指向旧提交）。
+        rc_l, head_sha = run(["git", "rev-parse", "HEAD"])
+        rc_r, remote_sha = run(["git", "ls-remote", "origin", "refs/heads/main"], timeout=60)
+        _remote_head = ""
+        for _ln in (remote_sha or "").splitlines():
+            if _ln.strip().endswith("refs/heads/main"):
+                _remote_head = _ln.split("\t")[0].strip()
+                break
+        if rc_l == 0 and _remote_head and head_sha.strip() != _remote_head:
+            print(f"[autotag] 警告：本地 HEAD {head_sha.strip()[:10]} 与远端 main "
+                  f"{_remote_head[:10]} 不一致——先推送 main 再打 tag，避免 Release 指向旧提交",
+                  file=sys.stderr)
+            # 尝试先补推 main（一次），失败则中止打 tag
+            rc_p, out_p = run(["git", "push", "origin", "main"], timeout=90)
+            if rc_p != 0:
+                print(f"[autotag] main 补推失败（{out_p.strip()[-100:]}），"
+                      f"中止打 tag 以免 Release 指向旧提交。网络恢复后手推："
+                      f"git push origin main && git push origin {tag}", file=sys.stderr)
+                return 1
         rc, out = run(["git", "tag", "-a", tag,
                        "-m", f"lingshu {tag}: auto-tagged by npm postpublish"])
         if rc != 0:

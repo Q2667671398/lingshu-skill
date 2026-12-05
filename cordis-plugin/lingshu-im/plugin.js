@@ -221,7 +221,7 @@ function runBrain(pythonExe, pythonCmdFallback, brainPy, argv, timeoutMs, memory
     let out = ''
     child.stdout?.on('data', (d) => { out += d.toString('utf8') })
     child.stderr?.resume() // 必须 drain：塞满管道子进程会写阻塞永不退出
-    child.on('error', () => done(null))
+    child.on('error', () => { clearTimeout(killer); done(null) })
     const killer = setTimeout(() => {
       try {
         if (child.pid) {
@@ -237,6 +237,10 @@ function runBrain(pythonExe, pythonCmdFallback, brainPy, argv, timeoutMs, memory
       clearTimeout(killer)
       done(code === 0 || code === 10 ? out : null)
     })
+    // LS2-137（v5.87）：child 'exit' 事件也清定时器——close 事件在有 stdio 时
+    // 才触发；stdio 全部 detach 的子进程只发 exit，老实现该路径下 killer 句柄
+    // 泄漏到 timeoutMs 到期（高频调用下句柄堆积）。
+    child.on('exit', () => { clearTimeout(killer) })
   })
 }
 
