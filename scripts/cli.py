@@ -2464,6 +2464,10 @@ def _main(argv=None) -> int:
     p_st.add_argument("--exit-code", action="store_true",
                       help="按水位返回退出码（0 正常 / 1 清点 / 2 做梦 / 3 封存）；缺省恒 0")
 
+    p_opt = sub.add_parser("optimize", help="综合优化：一键执行冷热记忆分流 + 空间整理预检 + 待审项目诊断")
+    p_opt.add_argument("--yes", "-y", action="store_true", help="确认归档与清理（默认只演练并给出优化报告）")
+    p_opt.add_argument("--json", action="store_true")
+
     p_hk = sub.add_parser("housekeeping", help="空间管家：安全归档 .safety/.pruned 与备份 .pruned 到垃圾桶（只移不删，释放空间）")
     p_hk.add_argument("--yes", "-y", action="store_true", help="确认归档到垃圾桶（默认只演练并报告可回收体积）")
     p_hk.add_argument("--json", action="store_true")
@@ -3332,6 +3336,62 @@ def _main(argv=None) -> int:
               else f"OK {rep}")
         return 0
 
+    if args.cmd == "optimize":
+        assume_yes = bool(args.yes)
+        # 1. 记忆冷热归档演练/执行
+        d_res = dust_archive(dry_run=not assume_yes)
+        # 2. 空间管家统计
+        safety_pruned = HOME / ".safety" / ".pruned"
+        backup_pruned = _default_backup_dir() / ".pruned"
+        hk_targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned)]
+        total_sz = sum(f.stat().st_size for _, d in hk_targets if d.is_dir() for f in d.rglob("*") if f.is_file())
+        total_cnt = sum(1 for _, d in hk_targets if d.is_dir() for f in d.rglob("*") if f.is_file())
+
+        if assume_yes and total_cnt > 0:
+            import trash as _trash
+            now_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+            trash_dir = _trash.trash_root() / f"{now_str}_housekeeping_pruned"
+            trash_dir.mkdir(parents=True, exist_ok=True)
+            for _, dir_path in hk_targets:
+                if dir_path.is_dir() and any(dir_path.iterdir()):
+                    dest_sub = trash_dir / f"{dir_path.parent.name}_{dir_path.name}"
+                    shutil.move(str(dir_path), str(dest_sub))
+                    dir_path.mkdir(parents=True, exist_ok=True)
+            readme = trash_dir / "来源说明.txt"
+            readme.write_text(f"时间：{now_str}\n来源：brain.py optimize 清理\n说明：快照与备份修剪区清理，释放空间。\n", encoding="utf-8")
+
+        # 3. 待审核项目快照
+        rev = review_report()
+        rev_count = len(rev.get("memories", [])) + len(rev.get("knowledge", [])) + len(rev.get("lessons", []))
+
+        report_data = {
+            "dry_run": not assume_yes,
+            "dust_archived": d_res.get("count", 0),
+            "dust_remaining": d_res.get("kept", 0),
+            "pruned_files": total_cnt,
+            "pruned_mb": round(total_sz / 1024 / 1024, 2),
+            "pending_reviews": rev_count
+        }
+
+        if args.json:
+            print(json.dumps(report_data, ensure_ascii=False, indent=2))
+            return 0
+
+        print("=== 灵枢记忆系统 · 综合优化 ===")
+        act_word = "已下沉冷归档" if assume_yes else "可下沉冷归档"
+        print(f"  · 冷热分流：{act_word} {d_res.get('count', 0)} 条淡忘记忆 → archive.jsonl（热层保留 {d_res.get('kept', 0)} 条）")
+        if assume_yes and total_cnt > 0:
+            print(f"  · 磁盘空间：已安全迁移 {total_cnt} 个文件（约 {round(total_sz / 1024 / 1024, 2)} MB）至垃圾桶")
+        else:
+            print(f"  · 磁盘空间：可回收释放 {total_cnt} 个文件（约 {round(total_sz / 1024 / 1024, 2)} MB）")
+        print(f"  · 待审核池：当前有 {rev_count} 项等待确认（review 可查）")
+
+        if not assume_yes:
+            print("\n[提示] 以上为预演模式。执行真实优化请运行：python scripts/brain.py optimize --yes")
+        else:
+            print("\n[完成] 综合优化执行完毕！")
+        return 0
+
     if args.cmd == "housekeeping":
         import shutil as _sh
         import trash as _trash
@@ -3339,7 +3399,7 @@ def _main(argv=None) -> int:
         safety_pruned = HOME / ".safety" / ".pruned"
         backup_pruned = _default_backup_dir() / ".pruned"
         targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned)]
-        stats = []
+        hk_stats = []
         total_sz = 0
         total_cnt = 0
         for label, dir_path in targets:
@@ -3349,19 +3409,19 @@ def _main(argv=None) -> int:
                     if f.is_file():
                         cnt += 1
                         sz += f.stat().st_size
-            stats.append({"label": label, "path": str(dir_path), "files": cnt, "bytes": sz, "mb": round(sz / 1024 / 1024, 2)})
+            hk_stats.append({"label": label, "path": str(dir_path), "files": cnt, "bytes": sz, "mb": round(sz / 1024 / 1024, 2)})
             total_cnt += cnt
             total_sz += sz
 
         if not assume_yes:
             if args.json:
-                print(json.dumps({"dry_run": True, "total_files": total_cnt, "total_mb": round(total_sz / 1024 / 1024, 2), "items": stats}, ensure_ascii=False, indent=2))
+                print(json.dumps({"dry_run": True, "total_files": total_cnt, "total_mb": round(total_sz / 1024 / 1024, 2), "items": hk_stats}, ensure_ascii=False, indent=2))
                 return 0
             print("【空间管家 · 预检报告】遵循「只移不删」铁律：")
-            for s in stats:
+            for s in hk_stats:
                 print(f"  · {s['label']}：{s['files']} 个文件，共 {s['mb']} MB （{s['path']}）")
             print(f"\n可回收释放：{total_cnt} 个文件，共 {round(total_sz / 1024 / 1024, 2)} MB")
-            print("确认归档请加参数：brain.py housekeeping --yes （文件将移入程序目录「垃圾桶」，绝不硬删）")
+            print("确认��档请加参数：brain.py housekeeping --yes （文件将移入程序目录「垃圾桶」，绝不硬删）")
             return 0
 
         # 执行归档到程序垃圾桶
