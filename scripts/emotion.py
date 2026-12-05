@@ -228,6 +228,14 @@ def desire_nudge(changes: dict, cooldown: float | None = None) -> dict:
                 last_seen[k] = _num(r.get("ts"), 0)
         applied, skipped = {}, {}
         cur = desire_state(now)          # 先结算衰减
+        # LS2-037（v5.85）：静息态回归微阻尼——连续 48h 未交互（无 nudge 历史）
+        # 时，偏离 50 的极端欲望值每天向 50 回归 10%，恢复平静。
+        if not hist:
+            for k in list(cur.keys()):
+                if k in DESIRES:
+                    _dev = cur[k] - 50.0
+                    if abs(_dev) > 5.0:
+                        cur[k] = round(cur[k] - _dev * 0.10, 1)
         for k, amt in changes.items():
             if now - last_seen.get(k, 0) < cd:
                 skipped[k] = amt
@@ -1203,6 +1211,8 @@ def _detect_polarity(event: str, detail: dict | None = None) -> str:
 
     detail 传入字典时，把命中明细写回去（neg_hits / pos_hits / words），
     供判定审计留痕——出问题能溯源"为什么把这件事判成了负面"。
+    LS2-041（v5.85）：双重否定句先行翻转——"没有不满意"、"不得不佩服"、
+    "不算失败"这类否定叠加实际是正面，避免整句被误判为负面。
     """
     neg = ("骂", "错", "坏", "输", "丢", "拒", "伤", "哭", "气", "烦", "累", "失败",
            "糟糕", "走了", "别", "没了", "担心", "害怕", "难过", "病")
@@ -1210,6 +1220,26 @@ def _detect_polarity(event: str, detail: dict | None = None) -> str:
            "记得", "来了", "喜欢", "开心", "感动")
     neg_hits = [w for w in neg if w in event]
     pos_hits = [w for w in pos if w in event]
+
+    # LS2-041：双重否定检测——否定词 + 负面词的组合实际表达正面
+    _NEG_MARKERS = ("没有", "不是", "不", "毫无", "并不", "没啥", "没什么", "不得不")
+    _has_neg_word = bool(neg_hits)
+    _has_negation = any(m in event for m in _NEG_MARKERS)
+    if _has_neg_word and _has_negation:
+        # 每个负面词都检查前面 2 字内是否有否定标记
+        _flipped = []
+        for w in neg_hits:
+            idx = event.find(w)
+            _ctx = event[max(0, idx - 3):idx]
+            if any(m in _ctx or m == event[max(0, idx - len(m)):idx] for m in _NEG_MARKERS):
+                _flipped.append(w)
+        if _flipped and len(_flipped) == len(neg_hits):
+            # 全部负面词都被否定 → 实为正面表达，翻转计分
+            pos_hits = pos_hits + ["双重否定正面"]
+            neg_hits = []
+            if detail is not None:
+                detail["double_negative_flipped"] = _flipped
+
     if detail is not None:
         detail["neg_hits"] = neg_hits
         detail["pos_hits"] = pos_hits

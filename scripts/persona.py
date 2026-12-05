@@ -1548,6 +1548,21 @@ def monthly_drift_selfcheck(days: int = 30) -> dict:
                    "建议在面板查看 diff 并决定是否恢复基准",
             "source": "漂移自检"})
         p["_ai_changes_viewed_at"] = 0.0   # 让 ai_persona_changes 能看到这条
+        # LS2-040（v5.85）：漂移偏离超 30 点时在 notes.jsonl 记录性格成长轨迹
+        _big_drift = any(
+            isinstance(d.get("to"), dict) and isinstance(d.get("from"), dict)
+            and abs(trait_value(d["to"]) - trait_value(d["from"])) > 30
+            for d in diff if d.get("section") == "traits")
+        if _big_drift:
+            try:
+                _keys = '; '.join(f"{d.get('key')}" for d in diff[:3])
+                write_note("growth", "性格成长轨迹（漂移超30点）",
+                           f"月度漂移自检发现特质偏离超 30 点"
+                           f"（{len(diff)} 处变动，稳定度 {stability}）。"
+                           f"关键变动：{_keys}")
+                log_event("persona", "漂移超 30 点，已写性格成长轨迹到 notes")
+            except Exception:
+                pass
     save_persona(p)
     audit_log("ai", "monthly_drift_selfcheck", "drift_selfcheck",
               f"stability={stability} diff={len(diff)}")
@@ -1904,6 +1919,20 @@ def mind_weigh(topic: str, benefit: float = 5, cost: float = 5,
     if reason >= 75 and depth == "deep" and confidence < 0.35:
         depth = "normal"
         notes.append("把握太低，理智要求先补信息再深想。")
+    # LS2-042（v5.85）：心情效价作为探索置信度修正——沮丧/焦虑时调高风险权重，
+    # 愉悦时适度提升探索意愿，但不越过 skim/deep 的硬门槛。
+    try:
+        import emotion as _emo
+        _m = _emo.mood_now()
+        _v = _num(_m.get("valence"), 0.0)
+        if _v <= -0.3 and depth == "deep":
+            depth = "normal"
+            notes.append(f"当前心情偏负面（{_m.get('label')}），探索置信度下调一档。")
+        elif _v >= 0.4 and depth == "skim" and net > -2.0:
+            depth = "normal"
+            notes.append(f"当前心情愉悦（{_m.get('label')}），愿意多看一眼。")
+    except Exception:
+        pass
 
     return {
         "topic": topic,
