@@ -918,8 +918,22 @@ def write_dream_report(report: dict) -> Path:
 
 
 def load_dream_pending() -> dict | None:
-    """当前待整理的梦任务（pending.json）；不存在/损坏返回 None。"""
-    return _slurp_json(HOME / "dreams" / "pending.json", None)
+    """当前待整理的梦任务（pending.json）；不存在/损坏返回 None。
+    LS2-055（v5.85）：损坏 JSON 自动重命名隔离到 .corrupt-{ts}，不阻塞后续做梦。"""
+    pf = HOME / "dreams" / "pending.json"
+    if not pf.exists():
+        return None
+    data = _slurp_json(pf, None)
+    if data is None:
+        # 文件存在但解析失败（截断/损坏）——隔离留证，不阻塞做梦流程
+        try:
+            corrupt = pf.with_name(f"pending.json.corrupt-{int(now_ts())}")
+            pf.replace(corrupt)
+            log_event("dream", f"pending.json 损坏，已隔离至 {corrupt.name}", level="warn")
+        except OSError:
+            pass
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def dream_draft_path() -> Path:
@@ -1218,7 +1232,11 @@ def apply_dream(result: dict) -> dict:
         _forget_n = 0
         for sid in result.get("forget") or []:
             m = by_id.get(sid)
-            if m and m.get("layer") != "dust":
+            # LS2-057（v5.85）：forget 列表校验存在性——不存在的 ID 记 rejected 供审计
+            if m is None:
+                applied["rejected"].append(f"forget 目标不存在：{sid}")
+                continue
+            if m.get("layer") != "dust":
                 # pinned 与 dream 主循环同一待遇：用户置顶的不许 AI 梦里淡忘——
                 # 否则 apply.json 里给个 pinned id 就能绕过防线
                 if m.get("pinned"):

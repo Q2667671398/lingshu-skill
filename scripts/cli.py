@@ -1523,6 +1523,13 @@ def _diary_worthy(mems: list) -> list:
             continue
         if txt.startswith("最近关于「") and "的一组事情" in txt[:30]:
             continue      # 做梦合并的摘要条目不是"经历"
+        # LS2-046（v5.85）：单行纯命令调用过滤——`git push`、`npm test`、
+        # `python xxx.py` 这类只有一行命令没有叙述的不是"生活内容"
+        _first_word = txt.strip().split()[0] if txt.strip() else ""
+        if _first_word.lower() in ("git", "npm", "pnpm", "python", "python3", "node",
+                                   "pip", "cd", "ls", "dir", "pwsh", "bash", "cargo",
+                                   "make", "docker", "kubectl") and len(txt.splitlines()) == 1:
+            continue
         if _ENG.search(txt):
             continue      # 工程流水不进日记
         # 剥掉 "user：" / "assistant：" 这类导入前缀（不是"经历"的表达方式）

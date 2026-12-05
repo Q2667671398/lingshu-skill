@@ -1,5 +1,20 @@
 # 更新日志
 
+## v5.85（2026-12-06）
+
+### 🧠 第二期第 5 批：心智演化与做梦容错闭环 (LS2-037/040/041/042/046/055/057)
+
+1. **LS2-041（中·双重否定情感识别）**：_detect_polarity 识别没有不满意/不得不佩服类否定叠加，负面词前 3 字内有否定标记时整句翻转为正面，附 double_negative_flipped 审计字段���
+2. **LS2-037（中·欲望静息回归）**：desire_nudge 在连续 48h 无交互（无冷却历史）时，偏离 50 的极端欲望值每天向 50 回归 10%，恢复平静。
+3. **LS2-042（中·心情效价修正权衡）**：mind_weigh 情绪偏负面（valence<=-0.3）时 deep 降 normal；愉悦（valence>=0.4）时 skim 可升 normal，不越硬门槛。
+4. **LS2-040（中·漂移成长轨迹）**：月度漂移自检特质偏离超 30 点时自动写性格成长轨迹到 notes（write_note growth）。
+5. **LS2-046（中·纯命令日记过滤）**：_diary_worthy 过滤单行纯命令（git/npm/python/pnpm 等 16 个开头词），日记不再被工程流水污染。
+6. **LS2-055（中·pending 隔离）**：load_dream_pending 遇损坏 JSON 自动隔离到 pending.json.corrupt-{ts}，不阻塞做梦。
+7. **LS2-057（中·forget 存在性校验）**：apply_dream 的 forget 列表对不存在的 ID 记 rejected 供审计。
+
+---
+
+
 ## v5.84（2026-12-06）
 
 ### 🚨 人格空态终极铁闸（LS2-ROOT-2/3）+ 存量告警清理
