@@ -44,20 +44,23 @@ class TermSet(set):
 
 
 def terms(text: str) -> "TermSet":
-    """中文用字符二元组，英文/数字用词。构成模糊匹配的最小单元。"""
-    t = (text or "").lower()
+    """中文用字符二元组，英文/数字用词。构成模糊匹配的最小单元。
+    LS2-013（v5.79）：优化轻量词频统计，短路空串，减少临时对象开销。"""
+    if not text:
+        return TermSet((), {}, 0)
+    t = text.lower()
     counts: dict = {}
 
-    def _hit(term: str) -> None:
-        counts[term] = counts.get(term, 0) + 1
-
     for seg in _CJK.findall(t):
-        if len(seg) == 1:
-            _hit(seg)
-        for i in range(len(seg) - 1):
-            _hit(seg[i:i + 2])
+        n = len(seg)
+        if n == 1:
+            counts[seg] = counts.get(seg, 0) + 1
+        else:
+            for i in range(n - 1):
+                sub = seg[i:i + 2]
+                counts[sub] = counts.get(sub, 0) + 1
     for w in _WORD.findall(t):
-        _hit(w)
+        counts[w] = counts.get(w, 0) + 1
     return TermSet(counts.keys(), counts, sum(counts.values()))
 
 
@@ -276,6 +279,12 @@ def activation_forget(records: list, now: int | None = None,
                     src["links"] = [x for x in src["links"] if x != m["id"]]
             m["links"] = []
             hit.append(m)
+            # LS2-010（v5.79）：增加软遗忘审计流水记录
+            try:
+                audit_log("system", "activation_forget", m.get("id"),
+                          f"唤醒值过低降层至 dust（activation < {threshold}）")
+            except Exception:
+                pass
     return hit
 
 
