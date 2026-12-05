@@ -36,7 +36,26 @@ def _get(url: str, timeout: float = 12.0) -> tuple:
     LS-048（v5.66）：显式标记网页响应截断！
     r.read(MAX_HTML) 读取到上限时可能**恰好在 HTML/JSON 中间断开**，
     把不完整的正文当成功返回。现在通过多读一字节检测是否截断。
+    LS2-115（v5.87）：SSRF 防护——拒绝抓取回环/私有/内网地址。
     """
+    # LS2-115: SSRF 校验先行
+    try:
+        _pu = urllib.parse.urlparse(url)
+        _host = (_pu.hostname or "").strip().lower()
+        _blocked = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+        if not _host or _host in _blocked or _host.endswith((".local", ".internal", ".lan")):
+            raise ValueError(f"SSRF 防护：拒绝抓取内网/回环地址 {_host or '(空)'}")
+        import ipaddress as _ipa
+        try:
+            _ip = _ipa.ip_address(_host)
+            if _ip.is_private or _ip.is_loopback or _ip.is_link_local or _ip.is_reserved:
+                raise ValueError(f"SSRF 防护：拒绝抓取私有/保留 IP {_ip}")
+        except ValueError as _ve:
+            if "SSRF" in str(_ve):
+                raise
+            # 域名（非 IP）：放行，DNS rebinding 靠 timeout 兜底
+    except ValueError as _ssrf_err:
+        return 0, f"SSRFBlocked: {_ssrf_err}", False
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": UA,

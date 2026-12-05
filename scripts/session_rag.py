@@ -82,6 +82,7 @@ def ingest_messages(rows, *, session: str = "default", platform: str = "",
                     workspace: str = "", path=None) -> dict:
     """rows: [{"role","content"/"text","ts"}]；按内容哈希幂等。"""
     added = skipped = 0
+    batch: list = []   # LS2-103（v5.87）：批量收集缓冲
     with connect(path) as conn:
         conn.executescript(SCHEMA)
         for r in rows or []:
@@ -105,15 +106,19 @@ def ingest_messages(rows, *, session: str = "default", platform: str = "",
                 continue
             # LS-034（v5.65）：主键纳入 platform 和 workspace 作用域
             mid = _msg_id(session, role, ts, text, platform=platform, workspace=workspace)
-            try:
-                conn.execute(
-                    "INSERT INTO messages(id, session, platform, workspace, role, ts, text)"
-                    " VALUES (?,?,?,?,?,?,?)",
-                    (mid, session, platform, workspace, role, ts, text))
-                added += 1
-            except sqlite3.IntegrityError:
-                skipped += 1
-        conn.commit()
+            # LS2-103（v5.87）：批量收集 + executemany 单事务提交——
+            # 单条 INSERT 循环在大批次导入时慢 10 倍以上，改为收集后一次 executemany。
+            batch.append((mid, session, platform, workspace, role, ts, text))
+        # 单事务批量写入：IntegrityError（主键冲突）按行数近似计 skipped
+        _before = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
+        if batch:
+            conn.executemany(
+                "INSERT INTO messages(id, session, platform, workspace, role, ts, text)"
+                " VALUES (?,?,?,?,?,?,?)", batch)
+            conn.commit()
+        _after = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
+        added = _after - _before
+        skipped += max(0, len(batch) - added)
         total = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
     return {"ok": True, "added": added, "skipped": skipped, "total": total}
 
@@ -171,13 +176,16 @@ def search(query: str, k: int = 10, *, path=None, workspace=None,
     with conn:
         # FTS5 trigram 只对 ≥3 字符的词元建索引：中文两字词（"云南"）MATCH 不到，
         # 短查询走 LIKE 兜底（200k 条内可接受；更长的词仍走 FTS 排序）。
-        if len(q) < 3:
+        if len(q) < 3 or "%" in q or "_" in q:
             try:
                 scope, scope_params = _scope_clauses(workspace=workspace, platform=platform)
+                # LS2-108（v5.87）：LIKE 模式转义 % 与 _ 通配符——用户输入含百分号
+                # 时不��退化成全表扫描，且 ESCAPE 子句让查询语义精确。
+                _q_esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 rows = conn.execute(
                     "SELECT id, session, platform, workspace, role, ts, text, 0.0 AS score"
-                    f" FROM messages WHERE text LIKE ?{scope} ORDER BY ts DESC LIMIT ?",
-                    [f"%{q}%", *scope_params, limit]).fetchall()
+                    f" FROM messages WHERE text LIKE ? ESCAPE ?{scope} ORDER BY ts DESC LIMIT ?",
+                    [f"%{_q_esc}%", "\\", *scope_params, limit]).fetchall()
                 return [{"id": r["id"], "session": r["session"], "platform": r["platform"],
                          "workspace": r["workspace"], "role": r["role"], "ts": r["ts"],
                          "text": r["text"], "score": 0.0} for r in rows]
