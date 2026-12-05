@@ -1365,8 +1365,25 @@ def apply_dream(result: dict) -> dict:
             pending_path.unlink()
         except FileNotFoundError:
             pass
+        # LS2-066（v5.90）：orphaned_*.json 超 60 天自动移入 dreams/archive/（只移不删）
+        try:
+            _orphan_cut = now_ts() - 60 * 86400
+            _orphan_dir = HOME / "dreams" / "archive"
+            for _of in HOME.glob("dreams/orphaned_*.json"):
+                if _of.is_file() and _of.stat().st_mtime < _orphan_cut:
+                    _orphan_dir.mkdir(parents=True, exist_ok=True)
+                    _of.replace(_orphan_dir / _of.name)
+                    log_event("dream", f"orphaned 文件超 60 天已归档：{_of.name}")
+        except OSError:
+            pass
 
     narrative = (result.get("narrative") or "").strip()
+    # LS2-063（v5.90）：做梦叙事自动存入灵感笔记备选池（notes.jsonl 的 idea 类）。
+    if narrative and not dry_run:
+        try:
+            write_note("idea", "做梦灵感（自动暂存）", narrative[:500])
+        except Exception:
+            pass
     if narrative or applied["memories"]:
         path = HOME / "dreams" / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_apply.md"
         body = [f"# 梦的沉淀 · {fmt_time(now_ts())}", f"任务：{task_id}", "",
