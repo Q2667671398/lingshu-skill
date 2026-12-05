@@ -6346,9 +6346,13 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 _parts.append("讨厌 " + "、".join(_dk))
             # v3.57 高压档省略：人格自检是防漂移的"复读提醒"，紧张时先让位；
             # 人格本体（我是谁）始终保留，不会因此变成另一个人。
+            # USER-FEEDBACK（v5.73）：性格自检加一句"缓变"语义——性格随相处
+            # 缓慢演化（漂移双门限+基线沉淀，单次小幅），不是写死的初始值；
+            # 也不提示 AI 主动改它（演化走做梦提议+漂移账本，不自发改）。
             if _parts and _p_tier != "minimal":
                 out.append("[人格自检] 你还是那个" + str(_pself.get("name") or "灵枢") + "："
-                           + "；".join(_parts) + "。语气与判断与它保持一致，别越聊越走样。")
+                           + "；".join(_parts) + "。语气与判断与它保持一致，别越聊越走样。"
+                           "（性格会随相处缓慢微变，但别自改它——演化走做梦提议通道。）")
     except Exception:
         pass
     # B4（借鉴 QQ「大肥鱼」）：周期性语气提示——从**近期对话**提炼，每 6 小时一次。
