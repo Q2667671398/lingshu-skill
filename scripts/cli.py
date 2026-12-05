@@ -2464,6 +2464,10 @@ def _main(argv=None) -> int:
     p_st.add_argument("--exit-code", action="store_true",
                       help="按水位返回退出码（0 正常 / 1 清点 / 2 做梦 / 3 封存）；缺省恒 0")
 
+    p_hk = sub.add_parser("housekeeping", help="空间管家：安全归档 .safety/.pruned 与备份 .pruned 到垃圾桶（只移不删，释放空间）")
+    p_hk.add_argument("--yes", "-y", action="store_true", help="确认归档到垃圾桶（默认只演练并报告可回收体积）")
+    p_hk.add_argument("--json", action="store_true")
+
     p_doc = sub.add_parser("doctor", help="六合一体检：audit / persona / diagnose / 写权限 / 备份对账 / 日志异常计数")
     p_doc.add_argument("--json", action="store_true")
 
@@ -3326,6 +3330,63 @@ def _main(argv=None) -> int:
             rep = session_rag.stats()
         print(json.dumps(rep, ensure_ascii=False, indent=2) if args.json
               else f"OK {rep}")
+        return 0
+
+    if args.cmd == "housekeeping":
+        import shutil as _sh
+        import trash as _trash
+        assume_yes = bool(args.yes)
+        safety_pruned = HOME / ".safety" / ".pruned"
+        backup_pruned = _default_backup_dir() / ".pruned"
+        targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned)]
+        stats = []
+        total_sz = 0
+        total_cnt = 0
+        for label, dir_path in targets:
+            cnt, sz = 0, 0
+            if dir_path.is_dir():
+                for f in dir_path.rglob("*"):
+                    if f.is_file():
+                        cnt += 1
+                        sz += f.stat().st_size
+            stats.append({"label": label, "path": str(dir_path), "files": cnt, "bytes": sz, "mb": round(sz / 1024 / 1024, 2)})
+            total_cnt += cnt
+            total_sz += sz
+
+        if not assume_yes:
+            if args.json:
+                print(json.dumps({"dry_run": True, "total_files": total_cnt, "total_mb": round(total_sz / 1024 / 1024, 2), "items": stats}, ensure_ascii=False, indent=2))
+                return 0
+            print("【空间管家 · 预检报告】遵循「只移不删」铁律：")
+            for s in stats:
+                print(f"  · {s['label']}：{s['files']} 个文件，共 {s['mb']} MB （{s['path']}）")
+            print(f"\n可回收释放：{total_cnt} 个文件，共 {round(total_sz / 1024 / 1024, 2)} MB")
+            print("确认归档请加参数：brain.py housekeeping --yes （文件将移入程序目录「垃圾桶」，绝不硬删）")
+            return 0
+
+        # 执行归档到程序垃圾桶
+        now_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        trash_dir = _trash.trash_root() / f"{now_str}_housekeeping_pruned"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        moved_info = []
+        for label, dir_path in targets:
+            if dir_path.is_dir() and any(dir_path.iterdir()):
+                dest_sub = trash_dir / f"{dir_path.parent.name}_{dir_path.name}"
+                try:
+                    _sh.move(str(dir_path), str(dest_sub))
+                    dir_path.mkdir(parents=True, exist_ok=True)
+                    moved_info.append({"label": label, "from": str(dir_path), "to": str(dest_sub), "ok": True})
+                except Exception as exc:
+                    moved_info.append({"label": label, "from": str(dir_path), "error": str(exc), "ok": False})
+
+        readme = trash_dir / "来源说明.txt"
+        readme.write_text(f"时间：{now_str}\n来源：brain.py housekeeping 清理各 .pruned 归档区\n说明：包含快照修剪区及备份修剪区的历史文件，释放工作区磁盘空间；若需永久删除由用户手工清空本垃圾桶目录。\n", encoding="utf-8")
+
+        if args.json:
+            print(json.dumps({"ok": True, "trash_dir": str(trash_dir), "released_mb": round(total_sz / 1024 / 1024, 2), "details": moved_info}, ensure_ascii=False, indent=2))
+            return 0
+        print(f"[空间管家] 成功将归档历史移入垃圾桶：{trash_dir}")
+        print(f"释放空间：约 {round(total_sz / 1024 / 1024, 2)} MB；未执行硬删除，如有需要可手动彻底清空垃圾桶。")
         return 0
 
     if args.cmd == "trash":

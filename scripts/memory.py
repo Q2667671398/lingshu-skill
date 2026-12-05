@@ -4184,6 +4184,13 @@ def injectable_lessons(query: str = "", k: int = 5) -> list:
         # 命中按 confidence 排前，其余补足到 k
         hit.sort(key=lambda l: -_num(l.get("confidence"), 0.5))
         other.sort(key=lambda l: -_num(l.get("confidence"), 0.5))
+        # 针对真实命中的教训，后台异步累积命中次数
+        for hl in hit:
+            if hl.get("id"):
+                try:
+                    bump_lesson_hit(hl["id"])
+                except Exception:
+                    pass
         return (hit + other)[:k]
     return sorted(cand, key=lambda l: -_num(l.get("confidence"), 0.5))[:k]
 

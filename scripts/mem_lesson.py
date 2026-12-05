@@ -105,6 +105,31 @@ def add_lesson(text: str, evidence=None, confidence: float = 0.5,
     return lesson
 
 
+def bump_lesson_hit(lesson_id: str) -> None:
+    """轻量命中自增（开工前查 prior 命中或 inject 命中真实查询时调用）。
+    每累计 3 次自然命中且未被判定为 bad，微调 confidence 并自增 times_validated。"""
+    if getattr(core, "READONLY", False):
+        return
+    lesson_id = str(lesson_id or "").strip()
+    try:
+        with _locked(lessons_file()):
+            rows = load_lessons()
+            target = next((l for l in rows if l.get("id") == lesson_id), None)
+            if not target or target.get("retired"):
+                return
+            hit_cnt = int(_num(target.get("_hit_count"), 0)) + 1
+            target["_hit_count"] = hit_cnt
+            # 每 3 次命中且无人工否定，视为一次自然有效实践验证
+            if hit_cnt % 3 == 0:
+                target["times_validated"] = int(_num(target.get("times_validated"), 0)) + 1
+                conf = _num(target.get("confidence"), 0.5)
+                target["confidence"] = round(min(0.95, conf + 0.05), 3)
+                target["updated"] = now_ts()
+            save_lessons(rows)
+    except Exception:
+        pass
+
+
 def validate_lesson(lesson_id: str, ok: bool) -> dict:
     """校验教训：ok=True 认为有用（times_validated+1、confidence 上调）；
     ok=False 踩了坑（降权）；confidence <0.2 标记 retired，不再注入。"""
