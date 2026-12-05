@@ -268,7 +268,7 @@ def do_publish(wait_minutes: int) -> int:
     if not npm:
         print("[release] 找不到 npm 命令", file=sys.stderr)
         return 1
-    who = subprocess.run([npm, "whoami"], cwd=ROOT, capture_output=True, text=True,
+    who = subprocess.run([npm, "whoami"], cwd=ROOT, capture_output=True, text=True, timeout=60,
                          encoding="utf-8", errors="replace").stdout.strip()
     if not who:
         print("[release] npm 未登录（npm whoami 无输出）", file=sys.stderr)
@@ -278,7 +278,7 @@ def do_publish(wait_minutes: int) -> int:
         print(f"[release] 线上 latest={online} >= 本地 {ver}，无需重复发布", file=sys.stderr)
         return 1
     print(f"[release] npm 发布 {PKG_NAME}@{ver}（登录用户 {who}；线上 {online or '无'}）...")
-    r = subprocess.run([npm, "publish"], cwd=ROOT)
+    r = subprocess.run([npm, "publish"], cwd=ROOT, timeout=600)
     if r.returncode != 0:
         print("[release] npm publish 失败", file=sys.stderr)
         return 1

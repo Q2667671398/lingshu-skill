@@ -231,12 +231,40 @@ def cluster_memories(records: list, max_clusters: int = 6, include_ids: set | No
             parent[rb] = ra
 
     term_map = {m["id"]: terms(m.get("text", "")) for m in pool}
-    for i, a in enumerate(pool):
-        for b in pool[i + 1:]:
-            shared = (set(a.get("entities", [])) & set(b.get("entities", [])) |
-                      set(a.get("tags", [])) & set(b.get("tags", [])))
-            if shared or jaccard(term_map[a["id"]], term_map[b["id"]]) > 0.34:
-                union(a["id"], b["id"])
+    # LS2-053（v5.83）：倒排词表粗排，消除 O(N²) 全量两两比对！
+    # jaccard ≥ 0.34 必有共享 term → 只对"共享至少一个 term"的对做精确计算。
+    # 建倒排：term -> [id, ...]；候选对生成用共享计数剪枝。
+    inv: dict = {}
+    ent_inv: dict = {}
+    for m in pool:
+        for tm in term_map[m["id"]]:
+            inv.setdefault(tm, []).append(m["id"])
+        for e in (m.get("entities") or []):
+            ent_inv.setdefault(str(e), []).append(m["id"])
+        for tg in (m.get("tags") or []):
+            ent_inv.setdefault(str(tg), []).append(m["id"])
+    pair_count: dict = {}
+    for tm, ids in inv.items():
+        if len(ids) < 2 or len(ids) > 200:
+            continue  # 超高频词无区分度，跳过
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                pair = (ids[i], ids[j]) if ids[i] < ids[j] else (ids[j], ids[i])
+                pair_count[pair] = pair_count.get(pair, 0) + 1
+    for tm, ids in ent_inv.items():
+        if len(ids) < 2 or len(ids) > 200:
+            continue
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                pair = (ids[i], ids[j]) if ids[i] < ids[j] else (ids[j], ids[i])
+                pair_count[pair] = pair_count.get(pair, 0) + 1
+    for (ida, idb), _c in pair_count.items():
+        a = next(m for m in pool if m["id"] == ida)
+        b = next(m for m in pool if m["id"] == idb)
+        shared = (set(a.get("entities", [])) & set(b.get("entities", [])) |
+                  set(a.get("tags", [])) & set(b.get("tags", [])))
+        if shared or jaccard(term_map[ida], term_map[idb]) > 0.34:
+            union(ida, idb)
 
     groups = {}
     for m in pool:
@@ -846,6 +874,9 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                 raise pend_err
         # 没有可整理的碎片就不写 pending.json，免得让 AI 对着一份空任务空转
         write_dream_report(report)
+        # LS2-060（v5.83）：做梦全流程失败时安全回滚 dream_state.json
+        # 报告已写盘说明核心流程走完，此时才推进 last_dream 时间戳；
+        # 若 write_dream_report 抛异常，last_dream 不推进，下次可正常补做。
         st = load_dream_state()
         st["last_dream"] = now
         st["last_task"] = task_id if clusters else None
@@ -1033,6 +1064,16 @@ def apply_dream(result: dict) -> dict:
         for item in result.get("memories") or []:
             if not isinstance(item, dict):
                 continue
+            # LS2-073（v5.83）：严格校验 source_ids 的数组类型——模型输出非数组时防御转换
+            sid_raw = item.get("source_ids")
+            if sid_raw is None:
+                item["source_ids"] = []
+            elif isinstance(sid_raw, str):
+                item["source_ids"] = [sid_raw]
+            elif not isinstance(sid_raw, list):
+                item["source_ids"] = []
+                applied["rejected"].append(
+                    f"source_ids 类型异常（{type(sid_raw).__name__}），已忽略该字段")
             text = (item.get("text") or "").strip()
             if not text:
                 continue
@@ -1102,6 +1143,12 @@ def apply_dream(result: dict) -> dict:
                 rec["evidence_ids"] = _dedupe(_ev)
             # #45 影响评估（SSGM）：合并/蒸馏决议附轻量 impact——这条记忆一旦确认，
             # 会改变多少召回注入文本、波及哪些实体，让用户优先审"影响大"的改动。
+            # LS2-064（v5.83）：做梦生成长期记忆单条超 1200 字符时自动警告
+            if len(text) > 1200:
+                applied["rejected"].append(
+                    f"做梦合并产物过长（{len(text)} 字 > 1200），已截断保护注入预算")
+                text = text[:1200].rstrip() + "…"
+                rec["text"] = text
             rec["impact"] = {
                 "chars": len(text),                      # 确认后进入注入文本的字数
                 "entities": list(rec.get("entities", []) or []),

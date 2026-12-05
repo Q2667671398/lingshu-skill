@@ -35,7 +35,7 @@ CAPABILITY_NAMES = {"SKILL.md"}
 
 def _git(args: list[str]) -> str | None:
     try:
-        out = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True,
+        out = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, timeout=30,
                              text=True, encoding="utf-8", errors="replace")
     except (OSError, ValueError):
         return None

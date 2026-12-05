@@ -110,7 +110,7 @@ def _tracked_files(root: Path) -> set[str] | None:
     必然报"清单里的文件不存在"。清单是发布契约，只该包含会被发布的东西。
     """
     try:
-        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], timeout=30,
                            capture_output=True)
     except OSError:
         return None
@@ -129,7 +129,7 @@ def _untracked_candidates(root: Path = ROOT) -> list[str]:
     """
     try:
         r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others",
-                            "--exclude-standard"], capture_output=True)
+                            "--exclude-standard"], capture_output=True, timeout=30)
     except OSError:
         return []
     if r.returncode != 0:
