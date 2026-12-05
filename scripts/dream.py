@@ -1307,8 +1307,20 @@ def apply_dream(result: dict) -> dict:
                         log_event("dream", f"做梦应用时人格更新失败，pending 已保留可重试：{exc}", level="error")
                         raise
             else:
+                # LS2-052（v5.86）：数值变更增量去重——同一 task_id 重试时检查
+                # persona.history 是否已记录该任务引起的变更，防止连击重复累加。
                 try:
-                    applied["rejected"] = update_persona(upd, why="做梦整理", source="dream", evidence=evid)
+                    import persona as _pers
+                    _p_now = _pers.load_persona()
+                    _hist = _p_now.get("history") or []
+                    _already = any(
+                        str(task_id) in str(h.get("why") or "")
+                        and h.get("field") == "apply_dream"
+                        for h in _hist[-30:])
+                    if _already:
+                        log_event("dream", f"任务 {task_id} 的人格变更已应用过，跳过重复累加", level="warn")
+                    else:
+                        applied["rejected"] = update_persona(upd, why="做梦整理", source="dream", evidence=evid)
                 except Exception as exc:
                     # 人格更新失败：保留 pending apply 文件让整场可重试（persona 层有锁与校验，
                     # 正常情况下不该崩，这里兜底防 NaN 之外的意外把数据搞丢）
