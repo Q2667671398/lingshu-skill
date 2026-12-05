@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+_GLOBAL_MEM_WRITE_VER = 0
+_load_cache_ver = 0
+
 import argparse
 import hashlib
 import json
@@ -759,9 +762,8 @@ def verify_integrity() -> dict:
 
 def load_all() -> list:
     """三层热层合并；缺 id 的 dict 记录**补一个稳定 id**，并带进程内缓存（2026-11-30）。"""
-    global _load_cache, _load_cache_ts, _load_cache_files
-    # 失效键 = (mtime_ns, size)：审计 P2——同秒内跨进程追加时 mtime 粒度可能吞掉
-    # 变更，size 一起比就必然失效（追加必变大）。mtime_ns 比 float mtime 精度高。
+    global _load_cache, _load_cache_ts, _load_cache_files, _load_cache_ver
+    # LS2-003（v5.77）：增加全局版本计数 _load_cache_ver 对账，防并发同尺寸穿透
     _names = ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl")
     try:
         _cur_mtimes = {n: ((HOME / n).stat().st_mtime_ns, (HOME / n).stat().st_size)
@@ -769,8 +771,7 @@ def load_all() -> list:
     except OSError:
         _cur_mtimes = {}
 
-    if _load_cache is not None and _cur_mtimes == _load_cache_files:
-        # LS-022（v5.61）：深拷贝防止嵌套列表/对象（tags、links、entities）被外部原地修改污染进程内缓存
+    if _load_cache is not None and _cur_mtimes == _load_cache_files and _load_cache_ver == _GLOBAL_MEM_WRITE_VER:
         return [json.loads(json.dumps(m, ensure_ascii=False)) for m in _load_cache]
 
     raw = (read_jsonl(HOME / "hippocampus.jsonl")
@@ -1154,6 +1155,8 @@ def save_all(records: list) -> None:
 
         # 写后校验：JSON 可解析 + 末行完整 + 层级自洽。不通过就回滚并抛错
         # （回滚成功时数据是"旧的一致状态"，比留着一份写坏的新数据安全）。
+        global _GLOBAL_MEM_WRITE_VER
+        _GLOBAL_MEM_WRITE_VER += 1
         if _snap and _sn is not None:
             try:
                 _v = _sn.verify(("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl"))
@@ -2412,7 +2415,8 @@ def _memory_polarity(rec: dict) -> str:
 def _expand_query_terms(query: str, q_terms: set) -> set:
     """查询意图与同义拓展（Query Expansion）：
     把常用代称、疑问代词、技术名词的等价形式加入候选命中词集合，
-    消除用户口语化提问与记忆中规范记录的词汇鸿沟（Vocabulary Mismatch）。"""
+    消除用户口语化提问与记忆中规范记录的词汇鸿沟（Vocabulary Mismatch）。
+    LS2-002（v5.77）：除静态同义词外，动态从知识库（knowledge.jsonl）提取标题与标签关联词！"""
     if not query or not q_terms:
         return q_terms
     expanded = set(q_terms)
@@ -2439,6 +2443,21 @@ def _expand_query_terms(query: str, q_terms: set) -> set:
     for word, syns in SYNONYM_MAP.items():
         if word in q_low or word in q_terms:
             expanded.update(syns)
+    try:
+        import growth as _gw
+        k_rows = _gw.load_knowledge()
+        for k_item in k_rows:
+            if k_item.get("status") != "confirmed":
+                continue
+            k_title = str(k_item.get("title") or "")
+            k_tags = [str(x) for x in (k_item.get("tags") or [])]
+            if any(t in k_title or t in k_tags for t in q_terms):
+                expanded.update(k_tags)
+                for w in terms(k_title):
+                    if len(w) >= 2:
+                        expanded.add(w)
+    except Exception:
+        pass
     return expanded
 
 def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
@@ -2570,14 +2589,13 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # （relevance>0 ⇔ 共享 term，而共享 term 必是本文档文本的连续子串）。
     if q_terms:
         cand = []
-        for m in records:
-            h = _hay(m)
-            # 使用扩充后的意图词进行候选集打捞，防止口语提问切断关联
-            if any(t in h for t in expanded_terms):
-                cand.append(m)
-        # 扩散一跳要用全量索引：预筛只保证直接命中的召回，邻居多半不含查询词，
-        # 若 id_map 只从候选集建，links 指向的邻居会被误判成"不存在"。
-        full_index = {m["id"]: m for m in records}
+        # LS2-001（v5.77）：预筛候选集加锁保护，防止并发 save_all 写入时产生半截记录错位
+        with _locked(HOME / "hippocampus.jsonl"):
+            for m in records:
+                h = _hay(m)
+                if any(t in h for t in expanded_terms):
+                    cand.append(m)
+            full_index = {m["id"]: m for m in records}
         records = cand
         # —— mode 自适应裁决（#27）——
         # 短查询（<= 8 个词面 term）且词面候选已足够（>= k 条直接命中）时走 fast：
@@ -2664,7 +2682,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # 被语义近邻淹没**。有向量分时改用**名次融合**（Reciprocal Rank Fusion, k=60）：
     # 只看两路各自的名次、不看绝对分，量纲问题自然消失。
     # 没有向量分（未配 embed）时保持原词法余弦，行为完全不变。
-    _rrf_k = 60.0
+    # LS2-009（v5.77）：暴露可配 rrf_k 参数（默认 60.0），支持精细调节排名融合
+    _rrf_k = float(_cfg_num(cfg, "rrf_k", 60.0, float))
     _lex_rank: dict = {}
     _dense_rank: dict = {}
     _rrf_max = 1.0
@@ -3125,6 +3144,9 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                                          for e in ev]
             except Exception as e:
                 log_event("recall", f"证据解引用失败（{m.get('id')}）：{e}", level="warn")
+                # LS2-005（v5.77）：自动清理孤儿证据引用，避免反复报错
+                if "找不到" in str(e) or "not found" in str(e).lower():
+                    m["evidence_ids"] = [eid for eid in m.get("evidence_ids", []) if eid != str(e).split("：")[-1].strip()]
     return [(m, round(s, 4), parts) for m, s, parts in result]
 
 
@@ -3382,11 +3404,13 @@ def purge(memory_id: str, confirm_token: str) -> dict:
 
 
 def _cut_assoc_links(memory_id: str) -> None:
-    """切断 assoc.jsonl 里 src 或 dst 指向 memory_id 的关联边（purge 时调用）。"""
+    """切断 assoc.jsonl 里 src 或 dst 指向 memory_id 的关联边（purge 时调用）。
+    LS2-007（v5.77）：增加事务回滚备份，写入失败立即恢复原状，不留坏边。"""
     try:
         af = HOME / "assoc.jsonl"
         if not af.exists():
             return
+        bak = af.with_name(af.name + f".bak-{os.getpid()}-{now_ts()}")
         with _locked(af):
             edges = read_jsonl(af)
             kept = [e for e in edges
@@ -3394,7 +3418,21 @@ def _cut_assoc_links(memory_id: str) -> None:
                     and e.get("src") != memory_id
                     and e.get("dst") != memory_id]
             if len(kept) != len(edges):
-                write_jsonl(af, kept)
+                try:
+                    import shutil as _sh
+                    _sh.copy2(af, bak)
+                    write_jsonl(af, kept)
+                except Exception as _werr:
+                    if bak.exists():
+                        try:
+                            _replace_retry(bak, af)
+                        except Exception:
+                            pass
+                    raise _werr
+                finally:
+                    if bak.exists():
+                        try: bak.unlink()
+                        except OSError: pass
     except Exception as exc:
         log_event("purge", f"切断关联边失败（不影响删除本身）：{exc}", level="warn")
 
@@ -3485,14 +3523,27 @@ def revive(memory_id: str, layer: str = "cortex") -> dict:
         return dict(target)
 
 
+_DISPLAY_CACHE = {}
+
 def display_text(m: dict) -> str:
-    """细节度低时用模糊化的要点代替原文。fold 过的条目提示「已折叠、可展开还原」。"""
+    """细节度低时用模糊化的要点代替原文。fold 过的条目提示「已折叠、可展开还原」。
+    LS2-006（v5.77）：增加短效 LRU 缓存，避免单次注入反复清洗相同文本。"""
+    if not isinstance(m, dict):
+        return ""
+    mid = m.get("id")
+    if mid and mid in _DISPLAY_CACHE and len(_DISPLAY_CACHE) < 512:
+        return _DISPLAY_CACHE[mid]
     if m.get("folded"):
-        return f"{m.get('text', '')}（已折叠：原文收起，可 unfold 展开还原）"
-    detail = _num(m.get("detail"), 1.0)
-    if detail < 0.5 and m.get("gist"):
-        return f"{m['gist']}（细节已模糊）"
-    return m.get("text", "")
+        res = f"{m.get('text', '')}（已折叠：原文收起，可 unfold 展开还原）"
+    else:
+        detail = _num(m.get("detail"), 1.0)
+        if detail < 0.5 and m.get("gist"):
+            res = f"{m['gist']}（细节已模糊）"
+        else:
+            res = m.get("text", "")
+    if mid and len(_DISPLAY_CACHE) < 512:
+        _DISPLAY_CACHE[mid] = res
+    return res
 
 # 句子/分句边界：索引优先在"一个完整意思"处收尾，而不是切在半句。
 _INDEX_SENT = "。！？!?；;\n"

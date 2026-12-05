@@ -569,11 +569,25 @@ def redact(text: str) -> str:
     用于记忆写入（capture/remember）与运行日志（log_event）：
     任何入口都不落盘明文密钥。纯函数、绝不抛异常——脱敏失败时返回原文
     比让记忆/日志写入崩掉更合理。
+    LS2-011（v5.77）：支持读取 ~/.brain-memory/custom_redact.json 自定义规则！
     """
     if not text or not isinstance(text, str):
         return text
     try:
-        for label, pat in _REDACT_PATTERNS:
+        # LS2-011: 检查是否存在用户自定义脱敏规则
+        custom_patterns = []
+        try:
+            c_file = HOME / "custom_redact.json"
+            if c_file.is_file():
+                c_data = json.loads(c_file.read_text(encoding="utf-8"))
+                for c_item in c_data if isinstance(c_data, list) else []:
+                    if isinstance(c_item, dict) and c_item.get("label") and c_item.get("pattern"):
+                        custom_patterns.append((str(c_item["label"]), re.compile(str(c_item["pattern"]))))
+        except Exception:
+            custom_patterns = []
+
+        all_patterns = custom_patterns + _REDACT_PATTERNS
+        for label, pat in all_patterns:
             def _sub(m, _label=label):
                 s = m.group(0)
                 if len(s) <= 8:
@@ -1748,7 +1762,12 @@ def _replace_retry(tmp: Path, path: Path) -> None:
     持读句柄能超过 4s，固定 12×短间隔的重试扛不住这种长占用。
     """
     delay = 0.05
-    deadline = time.time() + 10.0
+    try:
+        cfg = load_config()
+        budget_sec = max(2.0, float(cfg.get("io_retry_timeout") or 10.0))
+    except Exception:
+        budget_sec = 10.0
+    deadline = time.time() + budget_sec
     attempt = 0
     while True:
         try:
@@ -1758,7 +1777,7 @@ def _replace_retry(tmp: Path, path: Path) -> None:
             attempt += 1
             if time.time() >= deadline:
                 log_event("io", f"写 {path.name} 失败：文件被占用，重试 {attempt} 次"
-                                f"（约 10s）仍无果，可能有进程长期持有读句柄",
+                                f"（约 {budget_sec:.0f}s）仍无果，可能有进程长期持有读句柄",
                           level="error", path=path.name)
                 try:
                     os.unlink(tmp)
