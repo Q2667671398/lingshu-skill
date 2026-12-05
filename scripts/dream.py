@@ -766,7 +766,12 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                     "persona_updates": {"mood": {"value": "这次聊完的情绪", "reason": "..."},
                                         "traits": {"幽默": 2},
                                         "habits": [{"name": "深夜更容易说真话", "evidence": "..."}],
-                                        "likes": [], "dislikes": [], "insights": []},
+                                        "likes": [], "dislikes": [], "insights": [],
+                                        "_prompt": "人格要随相处慢慢长：likes/dislikes 填这批记忆里"
+                                            "新出现的、稳定的用户偏好或反感（带证据 source_ids）；"
+                                            "traits 填 -10~10 的倾向微调（如 {\"好奇\": 2}）；"
+                                            "insights 填对自己���新认识。只在确有多条一致证据时提，"
+                                            "宁缺勿滥。"},
                     "forget": ["m_..."],
                     "narrative": "这次梦的叙述（可选）",
                 },

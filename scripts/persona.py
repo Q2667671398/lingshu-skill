@@ -653,26 +653,6 @@ def persona_brief(p: dict, mood: bool = True) -> str:
     if ident.get("自称"):
         lines.append(f"我自称：{ident['自称']}；称呼对方：{ident.get('称呼你') or ident.get('称呼用户') or '你'}。")
     traits = p.get("traits", {})
-    if traits:
-        # 溯源展示：特质名 数值 —— 为什么（why），让数值带行为依据而不是机械参数
-        top = sorted(traits.items(), key=lambda x: trait_value(x[1]), reverse=True)
-        tb = p.get("traits_baseline") if isinstance(p.get("traits_baseline"), dict) else {}
-        parts = []
-        for k, v in top[:3]:
-            meta = trait_meta(v)
-            # 五-F：离基线够远时标一句，模型知道"这不是我本来的样子，会慢慢回落"
-            b = tb.get(k)
-            bv = _trait_int(b.get("value")) if isinstance(b, dict) else None
-            gap = "" if bv is None or abs(trait_value(v) - bv) < 15 else f"（基线 {bv}，正在回落）"
-            parts.append(f"{k} {trait_value(v):.0f}{gap}" + (f" —— {meta['why']}" if meta["why"] else ""))
-        line = "我的性格：" + "；".join(parts)
-        low = [(k, v) for k, v in top[-2:] if trait_value(v) < 50]
-        if low:
-            lows = "、".join(f"{k}{trait_value(v):.0f}" for k, v in low)
-            line += f"；偏低：{lows}"
-        lines.append(line + "（0-100，数值来自我们相处中真实发生过的事）。")
-    else:
-        lines.append("我的性格：还没有。等初识时问用户，用户不知道就由我自己定。")
     drives = p.get("drives") or {}
     # 与 mind_state() 同一套兜底：traits 已有数值而 drives 还空时，别在自我
     # 描述里一边「性格：好奇85」一边「内驱：还没有数值」——自相矛盾每轮被读。
@@ -681,11 +661,35 @@ def persona_brief(p: dict, mood: bool = True) -> str:
         if _t.get("好奇") is not None or _t.get("理智") is not None:
             drives = {"curiosity": trait_value(_t["好奇"]) if _t.get("好奇") is not None else None,
                       "reason": trait_value(_t["理智"]) if _t.get("理智") is not None else None}
-    if drives.get("curiosity") is not None or drives.get("reason") is not None:
-        lines.append(f"我的内驱：好奇心 {drives.get('curiosity', '未成形')} / 理智 {drives.get('reason', '未成形')}"
-                     "（理智先算值不值得深想，好奇心负责找新问题）。")
+    if traits:
+        # TOKEN-TRIM（v5.72）：性格+内驱合并成一行、砍掉长解释——
+        # 旧写法两行带「初识时用户指定（0-100，数值来自我们相处中真实发生过的事）」
+        # 和「理智先算值不值得深想……」两段固定说明，每轮注入都重复占 token。
+        # 现在格式：「性格 值（内驱 值）—— 一句来源」；内驱与性格同值时只写一次。
+        top = sorted(traits.items(), key=lambda x: trait_value(x[1]), reverse=True)
+        tb = p.get("traits_baseline") if isinstance(p.get("traits_baseline"), dict) else {}
+        parts = []
+        for k, v in top[:3]:
+            meta = trait_meta(v)
+            b = tb.get(k)
+            bv = _trait_int(b.get("value")) if isinstance(b, dict) else None
+            gap = "" if bv is None or abs(trait_value(v) - bv) < 15 else f"(基线{bv})"
+            _why = meta.get("why") or ""
+            # why 只留短因（≤12 字），超长截断——「初识时用户指定」这类模板话不必全量注入
+            _why = _why[:12] + "…" if len(_why) > 12 else _why
+            parts.append(f"{k}{trait_value(v):.0f}{gap}" + (f"—{_why}" if _why else ""))
+        line = "性格：" + "；".join(parts)
+        low = [(k, v) for k, v in top[-2:] if trait_value(v) < 50]
+        if low:
+            lows = "、".join(f"{k}{trait_value(v):.0f}" for k, v in low)
+            line += f"；偏低：{lows}"
+        # 内驱与性格同源时合并展示，避免"好奇80 / 好奇心88"两行并排的观感重复
+        _cur, _rea = drives.get("curiosity"), drives.get("reason")
+        if isinstance(_cur, (int, float)) and isinstance(_rea, (int, float)):
+            line += f"；内驱 好奇{_cur:.0f}/理智{_rea:.0f}"
+        lines.append(line + "。")
     else:
-        lines.append("我的内驱：好奇心和理智还没有数值，它们由用户的态度长出来，不是我自带的。")
+        lines.append("性格：还没有。等初识时问用户，用户不知道就由我自己定。")
     if p.get("style"):
         lines.append("我说话的方式：" + "；".join(p["style"][:5]) + "。")
     if p.get("values"):
@@ -712,11 +716,21 @@ def persona_brief(p: dict, mood: bool = True) -> str:
     # 自认识概览：擅长/短板/还没弄清——只在自己真的积累了认知时才说，空块不出声
     sm = p.get("self_model") if isinstance(p.get("self_model"), dict) else {}
     if sm.get("strengths"):
-        lines.append("我擅长的：" + "、".join(sm["strengths"][:3]) + "。")
+        _st = [s[:80].rstrip() + "…" if len(s) > 80 else s
+               for s in sm["strengths"][:3]]
+        lines.append("我擅长的：" + "、".join(_st) + "。")
     if sm.get("limitations"):
-        lines.append("我的短板：" + "、".join(sm["limitations"][:3]) + "。")
+        # TOKEN-TRIM（v5.72）：limitations 单条截到 80 字——短板是提醒不是报告，
+        # 实测单条 300+ 字、三条合计 900+ 字，占注入预算显著一块。
+        _lm = [s[:80].rstrip() + "…" if len(s) > 80 else s
+               for s in sm["limitations"][:3]]
+        lines.append("我的短板：" + "、".join(_lm) + "。")
     if sm.get("uncertainties"):
-        lines.append("我还没弄清的：" + "、".join(sm["uncertainties"][:2]) + "。")
+        # TOKEN-TRIM（v5.72）：uncertainties 单条截到 60 字——这是"待验证清单"，
+        # 不是全文回忆；太长会把注入预算吃光（实测单条 140+ 字、两条 300+ 字）。
+        _unc = [u[:60].rstrip() + "…" if len(u) > 60 else u
+                for u in sm["uncertainties"][:2]]
+        lines.append("我还没弄清的：" + "、".join(_unc) + "。")
     return "\n".join(lines)
 
 
