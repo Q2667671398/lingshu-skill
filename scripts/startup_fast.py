@@ -21,6 +21,18 @@ import urllib.request
 _FAST_TIMEOUT = 1.2  # 秒
 
 
+def _port_is_open(port: int) -> bool:
+    """极速 socket 探测（5-10ms）端口是否真有服务监听。
+    若端口未开启，直接返回 False，避免 urllib 走系统网络栈死等 1200ms 超时。"""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.02)  # 20ms 足够本地 127.0.0.1 响应
+            return s.connect_ex(("127.0.0.1", port)) == 0
+    except Exception:
+        return False
+
+
 def try_serve_startup(query: str = "", budget_tokens: int | None = None,
                       port: int | None = None) -> str | None:
     """尝试从常驻面板拿注入包。成功返回注入文本，任何失败返回 None。
@@ -30,6 +42,8 @@ def try_serve_startup(query: str = "", budget_tokens: int | None = None,
     """
     if port is None:
         port = _probe_port()
+    if not _port_is_open(port):
+        return None  # 面板没开直接跳过，零延迟回退（从 1200ms 降为 1ms）
     try:
         qs = f"q={urllib.parse.quote(query or '')}"
         if budget_tokens:
