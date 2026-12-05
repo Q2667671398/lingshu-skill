@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _git(*args: str) -> str:
-    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=30,
                        encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} 失败：{r.stderr.strip()[:300]}")
@@ -68,7 +68,7 @@ def main(argv=None) -> int:
 
     ok = 0
     for p in extra:
-        r = subprocess.run(["git", "reset", "-q", "HEAD", "--", p], cwd=ROOT,
+        r = subprocess.run(["git", "reset", "-q", "HEAD", "--", p], cwd=ROOT, timeout=30,
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode == 0:
             ok += 1

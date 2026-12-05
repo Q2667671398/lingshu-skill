@@ -39,7 +39,7 @@ PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
 
 def _git(args: list[str]) -> str | None:
     try:
-        r = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True,
+        r = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True, timeout=30,
                            encoding="utf-8", errors="replace")
     except OSError:
         return None
@@ -79,7 +79,7 @@ def find_tag(version: str) -> tuple[str | None, str | None]:
 def is_ancestor(sha: str, head: str) -> bool:
     """sha 是否是 head 的祖先（含相等）。"""
     try:
-        r = subprocess.run(["git", "merge-base", "--is-ancestor", sha, head],
+        r = subprocess.run(["git", "merge-base", "--is-ancestor", sha, head], timeout=30,
                            cwd=str(ROOT), capture_output=True)
     except OSError:
         return False
@@ -105,7 +105,7 @@ def pushed_refs(stdin_text: str) -> list[str]:
 
 def create_tag(version: str) -> str | None:
     name = f"v{version}"
-    r = subprocess.run(["git", "tag", "-a", name, "-m", name], cwd=str(ROOT),
+    r = subprocess.run(["git", "tag", "-a", name, "-m", name], cwd=str(ROOT), timeout=30,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return name if r.returncode == 0 else None
 

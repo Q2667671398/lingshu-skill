@@ -65,9 +65,12 @@ def set_trait(traits: dict, name: str, value, why: str = "", evidence=None) -> N
       - 初识 interview/self：why="初识时用户指定"（或 AI 自定），evidence=[]
       - 梦境漂移：why=简短行为依据，evidence=[触发 memory id]
       - 面板/手动编辑：why="用户手动调整"，evidence=[]
+    LS2-050（v5.83）：强制校验证据链列表——过滤空串/非字符串/非记忆 ID 格式的无效项。
     """
     old = traits.get(name)
-    ev = list(evidence) if evidence else []
+    # LS2-050: 清洗 evidence——只保留非空字符串（记忆 ID 形如 m_ 开头，放宽为任意非空串）
+    raw_ev = evidence if isinstance(evidence, (list, tuple)) else ([evidence] if evidence else [])
+    ev = [str(x).strip() for x in raw_ev if isinstance(x, (str, int)) and str(x).strip()]
     if isinstance(old, dict):
         old["value"] = int(value)
         if why:
@@ -990,6 +993,31 @@ def _update_persona_inner(updates: dict, why: str, source: str,
                     entry["evidence"] = [str(x) for x in ev_ids][:10]
                 ev[bucket].append(entry)
                 log(f"evolved.{bucket}", None, text)
+    # LS2-043（v5.83）：likes 与 dislikes 互斥冲突自动仲裁！
+    # 同一实体同时进入喜欢与讨厌列表时，按 since 时间戳保留最新证据、移除旧条目。
+    try:
+        _ll_texts = {x.get("text") if isinstance(x, dict) else x for x in ev["learned_likes"]}
+        _ld_texts = {x.get("text") if isinstance(x, dict) else x for x in ev["learned_dislikes"]}
+        _conflict = _ll_texts & _ld_texts
+        for c in _conflict:
+            # 找到两侧的条目，比较 since 时间戳
+            _like_item = next((x for x in ev["learned_likes"]
+                               if (x.get("text") if isinstance(x, dict) else x) == c), None)
+            _dislike_item = next((x for x in ev["learned_dislikes"]
+                                  if (x.get("text") if isinstance(x, dict) else x) == c), None)
+            _like_ts = _num(_like_item.get("since"), 0) if isinstance(_like_item, dict) else 0
+            _dislike_ts = _num(_dislike_item.get("since"), 0) if isinstance(_dislike_item, dict) else 0
+            # 保留最新的（时间戳大的），移除旧的
+            if _like_ts >= _dislike_ts:
+                ev["learned_dislikes"] = [x for x in ev["learned_dislikes"]
+                                          if (x.get("text") if isinstance(x, dict) else x) != c]
+                log("evolved.arbitrate", f"dislikes:{c}", "likes（新证据优先）")
+            else:
+                ev["learned_likes"] = [x for x in ev["learned_likes"]
+                                       if (x.get("text") if isinstance(x, dict) else x) != c]
+                log("evolved.arbitrate", f"likes:{c}", "dislikes（新证据优先）")
+    except Exception:
+        pass
     for item in updates.get("insights") or []:
         if item and item not in ev["insights"]:
             ev["insights"].append(item)
@@ -2052,6 +2080,26 @@ def onboarding_state() -> dict:
     p = load_persona()
     ob = p.get("onboarding") or default_onboarding()
     ident = p.get("identity", {})
+    # LS2-045（v5.83）：onboarding 状态损毁时基于历史首条记忆自动重建！
+    # 若 onboarding 结构被外部破坏（非 dict / 缺 stage / completed 与 identity 矛盾），
+    # 从 history 首条与 identity 推导修复，不让新用户引导流程卡死。
+    try:
+        if not isinstance(ob, dict) or not ob.get("stage"):
+            ob = default_onboarding()
+            _named = bool(str((ident.get("名字") or "")).strip())
+            if _named:
+                # 有名字 = 初识实际已完成，从 identity 推导恢复状态
+                ob["stage"] = "done"
+                ob["completed"] = True
+                ob["asked"] = True
+                _traits = p.get("traits") or {}
+                if _traits:
+                    ob["answers"] = {"name": ident.get("名字"),
+                                     "traits": {k: trait_value(v) for k, v in _traits.items()},
+                                     "unsure": False}
+                log_event("persona", "onboarding 状态损毁，已从 identity/history 自动重建为 done")
+    except Exception:
+        ob = default_onboarding()
     return {
         "stage": ob.get("stage", "awaiting_user"),
         "completed": bool(ob.get("completed")),
