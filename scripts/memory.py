@@ -4421,16 +4421,25 @@ def render_prior(p: dict, budget_chars: int = 1400) -> str:
 
 
 def _lessons_injection(query: str = "") -> str:
-    """注入包小节：active 教训按 confidence 注入，命中 query 的排最前并标「已有教训」。"""
+    """注入包小节：active 教训按 confidence 注入，命中 query 的排最前并标「已有教训」。
+
+    TOKEN-TRIM（v5.72）：教训正文可能把"被取代历史"整段带进来（错误闭环会把
+    新旧结论一起写进 text），注入时截断到前 160 字符——教训是拿来用的提醒，
+    不是完整调查报告；置信度注脚只在已验证 ≥1 次时才显示（0 次的注脚没信息量）。
+    """
     ls = injectable_lessons(query, k=5)
     if not ls:
         return ""
     lines = []
     for l in ls:
         mark = "已有教训" if query and l.get("_hit") else "教训"
-        conf = f"置信度 {_num(l.get('confidence'), 0.5):.2f}，已验证 {int(_num(l.get('times_validated'), 0))} 次"
-        lines.append(f"- [{mark}] {l['text']}（{conf}）")
-    return "\n## 教训（#36 失败闭环：先用上，别再踩同一个坑）\n" + "\n".join(lines)
+        _txt = str(l.get("text") or "").strip()
+        if len(_txt) > 160:
+            _txt = _txt[:160].rstrip() + "…"
+        _v = int(_num(l.get("times_validated"), 0))
+        conf = f"（已验证{_v}次）" if _v >= 1 else ""
+        lines.append(f"- [{mark}] {_txt}{conf}")
+    return "\n## 教训（先看坑再用）\n" + "\n".join(lines)
 
 
 # ---------------------------------------------------------------- 记忆关联（联想能力）
