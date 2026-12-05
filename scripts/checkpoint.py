@@ -117,7 +117,10 @@ def collect(repo: str | None = None) -> dict | None:
     subject = _git(root, "log", "-1", "--format=%s")
     last_ts = _git(root, "log", "-1", "--format=%ct")
     status = _git(root, "status", "--porcelain")
+    # LS2-117（v5.92）：porcelain 输出已天然包含 untracked（?? 前缀行）——
+    # 显式注释确认语义：changed 计数含未跟踪新文件，无需二次扫描。
     changed = len([x for x in status.splitlines() if x.strip()])
+    untracked = len([x for x in status.splitlines() if x.strip().startswith("??")])
     version = ""
     for cand, pat in (("SKILL.md", "version:"), ("package.json", '"version"')):
         f = Path(root) / cand
@@ -133,6 +136,7 @@ def collect(repo: str | None = None) -> dict | None:
     return {
         "repo": root,
         "name": Path(root).name,
+        "untracked": untracked,   # LS2-117（v5.92）：未跟踪新文件计数透出
         "head": head,
         "branch": branch,
         "subject": subject,

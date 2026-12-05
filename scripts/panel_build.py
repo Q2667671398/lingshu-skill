@@ -102,6 +102,15 @@ def build(src: Path = SRC, out: Path | None = OUT) -> bytes:
 
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
+        # LS2-122（v5.92）：轻量压缩——去除块间冗余空白/行首缩进（安全级：
+        # 不做变量混淆以保留可调试性，收益约 5~8% 体积）。仅当环境变量
+        # LINGSHU_PANEL_MINIFY=1 时启用（默认关，保持 --check 字节一致）。
+        import os as _os
+        if _os.environ.get("LINGSHU_PANEL_MINIFY") == "1":
+            import re as _re
+            shell = _re.sub(rb"^\s+", b"", shell, flags=_re.M)
+            shell = _re.sub(rb"\n{2,}", b"\n", shell)
+            print(f"[panel] minify 已启用：{len(shell)} 字节")
         out.write_bytes(shell)
     return shell
 

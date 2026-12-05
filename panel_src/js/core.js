@@ -2946,6 +2946,10 @@ $("graph-path-out").addEventListener("click", e => {
 
 $("btn-dream").addEventListener("click", async () => {
   const btn = $("btn-dream");
+  // LS2-135（v5.92）：一键做梦触发防抖——在飞时重复点击直接忽略（不只 disabled，
+  // 双击事件队列里已排入的第二次 click 也会被拦截）。
+  if (btn.dataset.inflight === "1") return;
+  btn.dataset.inflight = "1";
   btn.disabled = true; btn.textContent = "正在入睡…";
   try {
     // 一键自动做梦：重放 → 启发式压缩 → 直接沉淀（不再留 pending 等着整理）。
@@ -2965,6 +2969,7 @@ $("btn-dream").addEventListener("click", async () => {
   finally {
     btn.disabled = !!(S.ov && S.ov.readonly);
     btn.textContent = "现在做梦";
+    delete btn.dataset.inflight;
   }
 });
 
@@ -3558,7 +3563,12 @@ document.addEventListener("click", async e => {
   const pbtn = e.target.closest("[data-purge]");
   if (pbtn) {
     const mid = pbtn.dataset.purge || "";
-    const ans = await promptDialog("物理删除不可恢复！请输入该记忆 id 的前 8 位确认：", "");
+    // LS2-124（v5.92）：删除确认弹窗附文本前 60 字预览——防误删相似 ID 的不同记忆。
+    const _card = pbtn.closest("[data-id]") || pbtn.closest(".card");
+    const _preview = (_card?.querySelector(".mem-text, .text, [data-text]")?.textContent
+                      || "").trim().slice(0, 60);
+    const _previewTxt = _preview ? `\n\n内容预览：${_preview}${_preview.length >= 60 ? "…" : ""}` : "";
+    const ans = await promptDialog(`物理删除不可恢复！${_previewTxt}\n请输入该记忆 id 的前 8 位确认：`, "");
     if (ans === null) return;
     if (ans.trim() !== mid.slice(0, 8)) { toast("确认码不匹配，未删除。", true); return; }
     pbtn.disabled = true;
