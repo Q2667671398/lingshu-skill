@@ -123,7 +123,16 @@ def topic_touch(name: str, type_: str = "", weight: float = 0.8,
                 "whys": [why] if why else []})
         if len(sub) > TOPIC_CAPACITY:
             # E-04：被挤出栈尾的话题留痕，别无声消失
-            evicted = [r["name"] for r in sub[TOPIC_CAPACITY:]]
+            # LS2-020（v5.79）：被挤出栈的话题记录 popped_at 与驻留时长流水
+            now_evict = now_ts()
+            evicted_items = sub[TOPIC_CAPACITY:]
+            evicted = [r["name"] for r in evicted_items]
+            for ev in evicted_items:
+                try:
+                    dur_h = round((now_evict - float(ev.get("ts") or now_evict)) / 3600.0, 1)
+                    log_event("topic_pop", f"话题出栈：{ev.get('name')}（驻留 {dur_h}h，turns={ev.get('turns', 1)}）")
+                except Exception:
+                    pass
             log_event("topic", f"话题被挤出栈（scope={scope or '默认'}）：{'、'.join(evicted)}",
                       evicted="; ".join(evicted))
         sub = sub[:TOPIC_CAPACITY]

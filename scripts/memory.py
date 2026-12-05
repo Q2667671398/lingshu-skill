@@ -369,6 +369,34 @@ def active_intents(limit: int = 8) -> list:
     return out[:max(1, int(limit))]
 
 
+def sweep_done_intents(days: float = 30.0) -> int:
+    """LS2-015（v5.79）：长期意图完成/取消满 30 天自动沉淀至归档层，保持活跃层清晰。"""
+    if READONLY:
+        return 0
+    now = now_ts()
+    cutoff = now - max(1.0, float(days)) * DAY
+    with _locked(HOME / "hippocampus.jsonl"):
+        records = load_all()
+        to_archive = []
+        for m in records:
+            if m.get("kind") == "intent" and m.get("layer") != ARCHIVE_LAYER:
+                st = str(m.get("intent_status") or "").lower()
+                upd = _num(m.get("intent_updated") or m.get("created"), now)
+                if st in ("done", "cancelled") and upd <= cutoff:
+                    to_archive.append(m)
+        if to_archive:
+            arch_ids = {m["id"] for m in to_archive}
+            for m in to_archive:
+                m["layer"] = ARCHIVE_LAYER
+                m["archived_at"] = now
+                m["archived_reason"] = "intent_done_expired"
+            _append_archive(to_archive)
+            save_all([m for m in records if m["id"] not in arch_ids])
+            log_event("intent", f"已归档 {len(to_archive)} 条满 {days:.0f} 天已完结意图")
+            return len(to_archive)
+    return 0
+
+
 def review_report() -> dict:
     """待审核清单：AI 记忆 / AI 知识 / AI 人格变更。
 
@@ -715,14 +743,19 @@ def _seal_chain(records: list) -> None:
     v3.02 #25：只在合法写入路径调用（remember 新增/合并都会改文本，统一重算
     才不会把自家写入误判成篡改）。历史存量记忆没有 h：首次写入时按当前顺序
     静默补齐——verify 对无 h 的条目跳过不算断裂，老库不报错，新写入续链。
+    LS2-016（v5.79）：封链时严格检查自哈希，若计算结果为空则防御重算。
     """
     prev = ""
     for m in records:
         if not isinstance(m, dict) or not m.get("id"):
             continue
-        m["h"] = _mem_hash(m)
+        h = _mem_hash(m)
+        if not h:
+            raw = f"{m.get('text', '')}\x1f{m.get('created', 0)}\x1f{m.get('id', '')}"
+            h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        m["h"] = h
         m["p_h"] = prev
-        prev = m["h"]
+        prev = h
 
 
 def verify_integrity() -> dict:
@@ -827,14 +860,18 @@ def load_archive() -> list:
 
     所有现有路径（recall/forget/dream/remember…）行为不变；需要全量计数或展示时
     （stats / 面板 / audit / archive 命令）再显式合并 load_archive()。
+    LS2-012（v5.79）：自动识别并跳过首行元数据（_schema == "archive_header"）。
     """
     raw = read_jsonl(HOME / "archive.jsonl")
     good, bad = [], 0
     for r in raw:
-        if isinstance(r, dict) and r.get("id"):
-            good.append(r)
-        else:
-            bad += 1
+        if isinstance(r, dict):
+            if r.get("_schema") == "archive_header":
+                continue  # 跳过首行元数据描述
+            if r.get("id"):
+                good.append(r)
+                continue
+        bad += 1
     if bad:
         log_event("load", f"load_archive 跳过 {bad} 条畸形记录", level="warning")
     return good
@@ -956,7 +993,10 @@ def _append_archive(new_rows: list) -> None:
         have = {m.get("id") for m in existing if m.get("id")}
         add = [m for m in new_rows if m.get("id") not in have]
         if add:
-            write_jsonl(HOME / "archive.jsonl", existing + add)
+            # LS2-012（v5.79）：冷归档增加规范首行元数据与版本标识
+            header = {"_schema": "archive_header", "version": "1.0", "format": "lingshu-archive"}
+            final_rows = [header] + existing + add
+            write_jsonl(HOME / "archive.jsonl", final_rows)
 
 
 DUST_ARCHIVE_KEEP_DEFAULT = 200
@@ -4609,13 +4649,16 @@ def relink(record: dict, records: list | None = None,
         return []
     changed = False
     old_links = list(record.get("links") or [])
-    merged = list(dict.fromkeys(old_links + neighbors))
+    # LS2-021（v5.79）：清洗过滤脏/无效链接 ID
+    clean_old_links = [x for x in old_links if isinstance(x, str) and x.strip()]
+    merged = list(dict.fromkeys(clean_old_links + neighbors))
     if merged != old_links:
         record["links"] = merged
         changed = True
     for other in records:
         if other.get("id") in neighbors and rid and rid not in (other.get("links") or []):
-            other["links"] = list(dict.fromkeys(list(other.get("links") or []) + [rid]))
+            o_links = [x for x in (other.get("links") or []) if isinstance(x, str) and x.strip()]
+            other["links"] = list(dict.fromkeys(o_links + [rid]))
             changed = True
     return neighbors if changed else []
 

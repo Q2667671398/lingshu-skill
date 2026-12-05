@@ -321,8 +321,11 @@ def load_persona() -> dict:
         _mt = path.stat().st_mtime_ns
     except OSError:
         _mt = None
+    # LS2-025（v5.79）：系统时间跳变检测——当前时间回拨（< cache_time）时立即失效缓存
+    now_curr = time.time()
+    time_diff = now_curr - _lp_cache_time
     if (_lp_cache is not None and _mt is not None and _mt == _lp_cache_mtime
-            and time.time() - _lp_cache_time < 2.0):
+            and 0.0 <= time_diff < 2.0):
         return json.loads(json.dumps(_lp_cache, ensure_ascii=False))  # 深拷贝防污染
     if path.exists():
         p = _slurp_json(path)
