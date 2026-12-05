@@ -173,6 +173,8 @@ def _backup_drill(zip_path: Path, password: str | None) -> bool:
     """
     must_have = ("persona.json",)
     check = list(must_have) + ["hippocampus.jsonl", "config.json"]
+    # LS2-082（v5.86）：演练抽检扩展到 archive.jsonl——归档层首行 JSON 有效性
+    check.append("archive.jsonl")
     try:
         with _open_backup_zip(zip_path, password) as zf:
             names = set(zf.namelist())
@@ -189,9 +191,16 @@ def _backup_drill(zip_path: Path, password: str | None) -> bool:
                     if name.endswith(".json"):
                         json.loads(data.decode("utf-8-sig"))
                     else:  # jsonl：行数非 0
-                        if not len([l for l in data.decode("utf-8", "replace").splitlines() if l.strip()]):
+                        _lines = [l for l in data.decode("utf-8", "replace").splitlines() if l.strip()]
+                        if not _lines:
                             log_event("backup", f"演练失败：{name} 为空", level="warn")
                             return False
+                        # LS2-082：archive.jsonl 若存在且含元数据首行，校验其 schema 可解析
+                        if name == "archive.jsonl":
+                            _first = json.loads(_lines[0])
+                            if not isinstance(_first, dict):
+                                log_event("backup", "演练失败：archive.jsonl 首行不是 JSON 对象", level="warn")
+                                return False
                 return True
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
@@ -389,6 +398,20 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
             if ans.strip().lower() not in ("y", "yes"):
                 print("已取消。加 --password <口令> 可生成加密备份（.zip.enc）。")
                 return 0
+    # LS2-085（v5.86）：备份前磁盘剩余空间预检——<500MB 时提前友好报错，
+    # 杜绝因空间耗尽产出半截坏包（坏包会污染备份目录且浪费一次全库遍历）。
+    try:
+        import shutil as _sh
+        _probe_dir = Path(target).expanduser() if target else _default_backup_dir()
+        _probe_dir.mkdir(parents=True, exist_ok=True)
+        _free = _sh.disk_usage(_probe_dir).free
+        if _free < 500 * 1024 * 1024:
+            print(f"[错误] 磁盘剩余空间不足（{_free / 1024 / 1024:.0f}MB < 500MB），"
+                  f"备份已中止：请清理 {_probe_dir} 所在磁盘后重试。", file=sys.stderr)
+            return 2
+    except OSError as _de:
+        log_event("backup", f"磁盘空间预检失败（不阻断备份）：{_de}", level="warn")
+
     out_dir = Path(target).expanduser() if target else _default_backup_dir()
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -562,9 +585,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     # 再叠加显式 keep（兼容旧行为）。既避免"只留 5 个"丢掉整周历史，也不会无限膨胀。
     # 只按**真备份文件**计数（P10 #69：glob 曾把 .sha256 也算进去）。
     try:
+        # LS2-091（v5.86）：带 .rescue 标记的自救备份永不进入修剪候选
+        _rescue_bases = {pr.name[:-len(".rescue")]
+                         for pr in out_dir.glob("brain-memory_*.zip*.rescue")}
         existing = sorted(
             [p for p in out_dir.glob("brain-memory_*.zip*")
-             if p.name.endswith(".zip") or p.name.endswith(".zip.enc")],
+             if (p.name.endswith(".zip") or p.name.endswith(".zip.enc"))
+             and p.name not in _rescue_bases],
             key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         existing = []
@@ -603,7 +630,11 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
         if not _explicit_keep and keep_w > 0:
             seen_weeks, kept_w = set(), 0
             for p in existing:
-                wk = datetime.fromtimestamp(p.stat().st_mtime).strftime("%G%V")
+                # LS2-083（v5.86）：跨年周数边界加固——"%G%V" 在跨年周（如 12-29 属
+                # 下一年第 1 周）与 "%Y%W" 有歧义；改用 isocalendar() 显式取
+                # (ISO year, ISO week) 元组，彻底消除跨年周的年份映射歧义。
+                _iso = datetime.fromtimestamp(p.stat().st_mtime).isocalendar()
+                wk = f"{_iso[0]}-W{_iso[1]:02d}"
                 if wk in seen_weeks:
                     continue
                 seen_weeks.add(wk)
@@ -688,7 +719,15 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
     except (ValueError, zipfile.BadZipFile) as exc:
         bad = True
         if isinstance(exc, ValueError):
-            print(f"[错误] {exc}", file=sys.stderr)
+            # LS2-084（v5.86）：加密包失败精准双重诊断——口令不匹配 vs 数据流损坏
+            if "口令错误" in str(exc):
+                print(f"[错误] 解密失败：口令不匹配（这条备份用了别的口令，或文件被篡改）。"
+                      f"请核对口令后重试。", file=sys.stderr)
+            elif "不是灵枢加密备份" in str(exc):
+                print(f"[错误] 解密失败：文件头损坏（不是灵枢加密备份格式，"
+                      f"或传输中被截断）。请换一份备份或重新传输。", file=sys.stderr)
+            else:
+                print(f"[错误] {exc}", file=sys.stderr)
     if bad:
         # v3.02 #6：坏包自动回退——尝试列表里最近一份通过校验的旧备份
         prev = _latest_valid_backup(zp, password)
@@ -740,6 +779,21 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
             print("[错误] 恢复前的现状备份失败（可能是磁盘空间不足或目录只读），已中止恢复。"
                   "请先清理磁盘空间或手工备份后重试。", file=sys.stderr)
             return 2
+        # LS2-091（v5.86）：自救备份打 .rescue 标记——restore 前的这份现状备份
+        # 是唯一的回滚点，必须永不被 GFS keep 修剪淘汰。GFS 修剪在发现
+        # .rescue-named sidecar 时跳过对应备份包。
+        try:
+            for _rb in (HOME / "backups").glob("brain-memory_*.zip*"):
+                if _rb.name.endswith(".rescue"):
+                    continue
+                _age = now_ts() - _rb.stat().st_mtime
+                if _age < 120:   # 只给最近 2 分钟内的新备份打标（就是刚做的那份）
+                    _rb.with_name(_rb.name + ".rescue").write_text(
+                        f"restore 前自救备份（{datetime.now().isoformat(timespec='seconds')}）\n"
+                        "此包是恢复操作的唯一回滚点，GFS 修剪永不淘汰。\n",
+                        encoding="utf-8")
+        except OSError:
+            pass
     # 解压到临时目录，然后整包用 os.replace 原子替换——避免中途失败把目标文件写成半截。
     # 目录名带随机后缀：同秒并发恢复不会互撞；替换时逐文件持锁，
     # 防止与正在跑的面板/CLI 并发互相踩写（不再只锁 hippocampus/persona 两个文件）。
