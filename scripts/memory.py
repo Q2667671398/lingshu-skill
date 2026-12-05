@@ -992,8 +992,9 @@ def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
         if len(dust) <= keep:
             return empty
         pool = [m for m in dust
-                if m.get("id") and not m.get("pinned") and not m.get("verbatim")
-                and m.get("kind") != "identity" and m.get("review") != "pending"]
+                if m.get("id") and not m.get("pinned")
+                and m.get("kind") != "identity" and m.get("review") != "pending"
+                and (not m.get("verbatim") or (now - _num(m.get("created"), now)) >= 7 * DAY)]
         excess = len(dust) - keep
         if not pool or excess <= 0:
             return empty
@@ -5610,12 +5611,12 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             if _cached:
                 return _cached
     char_budget = int(budget * 1.8)
-    # minimal（resume 极简档）预算地板：budget 400 × 0.45 × 1.8 ≈ 324 字符，
-    # 而人格/水位等不可丢段本身就有 ~1100 字符——预算收缩到比不可丢段还小，
-    # 只会反复刷"超预算"warn（实测 7 次聚合全是 minimal 档）。
-    # 给 minimal 档设 720 字符地板：不可丢段放得下，可丢段照常省略。
+    # minimal（resume 极简档）预算地板：
+    # 人格基础信息、水位提醒、刚刚发生等核心段约需 1600~2000 字符。
+    # 旧实现设 720 字符地板远小于不可丢段实际体积，导致每轮反复刷"超预算"warn 且误丢有效段。
+    # 现将 minimal 档地板调至 2000 字符（约 1000 token），消除伪告警日志。
     if _p_tier == "minimal":
-        char_budget = max(char_budget, 720)
+        char_budget = max(char_budget, 2000)
     # 每条记忆注入时的正文截断上限（可调）：budget 提高后单条也别无限长，
     # 默认 600 字符，够 AI "记得详细点"，又不让一条记忆独吞预算。
     inject_max = _cfg_num(cfg, "inject_max_chars", 600, int)
@@ -6060,6 +6061,10 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     # 「刚刚发生」和「已经排除的方向」里，既费预算又让"禁区"看起来像普通新鲜事。
     if not query and new_mem:
         _new_show = [m for m in new_mem if not m.get("avoid")]
+        # minimal 模式（续聊注入）：刚刚发生段只保留最新 2 条，且单条截断至 150 字符，
+        # 避免大段历史里程碑/报告重复挤占上下文
+        if _p_tier == "minimal":
+            _new_show = _new_show[:2]
         if _new_show:
             dyn.append("\n## 刚刚发生（本会话新增）")
         for m in _new_show:
@@ -6069,8 +6074,9 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 dyn.append(_pointer_line(m) + _suffix)
                 continue
             _body = display_text(m)
-            if inject_max > 0 and len(_body) > inject_max:
-                _body = _body[:inject_max].rstrip() + "…"
+            _limit = 150 if _p_tier == "minimal" else inject_max
+            if _limit > 0 and len(_body) > _limit:
+                _body = _body[:_limit].rstrip() + "…"
             dyn.append(f"- {_body}{_suffix}")
 
     # v3.02 #10：到期事实复核提醒——带保质期的记忆过期后注入标「待复核」，
