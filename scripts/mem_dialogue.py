@@ -119,8 +119,24 @@ def _dialogue_turns_from_text(text: str, ext: str) -> list:
 
 
 def _dialogue_chunks(turns: list, max_chars: int = 700) -> list:
-    """相邻轮次拼成块；块满就切。LS-052（v5.66）：单轮超长对话也必须执行切分！"""
+    """相邻轮次拼成块；块满就切。LS-052（v5.66）：单轮超长对话也必须执行切分！
+    LS2-102（v5.88）：优先在自然标点符号处断句——超长单轮硬切时回退到块尾
+    最近的句号/问号/感叹号，避免把人名或句子拦腰截断。"""
+    _SENT_END = "。！？!?；;\n"
     chunks, buf, size = [], [], 0
+
+    def _soft_cut(piece: str) -> tuple[str, str]:
+        """在标点处软切：返回 (前段含标点, 余段)。找不到合适标点则硬切。"""
+        window = piece[:max_chars]
+        best = -1
+        for ch in _SENT_END:
+            pos = window.rfind(ch)
+            if pos > max_chars // 2 and pos > best:
+                best = pos
+        if best > 0:
+            return piece[:best + 1], piece[best + 1:]
+        return piece[:max_chars], piece[max_chars:]
+
     for role, text in turns:
         if len(text) < 2:
             continue
@@ -130,8 +146,8 @@ def _dialogue_chunks(turns: list, max_chars: int = 700) -> list:
             if buf:
                 chunks.append("\n".join(buf))
                 buf, size = [], 0
-            chunks.append(piece[:max_chars])
-            piece = piece[max_chars:]
+            head, piece = _soft_cut(piece)
+            chunks.append(head)
         if buf and size + len(piece) > max_chars:
             chunks.append("\n".join(buf))
             buf, size = [], 0
@@ -184,10 +200,22 @@ def ingest_dialogues(paths=None, limit: int | None = None, dry_run: bool = False
     max_files = max(1, min(int(limit or cfg.get("dialogue_ingest_max_files") or 50), 500))
     max_chars = max(200, min(int(cfg.get("dialogue_ingest_max_chars") or 700), 2000))
     imported, skipped, chars, touched = 0, 0, 0, 0
-    # offsets 既记读取位置，也记已导入块哈希：去重不再全量扫记忆库；
-    # 整个读偏移→写记忆→存偏移过程持同一把锁，避免两个进程重复导入。
+    # LS2-114（v5.88）：超大单文件（>100MB）预检——视频/二进制误放进对话目录
+    # 会导致读入内存暴涨，先过滤并警告，避免 OOM。
+    _DIALOGUE_MAX_FILE_BYTES = 100 * 1024 * 1024
     with core._locked(_dialogue_offsets_path()):
-        files = _dialogue_files(sources, max_files)
+        files = []
+        for _f in _dialogue_files(sources, max_files):
+            try:
+                _sz = _f.stat().st_size
+            except OSError:
+                continue
+            if _sz > _DIALOGUE_MAX_FILE_BYTES:
+                if not dry_run:
+                    log_event("dialogue", f"跳过超大文件（{_sz / 1024 / 1024:.0f}MB > 100MB）："
+                              f"{_f.name}（疑似误放二进制，防内存暴涨）", level="warn")
+                continue
+            files.append(_f)
         offsets = _dialogue_load_offsets()
         known = {h for entry in offsets.values() if isinstance(entry, dict)
                  for h in (entry.get("chunk_hashes") or [])}

@@ -1373,7 +1373,19 @@ def heuristic_gist(text: str, limit: int = 60) -> str:
     first = re.split(r"[。！？\n；;]", body)[0].strip()
     if not first:
         return body[:limit]
-    return first[:limit] + ("…" if len(first) > limit else "")
+    # LS2-056（v5.88）：中英文混排截断边界保护——截断点落在完整英文单词中途时
+    # 回退到最后一个词边界，避免 "deploy" 被截成 "depl…"破坏语义。
+    if len(first) > limit:
+        cut = first[:limit]
+        m = list(re.finditer(r"[A-Za-z0-9_]+", cut))
+        if m and m[-1].end() == limit and not first[limit:limit + 1].isalnum() is True:
+            # 截断点正好在英文词内：看原串该位置是否还是字母数字
+            nxt = first[limit:limit + 1]
+            if nxt and (nxt.isalnum() or nxt == "_"):
+                # 回退到该词起点
+                cut = cut[:m[-1].start()]
+        return cut.rstrip() + "…"
+    return first
 
 
 def _new_id(text: str, ts: int) -> str:
@@ -3608,6 +3620,27 @@ def revive(memory_id: str, layer: str = "cortex") -> dict:
         target.pop("forgotten_at", None)
         target["revived_at"] = now_ts()
         target["last_access"] = now_ts()
+        # LS2-074（v5.88）：淡忘记忆复活时自动恢复实体关联——
+        # activation_forget 软遗忘时会清空 links 与 embedding；
+        # 复活时若 folded_text 里保留了原关联信息（entities 标签），
+        # 重新用 relink 挂回邻居，避免复活后检索孤岛。
+        try:
+            _my_terms = terms(_hay(target))
+            if _my_terms:
+                _neighbors = []
+                for other in records:
+                    if other.get("id") == memory_id or other.get("layer") in ("dust", ARCHIVE_LAYER):
+                        continue
+                    _ot = terms(_hay(other))
+                    if _ot and jaccard(_my_terms, _ot) >= 0.25:
+                        _neighbors.append(other["id"])
+                    if len(_neighbors) >= 5:
+                        break
+                if _neighbors:
+                    target["links"] = list(dict.fromkeys(
+                        [x for x in (target.get("links") or []) if x] + _neighbors))
+        except Exception:
+            pass
         save_all(records)
         audit_log("user", "revive", memory_id, f"淡忘记忆复活到 {layer} 层")
         return dict(target)

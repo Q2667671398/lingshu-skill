@@ -452,6 +452,11 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                 #（实测备份包里混过 2 条 crash-*.log）。
                 if f.name.startswith("crash-") and f.suffix == ".log":
                     continue
+                # LS2-081（v5.88）：排除隐藏编辑器/IDE 本地配置（.vscode/.idea 等），
+                # 开发者临时配置不进记忆备份包。
+                if any(part in (".vscode", ".idea", ".cursor", ".trae", ".sublime")
+                       for part in f.parts):
+                    continue
                 if f == zip_path:
                     continue  # 别把正在写的备份包自己打包进去（--out 指向记忆库自身时会踩到）
                 # LS-013（v5.50）：阻止备份递归包含旧 .zip 及加密 .zip.enc 包！
@@ -705,6 +710,15 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
         print(f"[错误] {exc}", file=sys.stderr)
         return 1
     zp = Path(zip_path).expanduser()
+    # LS2-087（v5.88）：restore 支持 latest 别名——自动选择备份目录下
+    # 最新一份带 .sha256 sidecar 或 mtime 最新的有效备份包。
+    if zp.name.lower() == "latest" and not zp.exists():
+        _cand_dir = zp.parent if zp.parent.name == "backups" else (HOME / "backups")
+        _cands = [x for x in _cand_dir.glob("brain-memory_*.zip*")
+                  if x.name.endswith((".zip", ".zip.enc"))]
+        if _cands:
+            zp = max(_cands, key=lambda x: x.stat().st_mtime)
+            print(f"latest → {zp.name}")
     if not zp.exists():
         print(f"[错误] 找不到备份文件：{zp}", file=sys.stderr)
         return 1
@@ -808,9 +822,13 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 rel = Path(info.filename)
                 if rel.is_absolute() or ".." in rel.parts:
                     raise ValueError(f"备份里有非法路径：{info.filename}")
+                # LS2-098（v5.88）：目录深渊防护——解压条目目录层级不得超过 12 层，
+                # 防恶意构造超深嵌套（配合 MAX_RESTORE_ENTRIES/BYTES 三重上限）。
+                if len(rel.parts) > 12:
+                    raise ValueError(f"备份条目目录层级过深（{len(rel.parts)} > 12），拒绝恢复：{info.filename}")
                 target = (tmp_dir / rel).resolve()
                 if not target.is_relative_to(tmp_dir):
-                    raise ValueError(f"备份条目试图逃出临时目录：{info.filename}")
+                    raise ValueError(f"备份条目��图逃出临时目录：{info.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
@@ -3461,8 +3479,13 @@ def _main(argv=None) -> int:
         backup_pruned = _default_backup_dir() / ".pruned"
         targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned)]
         hk_stats = []
-        total_sz = 0
-        total_cnt = 0
+        # LS2-077（v5.88）：历史 crash-*.log 排查残留纳入管家清理
+        # （超 14 天的崩溃堆栈不再有排查价值；只移不删进垃圾桶，与其他归档同规矩）
+        _crash_cut = now_ts() - 14 * 86400
+        _crash_files = [f for f in HOME.glob("crash-*.log")
+                        if f.is_file() and f.stat().st_mtime < _crash_cut]
+        total_sz = sum(f.stat().st_size for f in _crash_files)
+        total_cnt = len(_crash_files)
         for label, dir_path in targets:
             cnt, sz = 0, 0
             if dir_path.is_dir():
@@ -3473,6 +3496,13 @@ def _main(argv=None) -> int:
             hk_stats.append({"label": label, "path": str(dir_path), "files": cnt, "bytes": sz, "mb": round(sz / 1024 / 1024, 2)})
             total_cnt += cnt
             total_sz += sz
+
+        # LS2-077：crash 日志统计并入预检报告
+        if _crash_files:
+            hk_stats.append({"label": "崩溃日志残留（超14天）", "path": str(HOME),
+                             "files": len(_crash_files),
+                             "bytes": sum(f.stat().st_size for f in _crash_files),
+                             "mb": round(sum(f.stat().st_size for f in _crash_files) / 1024 / 1024, 2)})
 
         if not assume_yes:
             if args.json:
@@ -3499,6 +3529,17 @@ def _main(argv=None) -> int:
                     moved_info.append({"label": label, "from": str(dir_path), "to": str(dest_sub), "ok": True})
                 except Exception as exc:
                     moved_info.append({"label": label, "from": str(dir_path), "error": str(exc), "ok": False})
+
+        # LS2-077：crash 日志逐个移入垃圾桶（只移不删）
+        crash_dest = trash_dir / "crash_logs"
+        for cf in _crash_files:
+            try:
+                crash_dest.mkdir(parents=True, exist_ok=True)
+                _sh.move(str(cf), str(crash_dest / cf.name))
+                moved_info.append({"label": "崩溃日志", "from": str(cf),
+                                   "to": str(crash_dest / cf.name), "ok": True})
+            except Exception as exc:
+                moved_info.append({"label": "崩溃日志", "from": str(cf), "error": str(exc), "ok": False})
 
         readme = trash_dir / "来源说明.txt"
         readme.write_text(f"时间：{now_str}\n来源：brain.py housekeeping 清理各 .pruned 归档区\n说明：包含快照修剪区及备份修剪区的历史文件，释放工作区磁盘空间；若需永久删除由用户手工清空本垃圾桶目录。\n", encoding="utf-8")

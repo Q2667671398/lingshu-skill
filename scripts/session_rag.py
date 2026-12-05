@@ -59,6 +59,33 @@ def connect(path=None) -> sqlite3.Connection:
     return conn
 
 
+def vacuum_db(path=None) -> dict:
+    """LS2-104（v5.88）：定期空间整理 incremental_vacuum——释放删除后
+    SQLite 保留的物理磁盘碎片，避免库文件只涨不缩。"""
+    p = Path(path) if path else db_path()
+    if not p.is_file():
+        return {"ok": True, "vacuumed": False, "reason": "库不存在"}
+    try:
+        conn = sqlite3.connect(str(p))
+        conn.execute("PRAGMA increment_vacuum(256)")
+        conn.close()
+        return {"ok": True, "vacuumed": True, "size": p.stat().st_size}
+    except Exception as exc:
+        return {"ok": False, "vacuumed": False, "error": str(exc)}
+
+
+def db_size_alert(limit_mb: float = 500.0, path=None) -> dict:
+    """LS2-113（v5.88）：数据库体积超限健康预警——超过 500MB 时提示
+    做增量 vacuum 或导出归档。"""
+    p = Path(path) if path else db_path()
+    if not p.is_file():
+        return {"ok": True, "size_mb": 0, "alert": False}
+    size_mb = p.stat().st_size / 1024 / 1024
+    return {"ok": True, "size_mb": round(size_mb, 2),
+            "alert": size_mb > limit_mb,
+            "limit_mb": limit_mb}
+
+
 def init_db(path=None) -> dict:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
