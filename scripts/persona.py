@@ -1080,8 +1080,17 @@ def _update_persona_inner(updates: dict, why: str, source: str,
     for item in updates.get("habits") or []:
         name = item.get("name") if isinstance(item, dict) else str(item)
         if name and name not in [h.get("name") if isinstance(h, dict) else h for h in ev["habits"]]:
-            ev["habits"].append({"name": name, "evidence": item.get("evidence", "") if isinstance(item, dict) else "", "since": now})
-            log("evolved.habits", None, name)
+            # LS2-035（v5.92）：习惯三频触发候选——用户连续 3 次提出相同模式时
+            # 直接转正；不足 3 次先进 _habit_candidates 计数器（不占 habits 主列表）。
+            _cand = p.setdefault("_habit_candidates", {})
+            _cnt = int(_cand.get(name, 0)) + 1
+            if _cnt >= 3:
+                ev["habits"].append({"name": name, "evidence": item.get("evidence", "") if isinstance(item, dict) else "", "since": now})
+                _cand.pop(name, None)
+                log("evolved.habits", None, name + "（三频触发自动转正）")
+            else:
+                _cand[name] = _cnt
+                log("_habit_candidates", None, f"{name}（{_cnt}/3）")
     for key, bucket in (("likes", "learned_likes"), ("dislikes", "learned_dislikes")):
         for item in updates.get(key) or []:
             # v3.01：支持 {"text":..., "evidence":[memory_id...]} 形式——画像候选采纳时带证据链

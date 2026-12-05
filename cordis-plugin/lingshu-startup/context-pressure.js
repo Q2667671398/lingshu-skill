@@ -36,6 +36,8 @@ function memoryHome() {
  * @param agent 当前 agent（用于取 session）
  */
 export function sampleContextPressure(ctx, agent) {
+  // LS2-144（v5.92）：500ms 短效磁盘缓存——一秒内同会话多次采集（多轮 pre-step）
+  // 直接复用上次结果，降低重复读 tokenMeter + 写盘的开销。
   const out = {
     ts: Math.floor(Date.now() / 1000),
     available: false,
@@ -52,6 +54,14 @@ export function sampleContextPressure(ctx, agent) {
     // 旧实现所有会话共用一个 .context-pressure.json，A 会话的水位会触发 B 会话自救。
     const _sid = String(session?.id ?? session ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
     file = join(dir, `.context-pressure-${_sid}.json`)
+    // LS2-144：短效缓存命中检查（500ms 内的缓存读盘复用）
+    try {
+      const prev = JSON.parse(readFileSync(file, 'utf8'))
+      if (prev && Date.now() / 1000 - Number(prev.ts) < 0.5) {
+        prev._cached = true
+        return prev
+      }
+    } catch { /* 无缓存或损坏：正常采集 */ }
     const meter = typeof ctx?.get === 'function' ? ctx.get('tokenMeter') : (ctx?.tokenMeter ?? null)
     if (!meter || typeof meter.contextPressure !== 'function' || !session) {
       out.reason = 'tokenMeter 服务或 session 不可用（旧版 DSH 或未挂载）'

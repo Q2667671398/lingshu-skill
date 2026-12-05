@@ -87,6 +87,19 @@ def plan(parts: dict, budget: int = 40000, *, ratios: dict | None = None,
         return sum(estimate_tokens(texts[n], chars_per_token) for n in SECTIONS)
 
     # 1) 先按段上限裁（只裁可裁的三段；stable/current 超限只告警）
+    # LS2-119（v5.92）：空段配额自动匀给其他段——use_caps 且某段内容为空时，
+    # 其 cap_tokens 按比例分给有内容的可裁段，避免预算被空段占住浪费。
+    if use_caps:
+        _empty_caps = [n for n in DEGRADE_ORDER
+                       if not texts[n].strip() and caps.get(n)]
+        _live_caps = [n for n in DEGRADE_ORDER
+                      if texts[n].strip() and caps.get(n)]
+        if _empty_caps and _live_caps:
+            _freed = sum(caps.pop(n) for n in _empty_caps)
+            _share = _freed // len(_live_caps)
+            for n in _live_caps:
+                caps[n] += _share
+            actions.append(f"空段 {_empty_caps} 配额 {_freed} tokens 已匀给其他段")
     for name in DEGRADE_ORDER:
         cap = caps.get(name)
         if cap is None:

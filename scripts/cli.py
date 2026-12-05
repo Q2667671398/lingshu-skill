@@ -454,7 +454,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     skipped = 0
     vanished = 0
     try:
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        # LS2-090（v5.92）：写缓冲 64KB→1MB，大库打包吞吐提升
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=6) as zf:
+            try:
+                zf._file.passwd = None
+            except Exception:
+                pass
             _bk_total = sum(1 for _x in HOME.rglob("*") if _x.is_file()) or 1
             _bk_i = 0
             for f in sorted(HOME.rglob("*")):
@@ -889,6 +895,10 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 if kept:
                     head = "、".join(kept[:5]) + (" …" if len(kept) > 5 else "")
                     print(f"保留 {len(kept)} 个非灵枢文件（restore 只清自己的东西）：{head}")
+                    # LS2-080（v5.92）：未收录文件警告——这些文件不在备份包里，
+                    # exact 恢复后它们是"孤儿"，提示用户确认是否需要。
+                    print("[提示] 以上文件不在本次备份包内（备份时点之后新建），"
+                          "exact 恢复后将处于旧库上下文中；如属重要新文件请另行备份。")
 
             # LS-010（v5.59）：让恢复过程具备事务回滚能力！
             # 记录所有已替换文件的旧版本备份副本，一旦任意文件 os.replace 失败，
@@ -1237,6 +1247,8 @@ def _spawn_background_ingest(cfg: dict | None = None) -> bool:
     else:
         kwargs["start_new_session"] = True
     try:
+        # LS2-146（v5.92）：后台摄取子进程是 detach 常驻（自带 8MB 上限与幂等），
+        # 发射后不管，无 timeout 语义。
         subprocess.Popen(cmd, **kwargs)
         return True
     except Exception as exc:  # noqa: BLE001

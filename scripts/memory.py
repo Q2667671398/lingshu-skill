@@ -1227,6 +1227,19 @@ def save_all(records: list) -> None:
         # （回滚成功时数据是"旧的一致状态"，比留着一份写坏的新数据安全）。
         global _GLOBAL_MEM_WRITE_VER
         _GLOBAL_MEM_WRITE_VER += 1
+        # LS2-004（v5.92）：落盘维护全局 avgdl（BM25 长度归一基准更稳定）
+        try:
+            _meta_p = HOME / "_meta.json"
+            _meta = _slurp_json(_meta_p, {}) or {}
+            _all_lens = [len(terms(str(r.get("text") or ""))) for r in records[:500]]
+            _all_lens = [x for x in _all_lens if x]
+            if _all_lens:
+                _meta["global_avgdl"] = round(sum(_all_lens) / len(_all_lens), 1)
+                _meta.setdefault("schema_version", 1)
+                _meta["updated"] = now_ts()
+                atomic_json(_meta_p, _meta)
+        except Exception:
+            pass
         if _snap and _sn is not None:
             try:
                 _v = _sn.verify(("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl"))
@@ -2755,8 +2768,19 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # §2 do-now #3（BM25）：长度归一要用到平均文档长度——取本次候选集的词数均值。
     # 拿不到具体数时传 None，relevance 会自动退回按单文档长度归一（不报错）。
     try:
+        # LS2-004（v5.92）：avgdl 全局落盘优先——save_all 时把候选集词数均值
+        # 写入 _meta.json 的 global_avgdl；召回时优先读全局值（大库更稳定），
+        # 读不到再退回本次候选集临时计算。
         _lens = [len(t) for t in all_terms.values() if t]
         _avgdl = (sum(_lens) / len(_lens)) if _lens else None
+        try:
+            _meta_p = HOME / "_meta.json"
+            if _meta_p.exists():
+                _g = _slurp_json(_meta_p, {}).get("global_avgdl")
+                if _g and 10 < float(_g) < 100000:
+                    _avgdl = float(_g)
+        except Exception:
+            pass
     except Exception:
         _avgdl = None
     # §2 do-later #1（RRF）：配了 embed 之后，两路分数量纲不可比（cosine 0.7~0.9 vs

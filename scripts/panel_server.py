@@ -872,9 +872,33 @@ class Handler(BaseHTTPRequestHandler):
             # 启动器/页面心跳用。**故意不校验 token**：调用方在探测阶段还不知道 token，
             # 而且它只回"活着 + 端口"，不含任何记忆内容。
             _touch_activity()
+            # LS2-125（v5.92）：附运行时内存占用与存活线程数（运维诊断，无记忆内容）
+            _runtime = {}
+            try:
+                import threading as _th
+                _runtime["threads"] = _th.active_count()
+                try:
+                    import resource as _res  # noqa: F401
+                except ImportError:
+                    pass
+                # Windows 无 psutil：用 ctypes 查进程工作集（仅诊断用，失败忽略）
+                if os.name == "nt":
+                    import ctypes as _ct
+                    class _PMC(_ct.Structure):
+                        _fields_ = [("cb", _ct.c_ulong), ("PageFaultCount", _ct.c_ulong),
+                                    ("PeakWorkingSetSize", _ct.c_size_t),
+                                    ("WorkingSetSize", _ct.c_size_t)]
+                    _pmc = _PMC()
+                    _pmc.cb = _ct.sizeof(_PMC)
+                    if _ct.windll.kernel32.GetProcessMemoryInfo(
+                            _ct.windll.kernel32.GetCurrentProcess(),
+                            _ct.byref(_pmc), _pmc.cb):
+                        _runtime["rss_mb"] = round(_pmc.WorkingSetSize / 1024 / 1024, 1)
+            except Exception:
+                pass
             self._json({"ok": True, "app": "lingshu-panel",
                         "port": int(self.server.server_address[1]),
-                        "pid": os.getpid()})
+                        "pid": os.getpid(), **_runtime})
             return
         if path in ("/favicon.ico", "/apple-touch-icon.png"):
             # 浏览器自动请求。优先返回真图标（assets/lingshu.ico，由 make_icon.py 生成），
@@ -1200,8 +1224,21 @@ class Handler(BaseHTTPRequestHandler):
             level = (parse_qs(url.query).get("level") or [""])[0] or None
             if level == "all":
                 level = None
+            # LS2-127（v5.92）：可选时间戳区间过滤（start_ts/end_ts，秒级 epoch）
+            _qs2 = parse_qs(url.query)
+            _start = _int_param(url, "start_ts", 0, 0, 9999999999)
+            _end = _int_param(url, "end_ts", 0, 0, 9999999999)
             # 多取一条探测是否还有更早记录，前端据此提示「仅显示最近 N 条」，排查时不漏掉关键旧日志
             rows = brain.read_logs(limit + 1, level=level)
+            if _start or _end:
+                def _in_range(r):
+                    ts = float(r.get("ts") or 0)
+                    if _start and ts < _start:
+                        return False
+                    if _end and ts > _end:
+                        return False
+                    return True
+                rows = [r for r in rows if _in_range(r)]
             truncated = len(rows) > limit
             if truncated:
                 rows = rows[:limit]
@@ -3173,6 +3210,7 @@ def _ollama_start_serve() -> bool:
         return False
     # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：脱离面板进程，面板关了它也不死
     flags = 0x00000008 | 0x00000200
+    # LS2-146（v5.92）：面板自启子进程为常驻服务（发射后不管），无 timeout 语义
     subprocess.Popen([str(exe), "serve"], creationflags=flags,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      stdin=subprocess.DEVNULL, close_fds=True)

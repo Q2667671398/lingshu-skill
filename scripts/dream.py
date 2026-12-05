@@ -618,6 +618,53 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
     report = {"trigger": trigger, "at": now, "forgotten": [], "promoted": [], "faded": 0,
               "archived": [], "clusters": []}
 
+    # LS2-065（v5.92）：自动做梦前电量与系统负载侦测——
+    # 笔记本低电量（<30%）或 CPU 负载过高（>85%）时自动触发顺延（手动不拦）。
+    if trigger == "auto" and not dry_run:
+        try:
+            _skip = None
+            if os.name == "nt":
+                import ctypes as _ct
+
+                # 电量：GetSystemPowerStatus
+                class _BPS(_ct.Structure):
+                    _fields_ = [("Reserved1", _ct.c_ulong),
+                                ("BatteryMode", _ct.c_ubyte),
+                                ("BatteryFlag", _ct.c_ubyte),
+                                ("BatteryLifePercent", _ct.c_ubyte),
+                                ("Reserved2", _ct.c_ubyte),
+                                ("BatteryLifeTime", _ct.c_ulong),
+                                ("BatteryFullLifeTime", _ct.c_ulong)]
+                _bps = _BPS()
+                _bps.cb = _ct.sizeof(_BPS)
+                if _ct.windll.kernel32.GetSystemPowerStatus(_ct.byref(_bps)):
+                    # BatteryFlag 1=放电中 2=市电低电；BatteryLifePercent 0~100（255=未知）
+                    if _bps.BatteryFlag in (1, 2) and 0 < _bps.BatteryLifePercent < 30:
+                        _skip = f"电量不足（{_bps.BatteryLifePercent}% < 30%），自动做梦顺延"
+
+                # CPU 负载：两次 GetSystemTimes 采样差值
+                if not _skip:
+                    import ctypes.wintypes as _wt
+                    _idle0, _krnl0, _usr0 = _wt.FILETIME(), _wt.FILETIME(), _wt.FILETIME()
+                    if _ct.windll.kernel32.GetSystemTimes(
+                            _ct.byref(_idle0), _ct.byref(_krnl0), _ct.byref(_usr0)):
+                        time.sleep(0.4)
+                        _idle1, _krnl1, _usr1 = _wt.FILETIME(), _wt.FILETIME(), _wt.FILETIME()
+                        if _ct.windll.kernel32.kernel32.GetSystemTimes if False else _ct.windll.kernel32.GetSystemTimes(
+                                _ct.byref(_idle1), _ct.byref(_krnl1), _ct.byref(_usr1)):
+                            _to_u64 = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+                            _idle_d = _to_u64(_idle1) - _to_u64(_idle0)
+                            _busy_d = (_to_u64(_krnl1) - _to_u64(_krnl0)) + (_to_u64(_usr1) - _to_u64(_usr0))
+                            _total = _idle_d + _busy_d
+                            if _total > 0 and (_busy_d / _total) > 0.85:
+                                _skip = "系统 CPU 负载过高（>85%），自动做梦顺延"
+            if _skip:
+                report["skipped"] = True
+                report["skip_reason"] = _skip
+                log_event("dream", _skip, level="warn")
+                return report
+        except Exception:
+            pass
     # #47 按需做梦：先量健康度。分数高且没活可干时自动做梦触发直接跳过
     # （省 nightly 空转），手动触发照跑（人点了就要给个交代）。
     try:
@@ -1046,7 +1093,9 @@ def load_verify_sample() -> dict | None:
 
 
 def mark_verify_reviewed() -> dict | None:
-    """标记抽检样本已看过（不删文件，保留对照供以后回看）。"""
+    """标记抽检样本已看过（不删文件，保留对照供以后回看）。
+    LS2-072（v5.92）：--since N 按天数批量确认——N 天前的样本连同
+    dreams/YYYY-MM/ 里的旧 verify-sample 一并标记 reviewed。"""
     data = load_verify_sample()
     if not data:
         return None
@@ -1054,6 +1103,29 @@ def mark_verify_reviewed() -> dict | None:
     data["reviewed_at"] = now_ts()
     atomic_json(HOME / "dreams" / VERIFY_SAMPLE_FILE, data)
     return data
+
+
+def mark_verify_reviewed_since(days: float = 7.0) -> dict:
+    """LS2-072（v5.92）：按日期区间批量确认——把 dreams/ 下所有
+    mtime 超过 N 天的 verify-sample.json 标记 reviewed（含归档月目录）。"""
+    if READONLY:
+        raise PermissionError("记忆库当前只读，无法标记复核。")
+    _cut = now_ts() - max(0.1, float(days)) * DAY
+    _done = 0
+    for sf in HOME.glob("dreams/**/verify-sample*.json"):
+        try:
+            if sf.stat().st_mtime >= _cut:
+                continue
+            d = _slurp_json(sf, None)
+            if isinstance(d, dict) and not d.get("reviewed"):
+                d["reviewed"] = True
+                d["reviewed_at"] = now_ts()
+                d["batch_reviewed"] = True
+                atomic_json(sf, d)
+                _done += 1
+        except (OSError, Exception):
+            continue
+    return {"ok": True, "batch_marked": _done, "since_days": days}
 
 
 def apply_dream(result: dict) -> dict:

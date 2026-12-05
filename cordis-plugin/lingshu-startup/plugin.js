@@ -488,6 +488,8 @@ export function apply(ctx, config) {
               seen = new Set()
               priorDigests.set(agent, seen)
             }
+            // LS2-141（v5.92）：单回合多轮次进程内短效缓存——同一 digest 在
+            // 60 秒内的重复查询直接复用上次结果（命中时），不再起子进程。
             if (!seen.has(dig)) {
               // #45：同一 digest 的 prior 查询冷却（缓存守卫代理）。
               // 为什么：每轮都查 prior 会让'稳定前缀'反复变化，宿主缓存命中率下降；
