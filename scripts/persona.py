@@ -662,10 +662,13 @@ def persona_brief(p: dict, mood: bool = True) -> str:
             drives = {"curiosity": trait_value(_t["好奇"]) if _t.get("好奇") is not None else None,
                       "reason": trait_value(_t["理智"]) if _t.get("理智") is not None else None}
     if traits:
-        # TOKEN-TRIM（v5.72）：性格+内驱合并成一行、砍掉长解释——
-        # 旧写法两行带「初识时用户指定（0-100，数值来自我们相处中真实发生过的事）」
-        # 和「理智先算值不值得深想……」两段固定说明，每轮注入都重复占 token。
-        # 现在格式：「性格 值（内驱 值）—— 一句来源」；内驱与性格同值时只写一次。
+        # TOKEN-TRIM（v5.72）：性格+内驱合并成一行、砍掉长解释。
+        # USER-FEEDBACK（v5.73）：不显示"初识时用户指定"这类来源标签——性格
+        # 本身就是随相处缓慢变动的（漂移双门限+基线沉淀），把初识话术写在
+        # 注入里反而暗示"这是初始值不该动"。只写当前值；why 仅在是**真实
+        # 行为依据**（非模板话）时显示。
+        _TEMPLATE_WHY = ("初识时用户指定", "初识时 ai 自定", "用户手动调整",
+                         "数值沿用初识时的设定", "做梦整理", "")
         top = sorted(traits.items(), key=lambda x: trait_value(x[1]), reverse=True)
         tb = p.get("traits_baseline") if isinstance(p.get("traits_baseline"), dict) else {}
         parts = []
@@ -674,9 +677,9 @@ def persona_brief(p: dict, mood: bool = True) -> str:
             b = tb.get(k)
             bv = _trait_int(b.get("value")) if isinstance(b, dict) else None
             gap = "" if bv is None or abs(trait_value(v) - bv) < 15 else f"(基线{bv})"
-            _why = meta.get("why") or ""
-            # why 只留短因（≤12 字），超长截断——「初识时用户指定」这类模板话不必全量注入
-            _why = _why[:12] + "…" if len(_why) > 12 else _why
+            _why = (meta.get("why") or "").strip()
+            if _why.lower() in _TEMPLATE_WHY or len(_why) > 12:
+                _why = ""     # 模板话/超长一律不注入，只留真实短依据
             parts.append(f"{k}{trait_value(v):.0f}{gap}" + (f"—{_why}" if _why else ""))
         line = "性格：" + "；".join(parts)
         low = [(k, v) for k, v in top[-2:] if trait_value(v) < 50]
