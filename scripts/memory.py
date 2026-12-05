@@ -997,7 +997,31 @@ def _append_archive(new_rows: list) -> None:
     with _locked(HOME / "archive.jsonl"):
         existing = load_archive()
         have = {m.get("id") for m in existing if m.get("id")}
-        add = [m for m in new_rows if m.get("id") not in have]
+        # LS2-096（v5.89）：归档写入前单条校验防污染——
+        # 每条必须可 JSON 序列化且含 id，坏行隔离到 archive.corrupt.jsonl 不进主库。
+        _bad_rows = []
+        _clean_add = []
+        for m in add:
+            try:
+                json.dumps(m, ensure_ascii=False)
+                if not m.get("id"):
+                    raise ValueError("缺 id")
+                _clean_add.append(m)
+            except Exception:
+                _bad_rows.append(m)
+        if _bad_rows:
+            try:
+                _corrupt = HOME / "archive.corrupt.jsonl"
+                with _corrupt.open("a", encoding="utf-8") as _f:
+                    for _b in _bad_rows:
+                        _f.write(json.dumps({"_corrupt_row": _b,
+                                             "_corrupt_at": now_ts()},
+                                            ensure_ascii=False, default=str) + "\n")
+                log_event("archive", f"归档入队时隔离 {len(_bad_rows)} 条坏行到 archive.corrupt.jsonl",
+                          level="warn")
+            except OSError:
+                pass
+        add = _clean_add
         if add:
             # LS2-012（v5.79）：冷归档增加规范首行元数据与版本标识
             header = {"_schema": "archive_header", "version": "1.0", "format": "lingshu-archive"}

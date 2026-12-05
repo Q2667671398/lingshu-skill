@@ -81,7 +81,21 @@ def _sanitize_config_json(data: bytes) -> bytes:
             cfg.pop(k, None)
         return json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
     except Exception:
-        return b""  # 解析失败宁可跳过也不把可能含密的原文写进备份
+        # LS2-094（v5.89）：非标准 JSON（带注释/特殊换行）时保留脱敏后的纯文本骨架，
+        # 不整文件丢弃——用户手改 config.json 加注释后备份不再"丢配置"。
+        # 防泄漏优先：按行剥离疑似 token 字段后原样保留。
+        try:
+            _lines = []
+            for ln in data.decode("utf-8-sig", "replace").splitlines():
+                _s = ln.strip()
+                if any(_s.startswith(f'"{k}"') or _s.startswith(f"'{k}'")
+                       for k in ("gitee_token", "github_token", "token", "api_key")):
+                    _lines.append('    "' + _s.split('"')[1] + '": "[REDACTED]",')
+                else:
+                    _lines.append(ln)
+            return ("\n".join(_lines) + "\n/* LS2-094: 原始配置非标准 JSON，已按行脱敏保留骨架 */")
+        except Exception:
+            return b""  # 彻底失败才跳过
 
 
 # ---------------------------------------------------------------- 备份加密（口令派生，纯 stdlib）
@@ -547,6 +561,16 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     # —— v3.02 #6：备份完整性自检 + sha256 sidecar ——
     # 写完立刻 testzip：防磁盘满/编码问题产出坏包却当成功；坏了删掉并报错。
     # .sha256 sidecar 让备份文件本身可被第三方对账（sha256sum -c）。
+    # LS2-088（v5.89）：网络映射盘备份强制 fsync 落盘——跨网络驱动器的
+    # write-behind 缓存在断网时丢数据，写完包后 flush 磁盘缓冲。
+    try:
+        _drive = zip_path.drive or ""
+        if _drive and not _drive.startswith(("C:", "c:")):  # 非 C 盘视为可能网络盘
+            with open(zip_path, "rb") as _f:
+                os.fsync(_f.fileno())
+            log_event("backup", f"网络盘备份已 fsync 落盘：{zip_path.name}")
+    except OSError as _fe:
+        log_event("backup", f"fsync 落盘失败（不阻断备份）：{_fe}", level="warn")
     intact = False
     try:
         with _open_backup_zip(zip_path, None) as zf:
@@ -910,6 +934,16 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 shutil.rmtree(tmp_dir, ignore_errors=True)
         except Exception:
             pass
+    # LS2-100（v5.89）：恢复完成后清理 .syncing/.tmp 等遗留握手文件，
+    # 确保数据目录干爽（备份包里可能带着中断时刻的临时文件）。
+    try:
+        for _tmp in HOME.rglob("*"):
+            if not _tmp.is_file():
+                continue
+            if _tmp.name.endswith((".syncing", ".tmp", ".partial")) or _tmp.name == ".write-probe":
+                _tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
     print(f"已从 {zp.name} 恢复记忆库 → {HOME}{'（exact：已回到备份时点）' if exact else ''}")
     return 0
 

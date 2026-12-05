@@ -994,7 +994,8 @@ def _update_persona_inner(updates: dict, why: str, source: str,
                 log_event("persona", f"更新人格 state.{key} 收到非法值 {updates[key]!r}，已跳过", level="warn")
                 continue
             old = st.get(key)
-            st[key] = max(0, min(100, int(fv)))
+            # LS2-131（v5.89）：兼容字符串数值输入（"75.0"）——面板传字符串小数不再 400
+            st[key] = max(0, min(100, int(float(fv))))
             log(f"state.{key}", old, st[key])
     for item in updates.get("habits") or []:
         name = item.get("name") if isinstance(item, dict) else str(item)
