@@ -294,12 +294,14 @@ def pick_backup_dir(home: Path | str) -> Path:
             probe.write_text("ok", encoding="ascii")
             probe.unlink()
             return cand
-        except Exception:
+        except Exception as _e:
+            log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     fallback = home / "backups"
     try:
         fallback.mkdir(parents=True, exist_ok=True)
-    except Exception:
+    except Exception as _e:
+        log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return fallback
 

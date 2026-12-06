@@ -77,7 +77,8 @@ def _truth() -> dict:
             groups.discard(None)
             if groups:
                 t["settings_groups"] = len(groups)
-    except Exception:
+    except Exception as _e:
+        log_event("check_docs", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # CLI 命令数：--help 的 choices
@@ -150,11 +151,13 @@ def main(argv=None) -> int:
                                         encoding="utf-8", errors="replace", timeout=60)
                     if rr.returncode == 0 or "invalid choice" not in (rr.stderr or ""):
                         continue
-                except Exception:
+                except Exception as _e:
+                    log_event("check_docs", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
                 line = text[:cm.start()].count("\n") + 1
                 bad_cmds.append({"file": rel, "line": line, "command": name})
-    except Exception:
+    except Exception as _e:
+        log_event("check_docs", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     if "--json" in argv:

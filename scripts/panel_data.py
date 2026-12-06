@@ -54,7 +54,8 @@ def _count_in_zip(path: Path) -> int | None:
                     continue
                 try:
                     data = zf.read(n).decode("utf-8", "replace")
-                except Exception:
+                except Exception as _e:
+                    log_event("panel_data", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     continue
                 total += sum(1 for ln in data.splitlines() if ln.strip())
         return total

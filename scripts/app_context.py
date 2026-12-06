@@ -114,7 +114,8 @@ def _find_workspace(cwd: str | None = None):
             continue
         try:
             wp = _norm(p)
-        except Exception:
+        except Exception as _e:
+            log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         if want == wp or want.startswith(wp + os.sep):
             if len(wp) > best_len:

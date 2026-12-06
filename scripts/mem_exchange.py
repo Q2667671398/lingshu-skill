@@ -205,11 +205,13 @@ def import_exchange(src_path: str, dry_run: bool = False,
                                 "rel": rel, "weight": weight,
                             })
                             imported_assoc += 1
-                        except Exception:
+                        except Exception as _e:
+                            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
                             pass
                 if imported_assoc:
                     log_event("exchange", f"恢复关联边 {imported_assoc}/{len(assoc_edges)} 条")
-        except Exception:
+        except Exception as _e:
+            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     log_event("exchange",

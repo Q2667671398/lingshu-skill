@@ -69,7 +69,8 @@ class Splash:
             self.root.attributes("-topmost", True)
             try:
                 self.root.attributes("-alpha", 0.0)   # 显示瞬间也不透明白闪
-            except Exception:
+            except Exception as _e:
+                log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             self.root.configure(bg=BG)
             _center(self.root)
@@ -84,7 +85,8 @@ class Splash:
             self.root.deiconify()
             try:
                 self.root.attributes("-alpha", 0.97)
-            except Exception:
+            except Exception as _e:
+                log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         except Exception:
             # 没有 tkinter / 没有显示环境：静默降级，绝不阻断启动
@@ -144,7 +146,8 @@ class Splash:
         try:
             if self.canvas is not None:
                 self.canvas.itemconfigure(self.txt, text=text)
-        except Exception:
+        except Exception as _e:
+            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def close(self) -> None:
@@ -152,13 +155,15 @@ class Splash:
         try:
             if self.root is not None:
                 self.root.after(0, self._destroy)
-        except Exception:
+        except Exception as _e:
+            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def _destroy(self) -> None:
         try:
             self.root.destroy()
-        except Exception:
+        except Exception as _e:
+            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def run(self) -> None:
@@ -167,7 +172,8 @@ class Splash:
             return
         try:
             self.root.mainloop()
-        except Exception:
+        except Exception as _e:
+            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 

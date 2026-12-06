@@ -1156,7 +1156,8 @@ except NameError:  # pragma: no cover - 仅在单独 import 时触发
     try:
         from persona import (load_persona, save_persona, mind_state,
                              default_onboarding)  # type: ignore
-    except Exception:
+    except Exception as _e:
+        log_event("emotion", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 else:
     try:
@@ -1164,7 +1165,8 @@ else:
     except NameError:
         try:
             from persona import mind_state  # type: ignore
-        except Exception:
+        except Exception as _e:
+            log_event("emotion", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 

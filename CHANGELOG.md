@@ -1,5 +1,23 @@
 # 更新日志
 
+## v5.102（2026-12-07）
+
+### 🐛 第三期第4批·异常可观测性全面覆盖 + 作用域缺陷修复
+
+**吞异常治理（199处，覆盖36个模块）**：memory/cli/core/panel_server/persona/dream/growth 等
+36 个模块的静默 except: pass 全部补 log_event(level=warn)，异常不再无声消失。
+
+**作用域缺陷修复（3处，均为历史潜伏 bug）**：
+1. dream.py：keep_old 在空簇时未定义 → 下游 if not keep_old NameError（每日做梦中止）；
+2. dream.py：
+ew_pending 同理 → 空簇时写盘分支 NameError；
+3. memory.py:_append_archive：or m in add 引用了尚未赋值的局部变量 → 归档写入直接 UnboundLocalError（LS2-012/015/021 三测试失败根因）。
+
+**命名空间修复**：panel_server.py 16 处裸 log_event 改为 rain.log_event（该模块用 import brain 命名空间）；panel_launcher.py 恢复独立性（不依赖 core 的 log_event）。
+
+---
+
+
 ## v5.101（2026-12-06）
 
 ### 🔒 第三期第3批·安全防御与可观测性治理（LS3 批次落地）

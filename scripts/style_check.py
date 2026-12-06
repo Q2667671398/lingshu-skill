@@ -60,7 +60,8 @@ def collect(limit: int = 200) -> list[str]:
     for e in evs:
         try:
             m = app_context._msg_of(e)
-        except Exception:
+        except Exception as _e:
+            log_event("style_check", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         if not isinstance(m, dict) or m.get("role") != "assistant":
             continue
@@ -69,7 +70,8 @@ def collect(limit: int = 200) -> list[str]:
             continue
         try:
             t = app_context._full_text(m).strip()
-        except Exception:
+        except Exception as _e:
+            log_event("style_check", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         if len(t) >= MIN_LEN:
             out.append(t)
@@ -193,7 +195,8 @@ def hint(ttl: int = HINT_TTL_SEC) -> str:
                 c2 = core.load_config() or {}
                 c2["style_hint_cache"] = {"ts": int(time.time()), "text": text}
                 core.atomic_json(core.HOME / "config.json", c2)
-    except Exception:
+    except Exception as _e:
+        log_event("style_check", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return text
 

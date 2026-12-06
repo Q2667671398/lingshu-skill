@@ -304,7 +304,8 @@ def activation_forget(records: list, now: int | None = None,
             try:
                 audit_log("system", "activation_forget", m.get("id"),
                           f"唤醒值过低降层至 dust（activation < {threshold}）")
-            except Exception:
+            except Exception as _e:
+                log_event("mem_score", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     return hit
 

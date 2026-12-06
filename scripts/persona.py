@@ -105,7 +105,8 @@ def _relax_half_life(p: dict) -> float:
             return 60 * DAY
         if any(k in _prefs for k in _sensitive_kw):
             return 14 * DAY
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return TRAIT_RELAX_HALF_LIFE
 
@@ -451,9 +452,11 @@ def load_persona() -> dict:
                 if not READONLY:
                     try:
                         atomic_json(HOME / "persona.json", _good)
-                    except Exception:
+                    except Exception as _e:
+                        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         pass
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     changed = False
@@ -534,7 +537,8 @@ def save_persona(p: dict) -> None:
             import sys as _sys
             _argv = " ".join(_sys.argv[:6])[:120]
             log_event("persona", f"save_persona pid={os.getpid()} argv={_argv}", level="info")
-        except Exception:
+        except Exception as _e:
+            log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         # PERSONA-AUTOHEAL（v5.54）：每次成功保存"有名字"的人格，同步留一份 lastgood。
         # 这样无论哪条路径把人格写空，load_persona 都能自动回滚——不再依赖人工恢复。
@@ -545,7 +549,8 @@ def save_persona(p: dict) -> None:
             if str(((p.get("identity") or {}).get("名字") or "")).strip():
                 _validate_persona_struct(p, "persona.lastgood.json")
                 atomic_json(HOME / "persona.lastgood.json", p)
-        except Exception:
+        except Exception as _e:
+            log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 
@@ -757,7 +762,8 @@ def rollback_persona_snapshot(version: int) -> dict | None:
         try:
             save_persona_snapshot(load_persona(), action="pre_rollback", source="rollback",
                                   why=f"即将回滚到 v{version}")
-        except Exception:
+        except Exception as _e:
+            log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         save_persona(p)
     return p
@@ -851,7 +857,8 @@ def persona_brief(p: dict, mood: bool = True) -> str:
             elif _v > 0.3 and _ar < 0.5:
                 # 轻松态：casual 风格前置
                 _style.sort(key=lambda s: 0 if any(k in str(s) for k in _casual_kw) else 1)
-        except Exception:
+        except Exception as _e:
+            log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         lines.append("我说话的方式：" + "；".join(_style[:5]) + "。")
     if p.get("values"):
@@ -1132,7 +1139,8 @@ def _update_persona_inner(updates: dict, why: str, source: str,
                 ev["learned_likes"] = [x for x in ev["learned_likes"]
                                        if (x.get("text") if isinstance(x, dict) else x) != c]
                 log("evolved.arbitrate", f"likes:{c}", "dislikes（新证据优先）")
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     for item in updates.get("insights") or []:
         if item and item not in ev["insights"]:
@@ -1166,7 +1174,8 @@ def _split_list_value(value: str) -> list:
         parsed = json.loads(value)
         if isinstance(parsed, list):
             return [str(x).strip() for x in parsed if str(x).strip()]
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return [x.strip() for x in re.split(r"[、,，;；\n]+", value or "") if x.strip()]
 
@@ -1359,7 +1368,8 @@ def persona_snapshot(label: str = "") -> dict:
     atomic_json(path, {"ts": now_ts(), "label": label.strip() or "快照", "persona": p})
     try:
         _prune_snapshots()
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return {"path": str(path), "ts": now_ts(), "label": label.strip() or "快照",
             "note": "此快照走目录版（persona_snapshots/ 目录），不进 persona_snapshots.jsonl "
@@ -1413,7 +1423,8 @@ def persona_restore(name: str) -> dict:
     # 恢复前先给"当前状态"留一张自动快照（可随时反悔），并记一条历史，保证恢复动作可溯源
     try:
         persona_snapshot("restore前自动备份")
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 合并历史：快照里的历史 + 当前历史（去重、按时间排序），避免恢复后丢失之后的审计轨迹
     cur_hist = (load_persona().get("history") or [])
@@ -1658,7 +1669,8 @@ def monthly_drift_selfcheck(days: int = 30) -> dict:
                            f"（{len(diff)} 处变动，稳定度 {stability}）。"
                            f"关键变动：{_keys}")
                 log_event("persona", "漂移超 30 点，已写性格成长轨迹到 notes")
-            except Exception:
+            except Exception as _e:
+                log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     save_persona(p)
     audit_log("ai", "monthly_drift_selfcheck", "drift_selfcheck",
@@ -2035,7 +2047,8 @@ def mind_weigh(topic: str, benefit: float = 5, cost: float = 5,
         elif _v >= 0.4 and depth == "skim" and net > -2.0:
             depth = "normal"
             notes.append(f"当前心情愉悦（{_m.get('label')}），愿意多看一眼。")
-    except Exception:
+    except Exception as _e:
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     return {

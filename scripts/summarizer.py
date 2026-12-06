@@ -287,7 +287,8 @@ def openai_chat(prompt: str, cfg: dict, timeout: float | None = None) -> str | N
             import failures
             failures.record("summary.model", f"{type(exc).__name__}: {exc}",
                             ctx={"base_url": base, "model": model})
-        except Exception:
+        except Exception as _e:
+            log_event("summarizer", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return None
 
