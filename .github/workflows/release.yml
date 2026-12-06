@@ -51,11 +51,12 @@ jobs:
 
       - name: 运行核心测试（发布门禁）
         run: |
-          python scripts/run_tests.py core || true
-          # 跑轻量核心套件；全量在 CI 环境较慢，核心失败必须阻断
-          python -m pytest tests/test_ls033_manifest_failclosed.py \
-                            tests/test_ls130_132_update_gate.py \
-                            -q 2>/dev/null || python tests/test_ls033_manifest_failclosed.py
+          set -e
+          echo "=== 门禁 1/2：LS-033 manifest failclosed ==="
+          python tests/test_ls033_manifest_failclosed.py || { echo "::error::LS-033 门禁失败"; exit 1; }
+          echo "=== 门禁 2/2：LS-130/132 update gate ==="
+          python tests/test_ls130_132_update_gate.py || { echo "::error::LS-130/132 门禁失败"; exit 1; }
+          echo "发布门禁全部通过"
 
       - name: 从 CHANGELOG 抽取本版本小节
         run: |
