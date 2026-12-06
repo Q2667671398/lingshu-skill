@@ -178,6 +178,10 @@ def overview(light: bool = False) -> dict:
             "stage": _stage,
             "stats": st,
             "mind": _safe("mind", brain.mind_state, {}),
+            # LS2-UI（v5.93）：light 轮询附 traits 基准值——概览页「内驱实时 · 基准」
+            # 副注在 30s 轮询时也有数据来源（此前 light 模式 personas 缺 traits，
+            # 基准副注轮询时显示为空）。
+            "persona": {"traits": _safe("traits", lambda: (brain.load_persona().get("traits") or {}), {})},
             "mood": _safe("mood", brain.mood_now, {}),
             "water": _safe("water", brain._water_level, None),
             "health_score": _safe("health_score", _health_score, 100),
