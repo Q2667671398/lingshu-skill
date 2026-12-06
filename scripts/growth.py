@@ -738,13 +738,19 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
         if append_same_day and kind == "journal":
             for old in rows:
                 if old.get("type") == kind and old.get("date") == today and old.get("title") == title:
-                    old["body"] = (old.get("body", "") + "\n\n" + body).strip()
+                    # DIARY-EVOLVE（v5.97）：更新当天的日记。如果最新重编的篇幅更丰富（涵盖了全天后续发生的大事），
+                    # 用最新重编的正文直接替换，而不是简单地在末尾重复追加一段开场白与结尾！
+                    old_body = old.get("body", "")
+                    if len(body) >= len(old_body) or "关键节点包括" in body:
+                        old["body"] = body.strip()
+                    else:
+                        old["body"] = (old_body + "\n\n" + body).strip()
                     old["updated"] = brain.now_ts()
                     old["mood"] = mood or old.get("mood", "")
                     old["tags"] = _dedupe((old.get("tags") or []) + list(tags or []))
                     old["memory_ids"] = _dedupe((old.get("memory_ids") or []) + list(memory_ids or []))
                     save_notes(rows)
-                    return old, "appended"
+                    return old, "updated"
 
         now = brain.now_ts()
         rec = {

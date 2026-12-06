@@ -1601,38 +1601,64 @@ def _parse_feel_specs(specs: list) -> tuple:
 
 
 def _diary_topic_summary(mems: list) -> str:
-    """把今天的记忆归纳成**一句人话**（不引用原文）。
-
-    人写日记会概括"今天在忙什么、什么感觉"，不会逐条抄。
-    这里按记忆的 kind/tag 分布给出概括，避免把用户原话搬进日记。
-    """
+    """把今天的记忆归纳成有骨有肉的回顾：不仅归纳分类，更提取【做完的重要大事与攻坚成果】。
+    DIARY-EVOLVE（v5.97）：解决日记'只记开头、后面没记就写完了'的问题。"""
     from collections import Counter
     if not mems:
         return ""
     _kinds = Counter(str(m.get("kind") or "") for m in mems)
     _tags = Counter()
+    
+    # 提取今天完成的重要事情（高重要度 fact/insight/milestone 或带核心产出的条目）
+    milestones = []
     for m in mems:
+        txt = str(m.get("text") or "").strip()
+        # 排除纯系统回显或噪音
+        if txt.startswith("user：") and len(txt) < 30:
+            continue
+        imp = _num(m.get("importance"), 0.5)
+        # 抓取高价值完成事项（带【】标记、重要度>=0.8、或者含完成/修复/上线/发布/突破等标志）
+        is_major = (imp >= 0.8 or 
+                    any(k in txt for k in ("【", "发布", "上线", "完成", "修复", "闭环", "根治", "实现", "解决")))
+        if is_major and not txt.startswith("最近关于「"):
+            clean_t = re.sub(r"^(?:user|assistant|system)\s*[：:]\s*", "", txt)
+            # 提取主题骨架
+            if "【" in clean_t and "】" in clean_t:
+                topic = clean_t[clean_t.find("【")+1 : clean_t.find("】")].strip()
+                if topic and topic not in milestones:
+                    milestones.append(topic)
+            else:
+                gist = heuristic_gist(clean_t, 36)
+                if gist and gist not in milestones:
+                    milestones.append(gist)
+
         for tg in (m.get("tags") or [])[:3]:
             tg = str(tg).strip()
             if tg and not tg.startswith(("封存", "即记", "会话")):
                 _tags[tg] += 1
+                
     _n = len(mems)
     _main = _kinds.most_common(1)[0][0] if _kinds else ""
     _kind_phrase = {
-        "episode": "对话和琐事",
+        "episode": "对话和攻坚",
         "insight": "想通的一些事",
-        "fact": "记下的具体信息",
+        "fact": "做完的关键事情与结论",
         "preference": "你的偏好和习惯",
         "habit": "慢慢形成的习惯",
-        "mistake": "踩过的坑",
-        "emotion": "情绪起伏",
-    }.get(_main, "零碎的事")
-    _out = f"今天主要在忙{_kind_phrase}，攒了 {_n} 来件。"
-    _top = [t for t, c in _tags.most_common(2) if len(t) <= 8]
+        "mistake": "排查出的暗坑",
+        "emotion": "心绪起伏",
+    }.get(_main, "做完的事情")
+    
+    parts = [f"今天主要在忙{_kind_phrase}，前后一共沉淀了 {_n} 件事。"]
+    if milestones:
+        # 摘录今天干完的最重要的 3~5 件大事
+        top_m = milestones[:5]
+        parts.append(f"其中做成、理顺的关键节点包括：{'；'.join(top_m)}。")
+    _top = [t for t, c in _tags.most_common(3) if len(t) <= 10]
     if _top:
-        _out += f"绕不开的还是「{'」「'.join(_top)}」这些。"
-    _out += "回头看，好像也没做什么惊天动地的事，但一件一件都不是白干的。"
-    return _out
+        parts.append(f"绕不开的核心重心还是落在「{'」「'.join(_top)}」上面。")
+    parts.append("一件一件都扎实落了地，不是白忙活。")
+    return "\n".join(parts)
 
 
 def _diary_worthy(mems: list) -> list:
@@ -1709,12 +1735,25 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
             except Exception as e:   # 单条坏情绪不该拖垮整次例行
                 bad_specs.append(f"{name}: {e}")
 
-    if st.get("last_date") == today and not force and not dry_run:
-        return {"skipped": True, "reason": "今天已经例行过了（daily --force 可重跑）",
-                "feelings_added": len(feel_added), "feelings_bad": bad_specs}
-
     floor = now_ts() - 1 * DAY
     mems = [m for m in load_all() if _num(m.get("created"), 0) >= floor]
+
+    # DIARY-EVOLVE（v5.97）：解除单日死锁！
+    # 之前早上跑了一次就把 today 死锁，导致下午晚上做完的大事全被漏掉。
+    # 规则：若今天跑过，但记忆数增加了 >=2 条、或者显式 force、或者距上次运行超过 2 小时且有新记忆，
+    # 自动重编并更新今日日记（append_same_day 会覆盖/深化同一篇日记），让日记随着一天做事真正丰富起来！
+    _prev_mems_count = int(st.get("mems_count") or 0)
+    _time_since_last = now_ts() - int(_num(st.get("last_run"), 0))
+    _has_new_activity = (len(mems) > _prev_mems_count)
+    if st.get("last_date") == today and not force and not dry_run:
+        if not _has_new_activity:
+            return {"skipped": True, "reason": "今天日记已是最新的（无新增记忆），无需重复更新",
+                    "feelings_added": len(feel_added), "feelings_bad": bad_specs}
+        if (len(mems) - _prev_mems_count < 2) and _time_since_last < 3600:
+            return {"skipped": True, "reason": "新增事情尚少且距上次更新不足1小时，暂不频繁重写",
+                    "feelings_added": len(feel_added), "feelings_bad": bad_specs}
+        # 否则放行重编，更新当日日记！
+
     arc = emotion_arc(1)
     ra = rationality()
 
@@ -1744,17 +1783,12 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     if _opening:
         body.append("".join(_opening))
 
-    # ② 今天做了什么：写**消化后的回顾**，不是摘抄用户原话
-    # DIARY-PROSE-v2（v5.55）：上一版直接把记忆正文（含"user：…"原话截断）拼进去，
-    # 读起来是聊天记录不是日记。人写日记会自己概括「今天在忙什么」，
-    # 所以这里只做主题归纳 + 一句感受，绝不引用原文。
+    # ② 今天做了什么：写**消化后的回顾**，不仅写情绪与对话，更把今天完成的核心大事与成果记录在册！
+    # 破除"黑名单把重要攻坚成果全部误杀"的弊病：从全天原始记忆 mems 中直接提炼里程碑，与生活对话 _worthy 并流
     _worthy = _diary_worthy(mems)
-    if _worthy:
-        _topic = _diary_topic_summary(_worthy)
-        if _topic:
-            body.append(_topic)
-    elif mems:
-        body.append("今天手头的事大多是技术和琐碎，我就不往日记里搬了——它们已经在记忆里待着。")
+    _topic = _diary_topic_summary(mems)
+    if _topic:
+        body.append(_topic)
 
     # ③ 心里怎么起伏：峰终定律，写感受不写指标
     pk = arc.get("peak") or {}
@@ -1891,6 +1925,7 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
                                   append_same_day=not force)
     st["last_run"] = now_ts()
     st["last_date"] = today
+    st["mems_count"] = len(mems)
     st["note_id"] = note.get("id")
     _save_daily_state(st)
     # ---- v3.02 #5：每日追加 metrics.jsonl（趋势数据源，面板可画曲线）

@@ -1495,4 +1495,11 @@ def apply_dream(result: dict) -> dict:
         log_event("dream", f"做梦后自认识沉淀失败（不影响梦）：{exc}", level="warn")
         applied["self_model"] = {"ok": False, "error": str(exc)}
     clear_dream_draft()  # 应用成功后，网页里编辑过的那份草稿也一并清掉
+    # DIARY-EVOLVE（v5.97）：做梦应用完成后（一次阶段性事情做完 / 睡前沉淀），自动触发一次日记重编更新！
+    # 把这场梦里沉淀的大事与新进展正式纳入今日日记，绝不再只记早晨开头。
+    try:
+        import cli as _cli
+        _cli.daily(force=True)
+    except Exception:
+        pass
     return applied
