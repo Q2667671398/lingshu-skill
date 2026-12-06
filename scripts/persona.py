@@ -348,9 +348,16 @@ def compile_persona() -> dict:
         if _lg_exists and _empty_incoming:
             _good = _slurp_json(HOME / "persona.lastgood.json")
             if isinstance(_good, dict) and str(((_good.get("identity") or {}).get("名字") or "")).strip():
-                log_event("persona",
-                          f"compile_persona 死保险拦截空态写盘（pid={os.getpid()}），已返回 lastgood 快照",
-                          level="warn")
+                # LS2-HEAL: 不仅内存返回 lastgood，同时自动写回盘恢复 persona.json，终结死循环！
+                try:
+                    atomic_json(HOME / "persona.json", _good)
+                    log_event("persona",
+                              f"compile_persona 拦截空态并已自愈写回 persona.json（pid={os.getpid()}）",
+                              level="info")
+                except Exception as _w_err:
+                    log_event("persona",
+                              f"compile_persona 死保险拦截空态写盘（pid={os.getpid()}），写回失败：{_w_err}",
+                              level="warn")
                 return _good
         if _disk_sub and not _incoming_named and not (p.get("traits") or {}):
             log_event("persona",
