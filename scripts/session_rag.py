@@ -66,9 +66,8 @@ def vacuum_db(path=None) -> dict:
     if not p.is_file():
         return {"ok": True, "vacuumed": False, "reason": "库不存在"}
     try:
-        conn = sqlite3.connect(str(p))
-        conn.execute("PRAGMA increment_vacuum(256)")
-        conn.close()
+        with sqlite3.connect(str(p)) as conn:
+            conn.execute("PRAGMA incremental_vacuum(256)")
         return {"ok": True, "vacuumed": True, "size": p.stat().st_size}
     except Exception as exc:
         return {"ok": False, "vacuumed": False, "error": str(exc)}

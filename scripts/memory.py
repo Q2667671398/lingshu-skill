@@ -712,7 +712,7 @@ def fix_dead_links() -> dict:
                         m.pop("conflict_flag", None)   # 双方都没了，冲突标记自然解除
                     fixed = True
             if m.get("superseded_by") and m["superseded_by"] not in all_ids:
-                m.pop("superseded_by")
+                m.pop("superseded_by", None)
                 removed += 1
                 fixed = True
             if fixed:

@@ -740,8 +740,14 @@ def audit_log(actor: str, action: str, target: str, detail: str = "") -> None:
                 with _locked(f):
                     lines = [x for x in f.read_text(encoding="utf-8-sig").splitlines() if x.strip()]
                     if len(lines) > 5000:
-                        keep = [json.loads(x) for x in lines[-4000:]]
-                        write_jsonl(f, keep)
+                        keep = []
+                        for x in lines[-4000:]:
+                            try:
+                                keep.append(json.loads(x))
+                            except Exception:
+                                pass
+                        if keep:
+                            write_jsonl(f, keep)
         except Exception:
             pass  # 裁剪失败不影响本次记录
         _append_jsonl(f, {"ts": now_ts(), "actor": actor, "action": action,
