@@ -62,7 +62,8 @@ def _open_browser(url: str, timeout: float = 3.0) -> None:
     def _go():
         try:
             webbrowser.open(url)
-        except Exception:
+        except Exception as _e:
+            log_event("panel_launcher", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
         finally:
             done.set()

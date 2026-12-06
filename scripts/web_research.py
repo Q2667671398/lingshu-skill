@@ -98,7 +98,8 @@ def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
                     import base64
                     pad = "=" * (-len(u) % 4)
                     url = base64.urlsafe_b64decode(u + pad).decode("utf-8", "replace")
-                except Exception:
+                except Exception as _e:
+                    log_event("web_research", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                     pass
         seen.add(url)
         out.append({"title": title, "url": url})

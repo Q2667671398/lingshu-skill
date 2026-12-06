@@ -72,7 +72,8 @@ def export_exchange(out_path: str | None = None, include_dust: bool = True,
     if include_affection:
         try:
             payload["affection"] = _emo.affection_state()
-        except Exception:
+        except Exception as _e:
+            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
 
     out = Path(out_path) if out_path else HOME / f"memexchange-{time.strftime('%Y%m%d-%H%M%S')}.json"

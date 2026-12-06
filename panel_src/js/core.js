@@ -297,11 +297,11 @@ function renderOverview(){
     const sa = ov.saturation || {};
     if (sa.alert_count > 0) {
       mEl.style.color = "var(--red)";
-      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${_cur ?? "?"}/${_rea ?? "?"})${_suffix.length ? ` <span style="font-weight:normal">${_suffix.join(" · ")}</span>` : ""}`;
+      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${esc(String(_cur ?? "?"))}/${esc(String(_rea ?? "?"))})${_suffix.length ? ` <span style="font-weight:normal">${esc(_suffix.join(" · "))}</span>` : ""}`;
       mEl.title = "饱和点：" + sa.alerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
     } else {
       mEl.style.color = "";
-      mEl.innerHTML = `好奇心 ${_cur ?? "—"} / 理智 ${_rea ?? "—"}${_suffix.length ? `<span class="sub">（内驱实时 · ${_suffix.join(" · ")}）</span>` : ""}`;
+      mEl.innerHTML = `好奇心 ${esc(String(_cur ?? "—"))} / 理智 ${esc(String(_rea ?? "—"))}${_suffix.length ? `<span class="sub">（内驱实时 · ${esc(_suffix.join(" · "))}）</span>` : ""}`;
     }
   }
 

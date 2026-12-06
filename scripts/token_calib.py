@@ -42,7 +42,8 @@ def load_samples(limit: int = MAX_SAMPLES) -> list:
                 continue
             try:
                 o = json.loads(line)
-            except Exception:
+            except Exception as _e:
+                log_event("token_calib", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                 continue
             if isinstance(o, dict) and o.get("chars", 0) > 0 and o.get("tokens", 0) > 0:
                 out.append({"chars": float(o["chars"]), "tokens": float(o["tokens"]),

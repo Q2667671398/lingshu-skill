@@ -161,7 +161,8 @@ def _ensure_utf8_stdout() -> None:
                 setattr(sys, _name,
                         io.TextIOWrapper(_buf, encoding="utf-8", errors="replace",
                                          line_buffering=True))
-        except Exception:
+        except Exception as _e:
+            log_event("make_icon", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
 
 

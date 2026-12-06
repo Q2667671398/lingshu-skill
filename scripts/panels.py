@@ -534,9 +534,10 @@ def open_folder(which: str) -> str:
         if hasattr(os, "startfile"):
             os.startfile(str(d))  # noqa: S606  Windows 专属，路径来自本机数据目录
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(d)])
+            # LS3-IO（v5.101）：目录打开器补 15s 上限，防句柄挂起常驻
+            subprocess.Popen(["open", str(d)], timeout=15)
         else:
-            subprocess.Popen(["xdg-open", str(d)])
+            subprocess.Popen(["xdg-open", str(d)], timeout=15)
     except Exception:
         pass  # 打不开不报错：路径已在响应里，用户可手动前往
     return str(d)

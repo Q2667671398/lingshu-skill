@@ -1248,7 +1248,8 @@ def _spawn_background_ingest(cfg: dict | None = None) -> bool:
         kwargs["start_new_session"] = True
     try:
         # LS2-146（v5.92）：后台摄取子进程是 detach 常驻（自带 8MB 上限与幂等），
-        # 发射后不管，无 timeout 语义。
+        # 发射后不管，无 timeout 语义。LS3-IO（v5.101）：审计确认此项豁免——
+        # detach 常驻进程若设 timeout 反而会误杀合法长任务。
         subprocess.Popen(cmd, **kwargs)
         return True
     except Exception as exc:  # noqa: BLE001

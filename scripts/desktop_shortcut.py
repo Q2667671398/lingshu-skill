@@ -50,7 +50,8 @@ def _desktop_dir() -> Path:
                 p = Path(os.path.expandvars(val))
                 if p.is_dir():
                     return p
-    except Exception:
+    except Exception as _e:
+        log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     for name in ("Desktop", "桌面"):
         p = Path.home() / name

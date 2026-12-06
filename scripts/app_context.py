@@ -54,7 +54,8 @@ def _load_json(path: Path):
     try:
         if path.is_file():
             return json.loads(path.read_text(encoding="utf-8", errors="replace") or "null")
-    except Exception:
+    except Exception as _e:
+        log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     return None
 

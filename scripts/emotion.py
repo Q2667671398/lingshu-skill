@@ -974,7 +974,8 @@ def mood_brief() -> str:
                 st = {}
                 try:
                     st = json.loads(path.read_text(encoding="utf-8-sig"))
-                except Exception:
+                except Exception as _e:
+                    log_event("emotion", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                     pass
                 today = fmt_date(now_ts())
                 if st.get("date") != today:

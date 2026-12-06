@@ -221,7 +221,8 @@ def main(argv: list[str]) -> int:
             _last_failed_file.write_text(json.dumps(
                 {"ts": time.time(), "failed": [n for n, _ in failed]},
                 ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
+        except Exception as _e:
+            log_event("run_tests", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
         return 1
     # 全部通过：清掉失败记录
