@@ -393,9 +393,30 @@ function renderOverview(){
   if ($("chk-alerts")) renderChkAlerts(ov.emotion_alerts || []);
 
   const traits = p.traits || {};
+  // UI-SYNC: 概览卡片性格进度条对齐动态内驱值（当存在内驱实时演化时，显示内驱值；并保留初识基线提示）
   $("p-traits").innerHTML = Object.keys(traits).length
-    ? Object.entries(traits).map(([k, v]) => `<div class="trait" title="${esc((v && typeof v === "object" && v.why) || "")}"><span>${esc(k)}</span><div class="bar"><i style="width:${tval(v)}%"></i></div><b>${tval(v)}</b></div>`).join("")
-    : `<div class="sub">还没有性格设定：等初识，或由它自己决定。</div>`;
+    ? Object.entries(traits).map(([k, v]) => {
+        let val = tval(v);
+        let note = "";
+        if (k === "好奇" && Number.isFinite(Number(mi.curiosity))) {
+          const curVal = Number(mi.curiosity);
+          if (curVal !== val) {
+            note = ` title="初识基准: ${val}，随经历演化实时值: ${curVal}"`;
+            val = curVal;
+          }
+        } else if (k === "理智" && Number.isFinite(Number(mi.reason))) {
+          const reaVal = Number(mi.reason);
+          if (reaVal !== val) {
+            note = ` title="初识基准: ${val}，随经历演化实时值: ${reaVal}"`;
+            val = reaVal;
+          }
+        }
+        if (!note && v && typeof v === "object" && v.why) {
+          note = ` title="${esc(v.why)}"`;
+        }
+        return `<div class="trait"${note}><span>${esc(k)}</span><div class="bar"><i style="width:${val}%"></i></div><b>${val}</b></div>`;
+      }).join("")
+    : `<div class="sub">还没有性格设定��等初识，或由它自己决定。</div>`;
 
   const evo = p.evolved || {};
   const likesAll = [...new Set([...(p.likes || []), ...(evo.learned_likes || [])].map(chipText))];
