@@ -278,17 +278,30 @@ function renderOverview(){
   const mi = ov.mind || {};
   const mEl = $("p-mind-cur");
   if (mEl) {
-    mEl.textContent = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
-    mEl.title = "数值由经历自然演化：理智决定深度，好奇心决定广度";
+    // UI-CLEAR（v5.93）：内驱值与性格基准并列展示、语义分开标——
+    // 用户看到的"好奇心 91 / 理智 82"是内驱演化值，而人格页"性格"是初识基准(80/70)，
+    // 两组数字并存曾被误读为"显示不对"。现在主行带基准副注，一眼分清。
+    const _cur = Number.isFinite(Number(mi.curiosity)) ? Number(mi.curiosity) : null;
+    const _rea = Number.isFinite(Number(mi.reason)) ? Number(mi.reason) : null;
+    const _base = (ov.persona && (ov.persona.traits || {})) || {};
+    const _bCur = _base["好奇"] != null ? Number(_base["好奇"] ?? (typeof _base["好奇"] === "object" ? _base["好奇"].value : NaN)) : null;
+    const _bRea = _base["理智"] != null ? Number(_base["理智"] ?? (typeof _base["理智"] === "object" ? _base["理智"].value : NaN)) : null;
+    const _suffix = [];
+    if (Number.isFinite(_bCur) || Number.isFinite(_bRea)) {
+      _suffix.push(`基准 ${Number.isFinite(_bCur) && Number.isFinite(_bRea) ? `${_bCur}/${_bRea}` : (Number.isFinite(_bCur) ? `好奇${_bCur}` : `理智${_bRea}`)}`);
+    }
+    mEl.textContent = `好奇心 ${_cur ?? "—"} / 理智 ${_rea ?? "—"}`
+      + (_suffix.length ? `（内驱实时值${_suffix.length ? " · " + _suffix.join(" · ") : ""}）` : "");
+    mEl.title = "内驱值=(随经历自然演化的实时值)；基准=初识时定下的性格底色（人格页可改）。理智决定深度，好奇心决定广度。";
     // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
     const sa = ov.saturation || {};
     if (sa.alert_count > 0) {
       mEl.style.color = "var(--red)";
-      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${mi.curiosity || 0}/${mi.reason || 0})`;
+      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${_cur ?? "?"}/${_rea ?? "?"})${_suffix.length ? ` <span style="font-weight:normal">${_suffix.join(" · ")}</span>` : ""}`;
       mEl.title = "饱和点：" + sa.alerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
     } else {
       mEl.style.color = "";
-      mEl.innerHTML = `好奇心 ${mi.curiosity || 0} / 理智 ${mi.reason || 0}`;
+      mEl.innerHTML = `好奇心 ${_cur ?? "—"} / 理智 ${_rea ?? "—"}${_suffix.length ? `<span class="sub">（内驱实时 · ${_suffix.join(" · ")}）</span>` : ""}`;
     }
   }
 
@@ -296,16 +309,18 @@ function renderOverview(){
   // UI-DEDUP（v5.50）：p-mind-cur 已展示"好奇心 X / 理智 Y"（drives 静态基数），
   // 这行只展示【情绪压制】这个动态增量，不再重复显示基数数值——避免用户看到
   // "理智 67.7 / 基数 70"与上一行"理智 70"两个数字不知道该信哪个。
+  // UI-CLEAR（v5.93）：这行语义改为"实际理智=内驱理智被情绪压制后的值"，
+  // 与上一行的实时/基准并列阅读即自洽：82(内驱) → 78.7(实际)。
   const ra = ov.rationality || {};
   const rEl = $("p-reason");
   if (rEl) {
     const storm = ra.storm;
     const eff = Number(ra.effective), sup = Number(ra.suppress);
     if (sup > 0) {
-      rEl.innerHTML = `当前理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>` +
-        (sup ? ` · 被情绪压住 ${sup}%` : "") +
+      rEl.innerHTML = `实际理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>` +
+        (sup ? ` · 被情绪压住 ${sup}%（内驱基准 ${Number.isFinite(Number(ra.base)) ? Number(ra.base) : "—"}）` : "") +
         (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
-      rEl.title = "理智基数见上方「好奇心/理智」行；此处显示情绪对判断的实时压制（杏仁核劫持，上限 50%）";
+      rEl.title = "实际理智=(内驱理智被情绪压后的值)——杏仁核劫持，压制上限 50%。与上一行「内驱/基准」对照阅读。";
     } else {
       // 无压制时这行没有信息量，收起（避免与 p-mind-cur 重复）
       rEl.innerHTML = storm ? `<b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "";
