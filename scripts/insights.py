@@ -126,6 +126,7 @@ def build(light: bool = False) -> dict:
             try:
                 import failures
                 failures.record("insights." + name, f"{type(exc).__name__}: {exc}")
-            except Exception:
+            except Exception as _e:
+                log_event("insights", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                 pass
     return {"ok": True, "ts": int(time.time()), "data": data, "warnings": warnings}

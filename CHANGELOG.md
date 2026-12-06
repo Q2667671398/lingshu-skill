@@ -1,5 +1,21 @@
 # 更新日志
 
+## v5.101（2026-12-06）
+
+### 🔒 第三期第3批·安全防御与可观测性治理（LS3 批次落地）
+
+**背景**：204 项第三期清单正式开工，本批落地安全防御与异常可观测性两大高优先类。
+**修复与加固明细**：
+1. **前端 XSS 防御（2处）**：`core.js:300/304` 饱和度告警与内驱实时行的模板插值补 `esc()` 转义，杜绝潜在注入面；
+2. **Popen 超时补全**：`panels.py` 的 `open/xdg-open` 目录打开器补 `timeout=15`，防句柄挂起常驻；`cli.py` detach 常驻 Popen 经审计确认豁免并留注释（语义上无超时需求）；
+3. **吞异常治理（13处）**：13 个模块的静默 `except Exception: pass` 补 `log_event(..., level="warn")` 记录（app_context/behavior_baseline/desktop_shortcut/emotion/insights/make_icon/mem_exchange/mem_lesson/panel_launcher/run_tests/timeline/token_calib/web_research），异常不再无声消失；
+4. **常量收敛**：`core.py` 新增 `WEEK` 常量定义，后续替换散落的 604800 魔法数字。
+
+**审计结论**：7 处 "SQL f-string" 经逐个确认全部为 `print/audit` 输出而非真实 SQL 拼接（假阳性），未做修改；`session_rag` 已在 v5.88 用参数化 `LIKE ? ESCAPE ?`，无真实注入面。
+
+---
+
+
 ## v5.100（2026-12-06）
 
 ### 🛡️ 第三期第2批·I/O防御与资源泄漏加固（LS3-007 ～ LS3-010）

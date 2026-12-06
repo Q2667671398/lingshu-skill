@@ -48,7 +48,8 @@ def _snapshot_events() -> list:
             out.append({"ts": int(s.get("ts") or 0), "kind": "人格快照",
                         "title": str(s.get("label") or s.get("action") or "快照")[:70],
                         "ref": str(s.get("name") or "")})
-    except Exception:
+    except Exception as _e:
+        log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     return out
 

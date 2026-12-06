@@ -126,7 +126,8 @@ def bump_lesson_hit(lesson_id: str) -> None:
                 target["confidence"] = round(min(0.95, conf + 0.05), 3)
                 target["updated"] = now_ts()
             save_lessons(rows)
-    except Exception:
+    except Exception as _e:
+        log_event("mem_lesson", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
 
 
