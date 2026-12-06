@@ -837,14 +837,24 @@ function renderEvolved(p){
     // UI-DEDUP（v5.50）：traits 与 drives 是同一概念两个来源，同名维度只保留一个。
     // RADAR-ENRICH（v5.52）：用户反馈"雷达图显示太少"——把六欲（求知/表达/连接/成就/安全/掌控）
     // 也纳入，形成 10 维人格全景图；轴太多时用 11 维上限截断防糊成一团。
+    // UI-CLEAR（v5.95）：雷达图好奇/理智统一用【内驱实时值】（drives），与上方
+    // 文字行「好奇心 91 / 理智 82」同口径——此前雷达用 traits 基准（80/70）、
+    // 文字行用 drives（91/82），两个数字对不上被用户当成显示 bug。
+    // traits 有名无内驱时才用 traits 值兜底。
     const dims = [];
     const traitNames = Object.keys(traits);
-    Object.entries(traits).slice(0, 2).forEach(([k, v]) => {
-      dims.push({ name: k, val: tval(v) });
-    });
-    const hasTrait = (re) => traitNames.some((k) => re.test(k));
-    if (!hasTrait(/好奇/)) dims.push({ name: "好奇心", val: mi.curiosity ?? 50 });
-    if (!hasTrait(/理智/)) dims.push({ name: "理智", val: mi.reason ?? 50 });
+    const _hasDriveCur = Number.isFinite(Number(mi.curiosity));
+    const _hasDriveRea = Number.isFinite(Number(mi.reason));
+    if (_hasDriveCur) dims.push({ name: "好奇心", val: Number(mi.curiosity), hint: "内驱实时" });
+    else {
+      const _tc = Object.entries(traits).find(([k]) => /好奇/.test(k));
+      if (_tc) dims.push({ name: _tc[0], val: tval(_tc[1]) });
+    }
+    if (_hasDriveRea) dims.push({ name: "理智", val: Number(mi.reason), hint: "内驱实时" });
+    else {
+      const _tr = Object.entries(traits).find(([k]) => /理智/.test(k));
+      if (_tr) dims.push({ name: _tr[0], val: tval(_tr[1]) });
+    }
     // 六欲：只取有数值的，短名上轴（求知/表达/连接/成就/安全/掌控）
     const dsr = (S.ov && S.ov.desires) || {};
     Object.entries(dsr).forEach(([k, v]) => {
