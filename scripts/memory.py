@@ -1711,6 +1711,13 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
     if not text:
         raise ValueError("记忆内容为空")
     text = redact(text)  # v3.02 #1：记忆写入统一脱敏，密钥不进 hippocampus/cortex
+    # LS2-152（v5.93）：乱码拦截——PowerShell/stderr 的 GBK 输出被 UTF-8 解码后
+    # 是不可读的置换字符，落库后既污染召回又随做梦合并扩散（实测 2 条全程乱码）。
+    # 整段过半乱码直接拒收；中等比例先清洗折叠再入库。
+    if _is_mojibake_noise(text):
+        raise ValueError("记忆内容基本全是乱码（GBK/UTF-8 解码错位），已拒收："
+                         "请检查写入方的控制台编码（PYTHONIOENCODING=utf-8）。")
+    text = sanitize_mojibake(text)
     # 单条记忆原文上限（config.remember_max_chars，默认 1200）：超长截断保主干，
     # 只影响写入上限，不改变近重复合并等逻辑。
     _rmax = _cfg_num(load_config(), "remember_max_chars", 1200, int)
@@ -4247,6 +4254,71 @@ def _is_dream_aggregate(text: str) -> bool:
     return bool(_AGG_RE.match(str(text or "").lstrip()))
 
 
+# ---------------------------------------------------------------- 乱码检测与清洗（LS2-152）
+# 来源：PowerShell/stderr 工具输出被 capture 进记忆时，中文是 GBK 字节被 UTF-8
+# 解码后的置换乱码（U+FFFD）或私用区字符（U+E000-F8FF）。这类记忆既污染召回
+# 又在注入里占预算（实测 2 条 373 字节全是乱码）。做梦合并不改写原文，所以
+# 乱码一路合并下去——必须在**写入入口**拦截。
+_MOJIBAKE_RE = re.compile(
+    r"[\uFFFD\uE000-\uF8FF"        # 替换符 + 私用区
+    r"\u0400-\u04FF"                # GBK 误码高频落点：西里尔扩展（Ѵ ȫ ҵ է）
+    r"\uA000-\uA4CF"                # 彝文区（GBK 尾字节误码）
+    r"\u0500-\u052F]")              # 西里尔补充
+_GBK_SENTINEL = re.compile(
+    r"(?:[\uFFFD\uE000-\uF8FF]\s*){3,}"          # 连续 3+ 个置换/私用区字符
+    r"|\ufffd.*\ufffd.*\ufffd"                    # 分散出现但 ≥3 个
+)
+# LS2-152 增强：GBK 双字节被 UTF-8 解码后的典型落点还有西里尔扩展/彝文区合法字符
+#（如 Ѵ ȫ ҵ）——它们不是 FFFD 而是"合法但不可能出现在中文语境"的字符，
+# 高密度出现即判乱码（实测 autotag 输出 70 个这类字符）。
+
+
+def mojibake_ratio(text: str) -> float:
+    """乱码字符占**非 ASCII 部分**的比例——纯 ASCII 前后缀（Output:/tag v5.83）
+    会稀释整段占比，乱码判定只看非 ASCII 字符内部的污染度。"""
+    s = str(text or "")
+    non_ascii = [c for c in s if ord(c) > 127]
+    if not non_ascii:
+        return 0.0
+    return len(_MOJIBAKE_RE.findall(s)) / len(non_ascii)
+
+
+def sanitize_mojibake(text: str, max_ratio: float = 0.25) -> str:
+    """清洗乱码段落：整段乱码比例超阈值时把连续乱码块替换为占位说明。
+
+    不是全删（可能前半是有效内容），而是把乱码块折叠成 `〔乱码省略N字〕`，
+    保住可读部分。比例 <10% 且总数 <3 个时不处理（个别字符不影响阅读）。
+    """
+    s = str(text or "")
+    if not s:
+        return s
+    ratio = mojibake_ratio(s)
+    bad_n = len(_MOJIBAKE_RE.findall(s))
+    if ratio < 0.10 and bad_n < 3:
+        return s   # 个别乱码字符不折腾
+    if ratio > max_ratio:
+        # 整段基本全乱码：只保留无乱码的行
+        lines = [ln for ln in s.splitlines()
+                 if ln.strip() and not _GBK_SENTINEL.search(ln) and mojibake_ratio(ln) < 0.3]
+        if lines:
+            return "\n".join(lines) + f"\n〔原输出含乱码已省略，坏行 {len(_MOJIBAKE_RE.findall(s))} 处〕"
+        return f"〔乱码输出已省略 {len(s)} 字（GBK/UTF-8 解码错位），无有效内容〕"
+    # 中等比例：折叠连续乱码块
+    def _collapse(m):
+        return f"〔乱码省略{len(m.group(0))}字〕"
+    return _GBK_SENTINEL.sub(_collapse, s)
+
+
+def _is_mojibake_noise(text: str) -> bool:
+    """整段基本是乱码 → 视为噪音，capture/remember 拒收（宁缺毋滥）。
+    LS2-152：阈值按**非 ASCII 内部占比** 0.25——stderr 工具输出的典型形态是
+    ASCII 框架（Output:/tag v5.83）+ 乱码中文，全段稀释比会低估污染。"""
+    s = str(text or "").strip()
+    if not s:
+        return True
+    return mojibake_ratio(s) > 0.25
+
+
 def _agg_like(rec: dict) -> bool:
     """记录（记忆/知识/笔记）是否本质是做梦聚合条目——标题或正文命中都算。"""
     if not isinstance(rec, dict):
@@ -4305,6 +4377,10 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
         raise ValueError("封存内容为空")
     # v3.02 #1：先脱敏再落盘——verbatim 归档与海马体两个去向都必须是脱敏后的文本
     payload = redact(payload)
+    # LS2-152（v5.93）：capture 同样拦截乱码——工具 stderr 的 GBK 乱码不许进库
+    payload = sanitize_mojibake(payload)
+    if _is_mojibake_noise(payload):
+        raise ValueError("封存内容基本全是乱码（GBK/UTF-8 解码错位），已拒收。")
     if READONLY:
         raise PermissionError("记忆库当前只读，无法封存。用 --home 指向可写目录。")
 
