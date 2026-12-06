@@ -2331,7 +2331,7 @@ def entity_profile(name: str, limit: int = 20) -> dict:
         "first_seen": first, "first_seen_text": fmt_time(first),
         "last_seen": last, "last_seen_text": fmt_time(last),
         "count": len(hits),
-        "importance_avg": round(sum(_imp_key_safe(m) for m in hits) / len(hits), 3),
+        "importance_avg": round(sum(_imp_key_safe(m) for m in hits) / max(1, len(hits)), 3) if hits else 0.0,
         "emotions": emotions,
         "timeline": timeline,
         "summary": summary or "（这些记忆没有可用正文）",
@@ -4610,13 +4610,13 @@ def prior_work(task: str, k: int = 6) -> dict:
     def _cov(text: str) -> float:
         if not q_terms or not text:
             return 0.0
-        return len(q_terms & terms(text)) / len(q_terms)
+        return len(q_terms & terms(text)) / max(1, len(q_terms))
 
     def _relevant(text: str) -> bool:
         if not q_terms or not text or _is_weak_text(text):
             return False
         hit = len(q_terms & terms(text))
-        return hit >= _HIT_MIN and (hit / len(q_terms)) >= _COV_MIN
+        return hit >= _HIT_MIN and (hit / max(1, len(q_terms))) >= _COV_MIN
 
     def _pass_text(text: str) -> bool:
         return bool(text) and not _is_weak_text(text)
@@ -7008,7 +7008,7 @@ def stats() -> dict:
         "dust": sum(1 for m in records if m.get("layer") == "dust"),
         "archive": len(load_archive()),
         "pinned": sum(1 for m in active if m.get("pinned")),
-        "avg_retention": round(sum(decays) / len(decays), 3),
+        "avg_retention": round(sum(decays) / max(1, len(decays)), 3) if decays else 0.0,
         "top_tags": sorted(tags.items(), key=lambda x: -x[1])[:10],
         "persona_name": p.get("identity", {}).get("名字", ""),
         # 旧实现读 persona.state.mood（通常没写过，永远是空）；心情是算出来的，不是存出来的

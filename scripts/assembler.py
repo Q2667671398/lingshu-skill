@@ -96,7 +96,7 @@ def plan(parts: dict, budget: int = 40000, *, ratios: dict | None = None,
                       if texts[n].strip() and caps.get(n)]
         if _empty_caps and _live_caps:
             _freed = sum(caps.pop(n) for n in _empty_caps)
-            _share = _freed // len(_live_caps)
+            _share = _freed // max(1, len(_live_caps))
             for n in _live_caps:
                 caps[n] += _share
             actions.append(f"空段 {_empty_caps} 配额 {_freed} tokens 已匀给其他段")

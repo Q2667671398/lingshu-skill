@@ -1107,7 +1107,7 @@ def emotion_arc(days: int = 7) -> dict:
         e = r.get("emotion") or "未知"
         by[e] = by.get(e, 0) + 1
     vals = [_num(r.get("valence"), 0) * _num(r.get("intensity"), 0.5) for r in rows]
-    avg = sum(vals) / len(vals)
+    avg = (sum(vals) / len(vals)) if vals else 0.0
     top = sorted(by.items(), key=lambda kv: kv[1], reverse=True)[:5]
     if avg >= 0.3:
         tone = "这段时间整体是向上的"

@@ -147,7 +147,10 @@ def actr_base_level(m: dict, now: int, d: float = 0.5) -> float:
 def jaccard(a: set, b: set) -> float:
     if not a or not b:
         return 0.0
-    return len(a & b) / len(a | b)
+    union_len = len(a | b)
+    if not union_len:
+        return 0.0
+    return len(a & b) / union_len
 
 
 def build_idf(docs: list) -> dict:
