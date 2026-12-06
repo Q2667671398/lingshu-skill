@@ -1001,7 +1001,7 @@ def _append_archive(new_rows: list) -> None:
         # 每条必须可 JSON 序列化且含 id，坏行隔离到 archive.corrupt.jsonl 不进主库。
         _bad_rows = []
         _clean_add = []
-        for m in add:
+        for m in new_rows:
             try:
                 json.dumps(m, ensure_ascii=False)
                 if not m.get("id"):
@@ -1087,7 +1087,8 @@ def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
             try:
                 audit_log("dream", "dust_archive", f"{len(cand)}条",
                           f"淡忘区超量自动归档（keep={keep}）")
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         return {"count": len(arch), "kept": len(dust) - len(cand), "keep": keep,
                 "dry_run": dry_run, "archived": arch}
@@ -1206,7 +1207,8 @@ def save_all(records: list) -> None:
             for target_p, bak_p in reversed(replaced_backups):
                 try:
                     _replace_retry(bak_p, target_p)
-                except Exception:
+                except Exception as _e:
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             for tmp, _ in staged:
                 try:
@@ -1238,7 +1240,8 @@ def save_all(records: list) -> None:
                 _meta.setdefault("schema_version", 1)
                 _meta["updated"] = now_ts()
                 atomic_json(_meta_p, _meta)
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         if _snap and _sn is not None:
             try:
@@ -1254,7 +1257,8 @@ def save_all(records: list) -> None:
                 try:
                     log_event("safety", f"写后校验本身出错（已跳过，数据未动）：{exc}",
                               level="warn")
-                except Exception:
+                except Exception as _e:
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
 
 
@@ -1492,7 +1496,8 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
             _hk = _dlv_w.attach_hooks(text, str(kind))
             if _hk:
                 rec["hooks"] = _hk
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # P5 #20 方案 A（v3.80）：用户亲口说的（source="user"）本就是事实——直接标
     # review=confirmed，让 auto_archive 能把它们沉淀进知识库。AI 产出（默认
@@ -1686,7 +1691,8 @@ def _wait_embeds(timeout: float = 3.0) -> None:
         deadline = time.time() + timeout
         while _EMBED_INFLIGHT and time.time() < deadline:
             time.sleep(0.05)
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 
@@ -2132,7 +2138,8 @@ def rebuild_embeddings(force: bool = False) -> dict:
         import fallback_embed
         _fb = fallback_embed.cfg()
         fb_dims = _fb["dims"] if _fb else None
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     if cfg:
         # 探针：embed_texts 在真服务不可达时会静默降级到 hash 兜底（256 维）。
@@ -2558,7 +2565,8 @@ def _expand_query_terms(query: str, q_terms: set) -> set:
                 for w in terms(k_title):
                     if len(w) >= 2:
                         expanded.add(w)
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return expanded
 
@@ -2786,7 +2794,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 _g = _slurp_json(_meta_p, {}).get("global_avgdl")
                 if _g and 10 < float(_g) < 100000:
                     _avgdl = float(_g)
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     except Exception:
         _avgdl = None
@@ -2859,7 +2868,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 _aff = len(_hit & _ptraits) / max(1, len(_ptraits))
                 if _aff:
                     score *= (1.0 + 0.15 * _aff)   # 最多 +15%，属"轻微偏好"，不抢相关性
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         # §2 do-later（ACT-R 基础激活）：让**频次**参与决策，但权重刻意很小——
         # 它的作用是"同样相关、同样新鲜时，想过 5 次的比想过 1 次的略靠前"，
@@ -2868,7 +2878,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             _act = actr_base_level(m, now)
             if _act:
                 score += min(0.08, 0.05 * _act)
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         # 首因：最早创建的那批（年龄接近最大）给一点额外权重
         age = now - _num(m.get("created"), now)
@@ -2917,7 +2928,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 # 高亲和态：加权共鸣记忆与带正面情绪的记忆
                 if m.get("emotion") or m.get("kind") in ("episode", "insight"):
                     score *= 1.10
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
         # —— 永久记忆：不再做"时间半衰"压分——
@@ -2972,7 +2984,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             if _fac != 1.0:
                 score *= _fac
                 _parts['delivery'] = _why
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         scored.append([m, score, _parts])
 
@@ -3179,7 +3192,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 _pool.remove(_best)
                 _picked.append(_best)
             result = _picked
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     # 错卦（v5.1）：标注"查询方向"与"记忆极性"的冲突。
@@ -3192,7 +3206,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 if _mp and _mp != _qp and isinstance(_p, dict):
                     _p["polarity"] = _mp
                     _p["polarity_conflict"] = True
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     if strengthen and not READONLY:
@@ -3384,7 +3399,8 @@ def trash_list(limit: int = 50) -> list:
                 continue
             try:
                 rows.append(json.loads(line))
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 continue
     except OSError:
         return rows
@@ -3464,7 +3480,8 @@ def trash_restore(memory_id: str) -> dict:
         if clean_links != rec.get("links"):
             rec["links"] = clean_links
             save_all([m for m in load_all() if m.get("id") != memory_id] + [rec])
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     audit_log("user", "trash_restore", memory_id, "从软删除台账恢复")
     return {"restored": True, "id": memory_id, "layer": rec["layer"]}
@@ -3583,7 +3600,8 @@ def _cut_assoc_links(memory_id: str) -> None:
                     if bak.exists():
                         try:
                             _replace_retry(bak, af)
-                        except Exception:
+                        except Exception as _e:
+                            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                             pass
                     raise _werr
                 finally:
@@ -3694,7 +3712,8 @@ def revive(memory_id: str, layer: str = "cortex") -> dict:
                 if _neighbors:
                     target["links"] = list(dict.fromkeys(
                         [x for x in (target.get("links") or []) if x] + _neighbors))
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         save_all(records)
         audit_log("user", "revive", memory_id, f"淡忘记忆复活到 {layer} 层")
@@ -4177,7 +4196,8 @@ def work_flush(why: str = "会话结束前决定留下", skip_done: bool = False
             import growth
             growth.log_evolution("self", "把工作记忆转成长期记忆",
                                  f"{why}；共 {len(saved)} 条", [s["id"] for s in saved])
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     return {"saved": saved, "dropped": dropped}
 
@@ -4433,7 +4453,8 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
             for rec in saved:
                 try:
                     relink(rec, records)
-                except Exception:
+                except Exception as _e:
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             save_all(records)
     return {"saved": saved, "skipped": skipped, "archive": archive, "chars": len(payload)}
@@ -4538,7 +4559,8 @@ def injectable_lessons(query: str = "", k: int = 5) -> list:
             if hl.get("id"):
                 try:
                     bump_lesson_hit(hl["id"])
-                except Exception:
+                except Exception as _e:
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
         return (hit + other)[:k]
     return sorted(cand, key=lambda l: -_num(l.get("confidence"), 0.5))[:k]
@@ -5751,7 +5773,8 @@ def _startup_failures() -> dict:
                     continue
                 try:
                     r = json.loads(ln)
-                except Exception:
+                except Exception as _e:
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     continue
                 if isinstance(r, dict):
                     rows.append(r)
@@ -5868,7 +5891,8 @@ def _inject_cache_save(cfg: dict, key: str, text: str) -> None:
         _INJECT_CACHE_STATS["stores"] += 1
         atomic_json(SESSIONS_DIR / "inject_cache.json",
                     {"key": key, "ts": now_ts(), "text": text})
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 
@@ -6025,7 +6049,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             dyn.append(f"⚠ 上次会话写入失败 {_sf['count']} 次"
                        f"（最近一条：{_last.get('msg') or _last.get('message') or _last.get('error') or '原因未知'}"
                        f" / {_last.get('file') or _last.get('kind') or '文件未知'}）")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # mistake / relationship 各取最近 3 条非 dust——一次 recent(40) 全量读盘后分拣
@@ -6043,7 +6068,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         _mistakes, _rels = [], []
         try:
             log_event("inject", f"最近记忆分拣失败，退化为空：{_exc!r}", level="warn")
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     # 「我犯过的错」：成长型人格的地基（kind=mistake，独立成块注入）
@@ -6091,7 +6117,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     _bill["sec"] = "dynamic"
     try:
         dyn.append(f"\n## 现在是什么时候\n{_time_context()}")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     _bill["sec"] = "rules"
@@ -6445,7 +6472,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 _due_lines.append(f"- [待复核] {_body}（{fmt_date(_num(m.get('review_by'), 0))} 到期）")
             used += _soft_block("\n## 事实待复核（到期了，找机会跟用户确认还作数吗）",
                                 _due_lines, 0.08, sink=dyn)
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # 上一次梦的结论（c1d 可读三行化）：不再把梦报告原文 6 行整段灌进来，
@@ -6494,7 +6522,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         _lesson_seg = _lessons_injection(query)
         if _lesson_seg:
             out.append(_lesson_seg)
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # 待整理的梦（超过 48h 未整理视为孤儿任务，下次做梦会自动归档）
@@ -6566,7 +6595,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 if _pts:
                     seg.append("要点：" + "；".join(_pts))
                 dyn.append("／".join(seg) + "。细节用 recall <关键词> 追原文。")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 水位自动评估（不依赖 AI 自觉）：脚本数不出 AI 的上下文百分比，但能数出
     # 「上次做梦之后新写入的记忆条数」——攒得多说明上一场会话结束时没人做梦。
@@ -6579,7 +6609,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             if _acc >= 8:
                 dyn.append(f"[睡醒债] 上次做梦之后已积累 {_acc} 条新记忆——上一场会话结束时没做梦。"
                            "开始干活前先 `dream --auto` 把旧账结了，再继续本轮。")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 待审核提醒：AI 整理出来的东西不能当事实直接沉淀
     try:
@@ -6610,7 +6641,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                     _review_lines.append(f"- {_pm.get('id')} {_pm.get('text', '')}"
                                          + (f"（{_src}）" if _src else ""))
             dyn.append("\n".join(_review_lines))
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 人格漂移告警：微小偏移也要让用户看得见，不能等跑偏了才发现
     try:
@@ -6619,7 +6651,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             dyn.append("[人格漂移] 与最近基准快照比有明显变化"
                        f"（结构 {dr['counts']['diff']} 处、AI 改动 {dr['counts']['ai_changes']} 次）。"
                        "用 `persona drift` 看细节；不是你要的，`persona restore <快照>` 或 `persona rollback <序号>`。")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 五-D 梦抽检提醒：上次做梦合并的对照样本还没被复核过，轻提示一次
     # 注意：合并后的命名空间里 `dream` 名字是 dream() 函数（会遮蔽模块），
@@ -6633,7 +6666,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                        "还没人工看过。用 `dream verify` 查看前后对照，"
                        "确认没改坏原意后 `dream verify --done`。"
                        % (vs.get("total_merges", n), n))
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 用户附加规则：写在数据目录 lingshu.user.md（更新技能不碰数据目录，永不覆盖），每会话自动带上
     _bill["sec"] = "rules"
@@ -6649,7 +6683,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             out.append("\n## 扩展模块（~/.brain-memory/extensions/，更新技能永不覆盖）")
             for ext_name, ext_text in exts:
                 out.append(f"[{ext_name}] {ext_text}")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 技能库：告诉 AI 哪里有现成技能、怎么直接用（跨宿主共享，不用先安装）
     _bill["sec"] = "skills"
@@ -6683,7 +6718,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 out.append(f"[{r['label']}] {r['path']}（{r['count']} 个）")
             out.append("列全部：`python scripts/brain.py skill scan`；查看/调用某个：`skill use <名字>`"
                        "（`--root <宿主名或目录>` 限定来源）；变成自己的版本：`skill borrow <名字>`。")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 人格一致性自检（language-guard 借鉴）：注入包尾部一行人格摘要，防长会话人格走样。
     # 只在人格已初始化时注入；一行以内，不占预算。
@@ -6717,7 +6753,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 out.append("[人格自检] 你还是那个" + str(_pself.get("name") or "灵枢") + "："
                            + "；".join(_parts) + "。语气与判断与它保持一致，别越聊越走样。"
                            "（性格会随相处缓慢微变，但别自改它——演化走做梦提议通道。）")
-    except Exception:
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # B4（借鉴 QQ「大肥鱼」）：周期性语气提示——从**近期对话**提炼，每 6 小时一次。
     # 默认关闭：它往注入包加内容，属于主链路改动，需 config `style_hint: true` 才生效。
@@ -6728,7 +6765,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             if _hint:
                 _bill["sec"] = "rules"
                 out.append("\n" + _hint)
-        except Exception:
+        except Exception as _e:
+            log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     # 五-A：稳定前缀在前、实时状态在后。分界线本身也是常量，便于 inject-drift 自检定位。
     _bill["sec"] = "other"
@@ -6781,7 +6819,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                           f"注入包超 char_budget（{_before}>{char_budget}），但丢光可丢段"
                           f"仍会超（{_budget_left}>{_target}）——主体在不可丢段，本次不丢",
                           level=_lv)
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             _drop = set()
         if _drop:
@@ -6802,14 +6841,16 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                           "recent": "最近的记忆", "mistakes": "我犯过的错", "rules": "规则"}
                 _txt = "、".join(_names.get(_s, _s) for _s in sorted(_drop))
                 out.append(f"※ 本次预算紧张，已省略以下段落（需要时用 recall/deref 现取）：{_txt}")
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             try:
                 log_event("inject",
                           f"注入包超 char_budget（{_before}>{char_budget}），按优先级整段丢弃："
                           f"{'、'.join(sorted(_drop))}（省 {_before - _size()} 字符）",
                           level="info")
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         if _size() > char_budget:
             try:
@@ -6817,7 +6858,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 log_event("inject",
                           f"丢弃可丢段后仍超 char_budget（{_size()}>{char_budget}）"
                           "——persona/water/other 属不可丢段", level=_lv)
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     _result = "\n".join(out)
     # 指针短 id 的最终形态（统一在此决定，覆盖「相关/最近记忆」与「刚刚发生」两条渲染路径）：
@@ -6876,7 +6918,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             try:
                 _lv = "info" if abs(int(_delta)) <= 40 else "warn"
                 log_event("inject", f"注入账单字符数已按实际校正 ({_delta:+d})", level=_lv)
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         report.update({"sections": sections, "total_chars": total_chars,
                        "total_tokens": total_tokens, "budget": budget,
@@ -6901,7 +6944,8 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             try:
                 import failures
                 failures.record("context_ab", f"{type(_ab_exc).__name__}: {_ab_exc}")
-            except Exception:
+            except Exception as _e:
+                log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     # 五-D/候选1：本次渲染结果落会话快照（READONLY 下 _inject_cache_save 自行跳过）
     # v3.24：渲染过程本身可能写盘（衰减/晋升/每日状态），开始时的键到结尾就过期了。

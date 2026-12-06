@@ -85,7 +85,8 @@ def _dialogue_turns_from_text(text: str, ext: str) -> list:
         if ext == ".jsonl":
             try:
                 d = json.loads(s)
-            except Exception:
+            except Exception as _e:
+                log_event("mem_dialogue", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 continue
             if isinstance(d, str):
                 turns.append(("other", d))

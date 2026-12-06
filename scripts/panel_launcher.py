@@ -62,8 +62,8 @@ def _open_browser(url: str, timeout: float = 3.0) -> None:
     def _go():
         try:
             webbrowser.open(url)
-        except Exception as _e:
-            log_event("panel_launcher", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+        except Exception:
+            pass  # LS3-OBS（v5.101）：launcher 独立于 core，静默可接受
             pass
         finally:
             done.set()
@@ -138,6 +138,7 @@ def _port_occupied(port: int) -> bool:
         try:
             s.close()
         except Exception:
+            pass  # LS3-OBS（v5.101）：launcher 独立于 core，静默可接受
             pass
 
 
@@ -164,6 +165,7 @@ def _port_bindable(port: int) -> bool:
         try:
             s.close()
         except Exception:
+            pass  # LS3-OBS（v5.101）：launcher 独立于 core，静默可接受
             pass
 
 

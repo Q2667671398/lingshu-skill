@@ -139,7 +139,8 @@ def embed_texts(texts: list) -> list | None:
         try:
             core._EMBED_DOWN_UNTIL = max(float(getattr(core, "_EMBED_DOWN_UNTIL", 0.0) or 0.0),
                                          _load_down_until())
-        except Exception:
+        except Exception as _e:
+            log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         core._EMBED_STATE_LOADED = True
     if cfg and time.time() < float(getattr(core, "_EMBED_DOWN_UNTIL", 0.0) or 0.0):
@@ -191,7 +192,8 @@ def embed_texts(texts: list) -> list | None:
         _cd = 300.0
         try:
             _cd = max(30.0, float((cfg or {}).get("fail_cooldown_sec") or 300))
-        except Exception:
+        except Exception as _e:
+            log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         core._EMBED_DOWN_UNTIL = time.time() + _cd
         _save_down_until(core._EMBED_DOWN_UNTIL)
@@ -210,6 +212,7 @@ def embed_texts(texts: list) -> list | None:
                     return None    # 批量里有空文本等坏输入：整体按"无向量"处理
                 out.append(v)
             return out
-    except Exception:
+    except Exception as _e:
+        log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return None

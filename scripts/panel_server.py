@@ -143,7 +143,8 @@ def _repo_version() -> str:
         v = str(_json.loads(mf.read_text(encoding="utf-8-sig")).get("version", "") or "")
         if v:
             return v
-    except Exception:
+    except Exception as _e:
+        brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     try:
         import re as _re
@@ -832,7 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                     _touch_activity()
                     try:
                         payload = json.dumps(overview(light=True), ensure_ascii=False)
-                    except Exception:
+                    except Exception as _e:
+                        brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         continue
                     if payload != _last_payload:
                         self.wfile.write(f"event: overview\ndata: {payload}\n\n".encode("utf-8"))
@@ -898,7 +900,8 @@ class Handler(BaseHTTPRequestHandler):
                             _ct.windll.kernel32.GetCurrentProcess(),
                             _ct.byref(_pmc), _pmc.cb):
                         _runtime["rss_mb"] = round(_pmc.WorkingSetSize / 1024 / 1024, 1)
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             self._json({"ok": True, "app": "lingshu-panel",
                         "port": int(self.server.server_address[1]),
@@ -951,12 +954,14 @@ class Handler(BaseHTTPRequestHandler):
                 if _c and (time.time() - _c["ts"]) < 5.0:
                     self._json(_c["data"])
                     return
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             _ov = overview(light=light)
             try:
                 _OVERVIEW_CACHE[("light" if light else "full")] = {"ts": time.time(), "data": _ov}
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             self._json(_ov)
             return
@@ -1003,7 +1008,8 @@ class Handler(BaseHTTPRequestHandler):
                         res["npm"] = {"version": nm.get("version"),
                                       "unpacked": nm.get("unpacked"),
                                       "cached": bool(nm.get("cached"))}
-                except Exception:
+                except Exception as _e:
+                    brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             self._json(res)
             return
@@ -1371,7 +1377,8 @@ class Handler(BaseHTTPRequestHandler):
                 if brain._home_writable(max_attempts=3):
                     brain.READONLY = False
                     brain._sync_state()
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         if brain.READONLY and is_write and not _readonly_allowed(path, data):
             self.close_connection = True
@@ -1603,7 +1610,8 @@ def _api_shutdown(self, path, data):
         time.sleep(0.2)          # 让响应先写出去
         try:
             self.server.shutdown()
-        except Exception:
+        except Exception as _e:
+            brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     threading.Thread(target=_later, daemon=True).start()
     self._json({"ok": True, "message": "面板服务正在退出"})
@@ -2114,7 +2122,8 @@ def _api_memory_dust(self, path, data):
             try:
                 brain.fold(m["id"])
                 folded_cnt += 1
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         self._json({"ok": True, "action": "fold-all", "folded_count": folded_cnt})
         return
@@ -2847,11 +2856,13 @@ def _ollama_registry_dirs() -> list[Path]:
             finally:
                 try:
                     winreg.CloseKey(child)
-                except Exception:
+                except Exception as _e:
+                    brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
         try:
             winreg.CloseKey(key)
-        except Exception:
+        except Exception as _e:
+            brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     return out
 
@@ -2895,7 +2906,8 @@ def _ollama_exe() -> Path | None:
         first = out.splitlines()[0].strip() if out else ""
         if first.lower().endswith(".exe") and Path(first).is_file():
             return Path(first)
-    except Exception:
+    except Exception as _e:
+        brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     for d in _ollama_candidate_dirs():
         exe = d / "ollama.exe"
@@ -3201,7 +3213,8 @@ def _ollama_auto_probe_async() -> None:
     try:
         threading.Thread(target=_ollama_auto_probe,
                          name="ollama-auto-probe", daemon=True).start()
-    except Exception:
+    except Exception as _e:
+        brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 
@@ -3417,7 +3430,8 @@ def _startup_update_check() -> None:
             try:
                 brain.log_event("panel", "启动时更新检测失败", level="warn",
                                 trace=traceback.format_exc()[-500:])
-            except Exception:
+            except Exception as _e:
+                brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     threading.Thread(target=_job, name="startup-update-check", daemon=True).start()
 
@@ -3479,12 +3493,14 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
                 try:
                     brain.log_event(
                         "panel", f"面板空闲 {int(idle_for // 60)} 分钟（>{idle}），自动退出")
-                except Exception:
+                except Exception as _e:
+                    brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
                 print(f"\n空闲 {int(idle_for // 60)} 分钟，自动退出")
                 try:
                     httpd.shutdown()
-                except Exception:
+                except Exception as _e:
+                    brain.log_event("panel_server", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
                 return
 

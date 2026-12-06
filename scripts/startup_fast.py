@@ -67,6 +67,7 @@ def _probe_port() -> int:
         p = int(cfg.get("panel_port") or 0)
         if p:
             return p
-    except Exception:
+    except Exception as _e:
+        log_event("startup_fast", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return 18997

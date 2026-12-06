@@ -165,7 +165,8 @@ def _http(method: str, url: str, *, token: str = "", headers: dict | None = None
         detail = ""
         try:
             detail = exc.read()[:200].decode("utf-8", "replace")
-        except Exception:
+        except Exception as _e:
+            log_event("panel_cloud", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         raise RuntimeError(f"HTTP {exc.code}：{detail or exc.reason}") from exc
     except (urllib.error.URLError, OSError, TimeoutError) as exc:

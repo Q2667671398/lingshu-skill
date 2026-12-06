@@ -193,7 +193,8 @@ def ensure(name: str = SHORTCUT_NAME, script: Path | None = None) -> dict:
     try:
         if not bool(core.load_config().get("desktop_shortcut", True)):
             return {"ok": True, "skipped": True, "reason": "config.desktop_shortcut=false"}
-    except Exception:
+    except Exception as _e:
+        log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     if shortcut_exists(name):
         return {"ok": True, "skipped": True, "reason": "桌面已有快捷方式，未改动",

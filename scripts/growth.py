@@ -691,7 +691,8 @@ def apply_tidy(result: dict) -> dict:
             data["applied_at"] = brain.now_ts()
             data["applied_result"] = done
             brain.atomic_json(pending, data)
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     return done
 
@@ -896,7 +897,8 @@ def load_registry() -> dict:
             data = _read_json(SKILL_REG)
             if isinstance(data, dict):
                 return data
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     return {}
 
@@ -1210,7 +1212,8 @@ def _remote_timeout() -> float:
         v = float(cfg.get("remote_timeout", REMOTE_TIMEOUT))
         if v > 0:
             return v
-    except Exception:
+    except Exception as _e:
+        log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return float(REMOTE_TIMEOUT)
 
@@ -2220,7 +2223,8 @@ def _lingshu_npm_source(force: bool = False) -> tuple[Path, str]:
     tmp_dir.rename(dest)
     try:
         brain.log_event("update", f"已从 npm 下载灵枢 v{ver}（{got // 1024} KB，sha1 校验通过）")
-    except Exception:
+    except Exception as _e:
+        log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     # 清理临时 tgz（已解包完成，留着占地）
     try: tgz.unlink()
@@ -2917,7 +2921,8 @@ def install_skill(name: str, force: bool = False, from_dir: str | None = None,
                     _allowed.append(Path(str(extra)).expanduser().resolve())
                 except OSError:
                     pass
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         # 自身副本所在目录（面板/CLI 运行根）也算合法源——这是"更新本技能"的正路
         try:
@@ -3462,7 +3467,8 @@ def list_dsh_plugins() -> list:
             continue
         try:
             meta = json.loads(pkg.read_text(encoding="utf-8-sig"))
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         bundles = ((meta.get("dsh") or {}).get("profile") or {}).get("bundles") or []
         nm_dir = profile / "node_modules"
@@ -3477,7 +3483,8 @@ def list_dsh_plugins() -> list:
                 continue
             try:
                 pm = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8-sig"))
-            except Exception:
+            except Exception as _e:
+                log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 continue
             desc = pm.get("description", "") or ""
             has_agents = False
@@ -3627,7 +3634,8 @@ def dsh_lingshu_copy_state() -> list:
             continue
         try:
             meta = json.loads(pkg.read_text(encoding="utf-8-sig"))
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         bundles = ((meta.get("dsh") or {}).get("profile") or {}).get("bundles") or []
         deps = meta.get("dependencies") or {}
@@ -4546,7 +4554,8 @@ def ext_injections(ctx: dict | None = None) -> list:
                 txt = fn(ctx or {})
                 if txt and str(txt).strip():
                     out.append((info["name"], str(txt).strip()[:800]))   # 截断，防撑爆注入预算
-        except Exception:
+        except Exception as _e:
+            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     return out
 
@@ -5366,7 +5375,8 @@ def _run(argv=None) -> int:
                     log_evolution("skill", f"使用即全局化：{args.name}",
                                   f"skill use --auto：{state}，保证新会话可调",
                                   [res["path"]])
-                except Exception:
+                except Exception as _e:
+                    log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             return 0
         if args.act == "borrow":

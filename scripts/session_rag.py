@@ -233,7 +233,8 @@ def search(query: str, k: int = 10, *, path=None, workspace=None,
                 import failures
                 failures.record("session_rag.search", f"{type(exc).__name__}: {exc}",
                                 ctx={"q": q})
-            except Exception:
+            except Exception as _e:
+                log_event("session_rag", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             return []
     return [{"id": r["id"], "session": r["session"], "platform": r["platform"],

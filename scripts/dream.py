@@ -114,7 +114,8 @@ def replay_recent(limit: int = _REPLAY_MAX) -> list:
             items.append({"id": "", "kind": "working",
                           "text": (r.get("text") or "")[:200],
                           "ts": ts, "from": "working"})
-    except Exception:
+    except Exception as _e:
+        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     items.sort(key=lambda x: x["ts"], reverse=True)
     # §2 do-later（优先级重放）：原来纯按时间截断——"昨晚 2 小时全调同一个 bug"时，
@@ -334,7 +335,8 @@ def _dream_snapshot() -> str:
     except Exception as exc:
         try:
             log_event("dream", f"做梦前自动快照失败：{exc}")
-        except Exception:
+        except Exception as _e:
+            log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return ""
 
@@ -516,14 +518,16 @@ def dream_priority() -> dict:
         # 五-E：做梦顺带把做完超过一天的暂存条目物理归档（原文进 working-archive.jsonl）
         try:
             _mem.work_sweep()
-        except Exception:
+        except Exception as _e:
+            log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         ws = _mem.work_status()
         reasons["working_open"] = ws["open_count"]
         if ws["open_count"] >= 3:
             actions.append("replay_handoff")
             score -= 0.15
-    except Exception:
+    except Exception as _e:
+        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # 4) 召回使用率偏低 → 该蒸馏而非继续囤
@@ -533,7 +537,8 @@ def dream_priority() -> dict:
         if um.get("recalled", 0) >= 20 and um.get("rate", 1.0) < 0.15:
             actions.append("distill")
             score -= 0.25
-    except Exception:
+    except Exception as _e:
+        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # 5) 距上次做梦太久——淡忘/归档例行公事不能停
@@ -611,7 +616,8 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
         import sys as _sys
         log_event("dream", f"做梦触发 trigger={trigger} pid={_os.getpid()} "
                   f"argv={' '.join(_sys.argv[:4])[:100]}")
-    except Exception:
+    except Exception as _e:
+        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     ensure_home()
     now = now_ts()
@@ -663,7 +669,8 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                 report["skip_reason"] = _skip
                 log_event("dream", _skip, level="warn")
                 return report
-        except Exception:
+        except Exception as _e:
+            log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     # #47 按需做梦：先量健康度。分数高且没活可干时自动做梦触发直接跳过
     # （省 nightly 空转），手动触发照跑（人点了就要给个交代）。
@@ -833,6 +840,8 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
             log_event("dream", f"月度漂移自检失败（不影响做梦）：{e}", level="warn")
 
     if not dry_run:
+        keep_old = False  # LS3-FIX（v5.101）：空簇时此前 keep_old 未定义，下游 if not keep_old 会 NameError
+        new_pending = None  # LS3-FIX（v5.101）：同理，空簇时 new_pending 不存在，下游写盘分支需判空
         if clusters:
             new_pending = {
                 "task_id": task_id,
@@ -898,7 +907,8 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                                 atomic_json(HOME / "dreams" / f"orphaned_{task_id}_newclusters.json",
                                             {"task_id": task_id, "clusters": clusters,
                                              "created": now})
-                            except Exception:
+                            except Exception as _e:
+                                log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
                                 pass
                 else:
                     orphan_path = HOME / "dreams" / f"orphaned_{old['task_id']}.json"
@@ -920,7 +930,7 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
             #      → 稳定报"任务对不上"。这里显式同步，不依赖构造顺序。
             # LS-031（v5.59）：让 pending 与记忆整理保持事务一致！
         # 若 pending.json 写入失败，必须及时回滚对记忆层的任何隐式改动并清理残局。
-        if not keep_old:
+        if not keep_old and new_pending is not None:
             new_pending["task_id"] = task_id
             new_pending["apply_schema"]["task_id"] = task_id
             try:
@@ -1334,7 +1344,8 @@ def apply_dream(result: dict) -> dict:
                         import anchor_retention as _ar
                         _vp["anchor_retention"] = _ar.compare(
                             str(old.get("text", "")), text)
-                    except Exception:
+                    except Exception as _e:
+                        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         pass
                     _verify_pairs.append(_vp)
             if rec not in records:
@@ -1468,7 +1479,8 @@ def apply_dream(result: dict) -> dict:
     if narrative and not dry_run:
         try:
             write_note("idea", "做梦灵感（自动暂存）", narrative[:500])
-        except Exception:
+        except Exception as _e:
+            log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     if narrative or applied["memories"]:
         path = HOME / "dreams" / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_apply.md"
@@ -1500,6 +1512,7 @@ def apply_dream(result: dict) -> dict:
     try:
         import cli as _cli
         _cli.daily(force=True)
-    except Exception:
+    except Exception as _e:
+        log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return applied

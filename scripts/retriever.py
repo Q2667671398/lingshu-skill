@@ -83,7 +83,8 @@ def http_search(query: str, k: int = 20, *, cfg: dict | None = None, call=None,
             import failures
             failures.record("retriever.session_rag", f"{type(exc).__name__}: {exc}",
                             ctx={"url": url})
-        except Exception:
+        except Exception as _e:
+            log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return None
 
@@ -99,7 +100,8 @@ def recall_search(query: str, k: int = 20) -> list[dict]:
     for item in rows or []:
         try:
             m, score, _parts = item
-        except Exception:
+        except Exception as _e:
+            log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         out.append({
             "id": str(m.get("id") or ""),

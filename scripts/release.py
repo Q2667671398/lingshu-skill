@@ -158,7 +158,8 @@ def do_bump(new_ver: str, title: str) -> int:
         for p, old_b in reversed(applied):
             try:
                 p.write_bytes(old_b)
-            except Exception:
+            except Exception as _e:
+                log_event("release", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         print(f"[release] 版本文件写入失败，已回滚：{bump_err}", file=sys.stderr)
         return 1
@@ -182,7 +183,8 @@ def do_bump(new_ver: str, title: str) -> int:
         for p, old_b in reversed(applied):
             try:
                 p.write_bytes(old_b)
-            except Exception:
+            except Exception as _e:
+                log_event("release", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         print(f"[release] CHANGELOG 写入失败，已回滚版本文件：{cl_err}", file=sys.stderr)
         return 1

@@ -171,7 +171,8 @@ def _latest_valid_backup(bad_path: Path, password: str | None = None) -> Path | 
             with _open_backup_zip(p, password) as zf:
                 if zf.testzip() is None:
                     return p
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     return None
 
@@ -308,7 +309,8 @@ def _newest_startup_ts(home) -> int:
             try:
                 o = json.loads(ln)
                 ts = int(o.get("ts") or 0)
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 continue
             best = max(best, ts)
     except Exception:
@@ -328,7 +330,8 @@ def _ping_panel(ports=(8766, 3429, 6063), timeout: float = 1.0) -> int | None:
             with _u.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=timeout) as r:
                 if 200 <= int(getattr(r, "status", r.getcode())) < 300:
                     return port
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     return None
 
@@ -351,7 +354,8 @@ def _plugin_verify_files() -> tuple:
                 out.append(r)
         if out:
             return tuple(out)
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return _PLUGIN_VERIFY_FILES
 
@@ -459,7 +463,8 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                              compresslevel=6) as zf:
             try:
                 zf._file.passwd = None
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             _bk_total = sum(1 for _x in HOME.rglob("*") if _x.is_file()) or 1
             _bk_i = 0
@@ -562,7 +567,8 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                 pruned = out_dir / ".pruned"
                 pruned.mkdir(parents=True, exist_ok=True)
                 zip_path.replace(pruned / f"{zip_path.name}.partial")
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         print(f"[错误] 备份失败：{exc}", file=sys.stderr)
         return 2
@@ -592,7 +598,8 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     if not intact:
         try:
             zip_path.unlink(missing_ok=True)
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         print("[错误] 备份包完整性校验失败（testzip 报坏/打不开），已删除坏包。"
               "请检查磁盘空间后重试。", file=sys.stderr)
@@ -617,7 +624,8 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
         except Exception as exc:
             try:
                 zip_path.unlink(missing_ok=True)
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             print(f"[错误] 备份加密失败，已清理明文包：{exc}", file=sys.stderr)
             return 2
@@ -706,7 +714,8 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                 if side.is_file():
                     side.replace(pruned_dir / (dst.name + ".sha256"))
                 removed += 1
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     size_mb = zip_path.stat().st_size / 1024 / 1024
     print(f"已备份 {n} 个文件 → {zip_path}（{size_mb:.1f} MB）{'（口令加密）' if password else ''}")
@@ -927,7 +936,8 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                     try:
                         with _locked(target_f):
                             os.replace(str(bak_f), str(target_f))
-                    except Exception:
+                    except Exception as _e:
+                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         pass
                 raise restore_err
             finally:
@@ -948,7 +958,8 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
         try:
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     # LS2-100（v5.89）：恢复完成后清理 .syncing/.tmp 等遗留握手文件，
     # 确保数据目录干爽（备份包里可能带着中断时刻的临时文件）。
@@ -971,7 +982,8 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
         _total = sum(_counts.values())
         print(f"恢复后记录数：{'、'.join(f'{k.replace('.jsonl', '')}={v}' for k, v in _counts.items())}"
               f"（合计 {_total} 条）")
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     print(f"已从 {zp.name} 恢复记忆库 → {HOME}{'（exact：已回到备份时点）' if exact else ''}")
     return 0
@@ -1353,7 +1365,8 @@ def cmd_startup(query: str = "", budget: int | None = None,
                 # 第几次醒来：每次 startup 自增（status --json / 面板水位卡读它）
                 cfg["wake_count"] = int(cfg.get("wake_count", 0) or 0) + 1
                 atomic_json(HOME / "config.json", cfg)
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         # startup 标记：写入失败可见化的分界线——这条之后出现的 warn/error
         # 就是"上次会话期间的失败"，注入包顶部会亮出来。
@@ -1457,7 +1470,8 @@ def cmd_sync_dsh(days: int = 1, dry_run: bool = False, force: bool = False,
             cfg = load_config()
             cfg["dsh_memory_dir"] = str(dsh)
             atomic_json(HOME / "config.json", cfg)
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     print(f"已把灵枢日志摘要追加到 DSH 记忆：{target}")
     return 0
@@ -1482,7 +1496,8 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
     try:
         import core as _core
         local_extract = bool(_core.load_config().get("dream_local_extract", False))
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     apply_doc = {
         "task_id": report["task_id"],
@@ -1817,7 +1832,8 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
         _stage = aff.get("stage_label") or ""
         body.append(f"和你之间，{('现在是' + _stage + '的状态') if _stage else '还是一如既往'}。"
                     f"亲和不亲和我不好量化，但配合起来是顺的。")
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     # ⑥ 今天想明白的事：一句一条，像自言自语
@@ -1838,7 +1854,8 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
         _ra_line = f"理智今天稳定在 {ra['effective']} 点左右"
         if ra.get("suppress"):
             _ra_line += f"（情绪压了 {ra['suppress']}%，还算清醒）"
-    except Exception:
+    except Exception as _e:
+        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     body.append("")
     body.append(("一天就这么过去了。" + (_ra_line + "。" if _ra_line else "")
@@ -1894,7 +1911,8 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
                     k_merged += 1
                 else:
                     k_added += 1
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
 
     # ---- 3) 新鲜度：距上次做梦超过 24h 就自动做梦
@@ -3153,7 +3171,8 @@ def _main(argv=None) -> int:
             if _n >= 3 and now_ts() - (load_dream_state().get("last_dream") or 0) > 4 * HOUR:
                 print("  ☕ 水位提醒：本会话已写入 3 条以上记忆且距上次做梦超过 4 小时——"
                       "上下文可能在积累，跑 `dream --auto` 压缩一下。")
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         _wait_embeds()   # 等异步嵌入收尾再退出，防止 daemon 线程持锁被硬杀留残锁
         return 0
@@ -3181,7 +3200,8 @@ def _main(argv=None) -> int:
             try:
                 # 只删自家临时文件：调用方传进来的真实文件绝不删（规矩：只移不删）
                 _cleanup_own_tempfile(str(fp), bool(getattr(args, "cleanup", False)))
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             if len(text) < args.min_chars:
                 # 太短/空：没有值得记的，静默成功退出（不是错误，别惊动任何人）
@@ -3393,7 +3413,8 @@ def _main(argv=None) -> int:
                                   f"- 检测到用户可能情绪：{cand['emotion']}"
                                   f"（强度约 {cand['intensity']:.0%}）——{cand['why']}\n"
                                   "- 如属实可调 feel()/emotion_mirror() 记录；拿不准就忽略，别硬演。")
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         print(injection)
         return 0
@@ -4179,7 +4200,8 @@ def _main(argv=None) -> int:
                 except Exception as _e:  # noqa: BLE001
                     try:
                         log_event("dream", f"淡忘区自动归档跳过：{_e}", level="warn")
-                    except Exception:
+                    except Exception as _e:
+                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         pass
             return 0
         if args.apply:
@@ -4951,7 +4973,8 @@ def _main(argv=None) -> int:
         # 五-E：顺手把做完超过一天的条目物理归档（幂等，失败不挡主流程）
         try:
             work_sweep()
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         if args.action == "add":
             text = " ".join(args.text).strip()
@@ -5171,7 +5194,8 @@ def _main(argv=None) -> int:
                 for x in lines:
                     try:
                         rows.append(json.loads(x))
-                    except Exception:
+                    except Exception as _e:
+                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         continue
             except OSError as e:
                 print(f"[错误] 读取审计日志失败：{e}", file=sys.stderr)
@@ -5506,7 +5530,8 @@ def _main(argv=None) -> int:
                         m = pat.search(blob)
                         if m:
                             hits.append((m.group(0), blob[:140]))
-                except Exception:
+                except Exception as _e:
+                    log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
 
             for _n in ("lingshu.log", "failures.jsonl"):
@@ -5514,7 +5539,8 @@ def _main(argv=None) -> int:
             try:
                 for _c in sorted(HOME.glob("crash-*.log"))[-5:]:
                     _scan(_c)
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
 
             if not hits:
@@ -5636,14 +5662,16 @@ def _main(argv=None) -> int:
                 _ack = float((load_config() or {}).get("log_ack_ts") or 0)
                 if _ack > 0:
                     _cut = max(_cut, _ack)
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             wcnt = ecnt = wcnt_all = ecnt_all = 0
             if LOG_FILE.exists():
                 for ln in LOG_FILE.read_text(encoding="utf-8-sig").splitlines():
                     try:
                         _o = json.loads(ln)
-                    except Exception:
+                    except Exception as _e:
+                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         continue
                     lv = str(_o.get("level", "")).lower()
                     if lv not in ("warn", "warning", "error"):
@@ -5925,7 +5953,8 @@ def _main(argv=None) -> int:
                     cfg_b = int((load_config() or {}).get("budget_tokens") or 0)
                     if cfg_b > 0 and cfg_b != 1400:
                         budgets.append(cfg_b)
-                except Exception:
+                except Exception as _e:
+                    log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
                 worst = None
                 for b in budgets:
@@ -6026,7 +6055,8 @@ def _main(argv=None) -> int:
                 _b = globals().get("brain") or sys.modules.get("brain")
                 if _b is not None:
                     _b.log_event("doctor", f"doctor-history 追加失败：{_e}", level="warn")
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
 
         fails = sum(1 for _, s, _ in checks if s == "FAIL")
@@ -6513,7 +6543,8 @@ def _main(argv=None) -> int:
                     cfg["last_session_pct"] = round(used, 1)
                     cfg["last_session_pct_at"] = now_ts()   # v3.23：给 status 判 stale 用
                     atomic_json(HOME / "config.json", cfg)
-            except Exception:
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         review = _cfg_num(cfg, "review_threshold", 0.60) * 100
         dream_pct = _cfg_num(cfg, "dream_threshold", 0.75) * 100
@@ -6750,7 +6781,8 @@ def _main(argv=None) -> int:
         try:
             import growth as _growth
             _growth.cleanup_stale_staging()
-        except Exception:
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         port = args.port or int(load_config().get("panel_port", 8765))
         try:

@@ -458,7 +458,8 @@ def check_wipe() -> dict | None:
     """
     try:
         _check_meta()
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return WIPE_ALERT
 
@@ -476,7 +477,8 @@ def ensure_home() -> None:
         try:
             import persona
             persona.compile_persona()
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     (HOME / "dreams").mkdir(parents=True, exist_ok=True)
     (HOME / "skills").mkdir(parents=True, exist_ok=True)  # 面板「技能根目录」显示此目录，提前建好免得显示"不存在"
@@ -489,7 +491,8 @@ def load_config() -> dict:
     if path.exists():
         try:
             cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     cfg["weights"] = dict(DEFAULT_CONFIG["weights"], **(cfg.get("weights") or {}))
     # —— v2.95 永久记忆：旧默认权重自动升级——
@@ -502,7 +505,8 @@ def load_config() -> dict:
     _user_w = {}
     try:
         _user_w = json.loads(path.read_text(encoding="utf-8-sig")).get("weights") or {}
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     _cur_w = cfg["weights"]
     if (_cur_w.get("recency") == _W_OLD["recency"]
@@ -523,7 +527,8 @@ def load_config() -> dict:
                     _fresh = {}
                     try:
                         _fresh = json.loads(path.read_text(encoding="utf-8-sig"))
-                    except Exception:
+                    except Exception as _e:
+                        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                         pass
                     _fresh_w = _fresh.get("weights") or {}
                     if (_fresh_w.get("recency") == _W_OLD["recency"]
@@ -722,7 +727,8 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
             pass
         with open(LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 
@@ -746,7 +752,8 @@ def audit_log(actor: str, action: str, target: str, detail: str = "") -> None:
                         for x in lines[-4000:]:
                             try:
                                 keep.append(json.loads(x))
-                            except Exception:
+                            except Exception as _e:
+                                log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                                 pass
                         if keep:
                             write_jsonl(f, keep)
@@ -757,7 +764,8 @@ def audit_log(actor: str, action: str, target: str, detail: str = "") -> None:
     except Exception as e:
         try:
             log_event("audit", f"审计日志写入失败: {e}", level="warn")
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 
@@ -835,7 +843,8 @@ def read_logs(limit: int = 200, level: str | None = None, kind: str | None = Non
     for ln in rows:
         try:
             r = json.loads(ln)
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         if want is not None and _lv_rank.get(str(r.get("level", "info")).lower(), 1) < want:
             continue
@@ -868,14 +877,16 @@ def load_loose_json(path, label: str = "JSON") -> dict | list:
     raw = p.read_text(encoding="utf-8-sig")
     try:
         return json.loads(raw)
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     text = raw.strip()
     m = re.search(r"```(?:json)?\s*(.+?)```", text, re.S | re.I)
     if m:
         try:
             return json.loads(m.group(1).strip())
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     for open_ch, close_ch in (("{", "}"), ("[", "]")):
         start = text.find(open_ch)
@@ -1321,7 +1332,8 @@ def _behavior_map() -> list:
             act.append(f"当前关系【{stg}】：信任尚在磨合期，回答多给出事实依据，建立长期信赖。")
         else:
             act.append(f"当前关系【{stg}】：稳步交流，相处融洽。")
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
     return act
@@ -1417,7 +1429,8 @@ def read_pressure(cfg: dict | None = None) -> dict | None:
                             and now_ts() - float(_la) <= _PRESSURE_TTL):
                         legacy = {"pct": float(_lp), "at": float(_la),
                                   "source": str(raw.get("source") or "manual")}
-            except Exception:
+            except Exception as _e:
+                log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         tp = token_context_pressure()
         # ★ 估算值让位给 tokenMeter（v5.32，实测修）：
@@ -1528,7 +1541,8 @@ def clear_pressure() -> None:
         return
     try:
         (HOME / _PRESSURE_FILE).unlink(missing_ok=True)
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 
@@ -1648,7 +1662,8 @@ def read_jsonl(path: Path) -> list:
             out.append(json.loads(line))
             i += 1
             continue
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         # LS-018（v5.61）：防止残缺 JSONL 块吞掉后续合法记录！
         # 若单行解析失败，尝试多行聚合时，如果后续某一行本身就是独立的合法 JSON，绝不能被吞进坏块！
@@ -1664,7 +1679,8 @@ def read_jsonl(path: Path) -> list:
                     if isinstance(maybe_valid, dict):
                         # 发现独立合法行，终止当前坏块累积，让外部循环正常处理该行
                         break
-                except Exception:
+                except Exception as _e:
+                    log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             block.append(lines[i])
             depth += _brace_balance(lines[i])
@@ -1675,7 +1691,8 @@ def read_jsonl(path: Path) -> list:
             if isinstance(obj, dict):
                 out.append(obj)
                 continue
-        except Exception:
+        except Exception as _e:
+            log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         bad_blocks.append(joined)
     if bad_blocks:
@@ -1697,7 +1714,8 @@ def read_jsonl(path: Path) -> list:
             try:
                 log_event("parse", f"{path.name} 只读环境，坏块仅告警不落盘（原文件保留）",
                           level="warn", path=path.name)
-            except Exception:
+            except Exception as _e:
+                log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             return out
         try:
@@ -1752,7 +1770,8 @@ def read_jsonl(path: Path) -> list:
             try:
                 log_event("parse", f"{path.name} 坏块自愈失败（原文件保留）：{exc}",
                           level="warn", path=path.name)
-            except Exception:
+            except Exception as _e:
+                log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
     return out
 
@@ -2230,7 +2249,8 @@ def _home_writable(max_attempts: int = 3) -> bool:
     try:
         log_event("core", f"HOME 不可写，只读降级（重试 {max_attempts} 次均失败）：{last_exc}",
                   level="warn")
-    except Exception:
+    except Exception as _e:
+        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return False
 

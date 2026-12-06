@@ -115,7 +115,8 @@ def main(argv: list[str]) -> int:
                 else:
                     import signal
                     os.killpg(os.getpgid(_te.pid), signal.SIGKILL)
-            except Exception:
+            except Exception as _e:
+                log_event("run_tests", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             failed.append((f.name, "超时（>30 分钟）"))
             print(f"FAIL {f.name} 超时")
@@ -228,7 +229,8 @@ def main(argv: list[str]) -> int:
     # 全部通过：清掉失败记录
     try:
         _last_failed_file.unlink(missing_ok=True)
-    except Exception:
+    except Exception as _e:
+        log_event("run_tests", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     print(f"{ran}/{ran} 通过")
     return 0
