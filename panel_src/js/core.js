@@ -2269,7 +2269,8 @@ $("btn-panel-quit").addEventListener("click", async () => {
       headers: {"Content-Type": "application/json"},
       body: "{}",
     });
-    document.body.innerHTML = '<div style="padding:40px;font:16px system-ui;color:#e9e6df;'
+    document.body
+    .innerHTML = '<div style="padding:40px;font:16px system-ui;color:#e9e6df;'
       + 'background:#0a0c0f;height:100vh;box-sizing:border-box">'
       + '<h2 style="margin:0 0 8px">面板服务已退出</h2>'
       + '<p style="color:#8b919b">可以关闭这个标签页了。要再打开：双击桌面「灵枢面板」。</p></div>';
