@@ -694,6 +694,17 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
     """
     if READONLY:
         return
+    # LS3-PERF（v5.107）：日志分级开关——config.log_level 支持 debug/info/warn/error
+    # 过滤，低于设定级别的日志不落盘（降噪）。读取失败按 info 全记（fail-open）。
+    try:
+        _min_level = str(load_config().get("log_level") or "info").lower()
+        _order = {"debug": 0, "info": 1, "warn": 2, "warning": 2, "error": 3}
+        _cur = _order.get(level.lower(), 1)
+        _min = _order.get(_min_level, 1)
+        if _cur < _min:
+            return
+    except Exception:
+        pass
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         row = {"ts": now_ts(), "kind": kind, "level": level,
@@ -706,15 +717,15 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
                     except Exception:
                         v = str(v)[:200]
                 row[k] = v
-        # v3.02 #4：超过 1MB 轮转 log → log.1 → log.2 → log.3（最旧的 .3 丢弃）。
+        # v3.02 #4（LS3-PERF v5.107 调至 10MB）：轮转 log → log.1 → log.2 → log.3（最旧的 .3 丢弃）。
         # 写入前先滚（否则先写后滚会让刚写的这条跟着旧文件一起被 rename 走，
         # 主日志文件一度消失）。多进程同时滚动：用 lingshu.log 自己的写锁串行化
         # （抢不到锁就这轮不滚，下次写入再试）。不再"截半保留"——半截日志既丢历史又难读。
         try:
-            if LOG_FILE.stat().st_size > 1024 * 1024:
+            if LOG_FILE.stat().st_size > 10 * 1024 * 1024:
                 try:
                     with _locked(LOG_FILE, timeout=1.0):
-                        if LOG_FILE.stat().st_size > 1024 * 1024:
+                        if LOG_FILE.stat().st_size > 10 * 1024 * 1024:
                             for i in (2, 1):  # 从旧往新挪，避免覆盖
                                 src = LOG_FILE.with_suffix(LOG_FILE.suffix + f".{i}")
                                 dst = LOG_FILE.with_suffix(LOG_FILE.suffix + f".{i + 1}")
