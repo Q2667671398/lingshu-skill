@@ -24,6 +24,11 @@ from pathlib import Path
 
 from core import *
 import core  # noqa: E402
+# LS4-FIX（6.7.1）：recall 打分用 actr_base_level（定义在 mem_score）、教训命中用
+# bump_lesson_hit（定义在 mem_lesson）——此前只在函数体内裸调用，NameError 被
+# except 吞成 warn，线上日志刷了 1886 次（ACT-R 频次加权从未生效）。
+from mem_score import actr_base_level  # noqa: E402
+from mem_lesson import bump_lesson_hit  # noqa: E402
 # 进程内记忆缓存（2026-11-30）：避免单轮会话内重复读盘与重算哈希。
 _load_cache = None
 _load_cache_ts = 0
@@ -7159,7 +7164,9 @@ from mem_dialogue import *  # noqa: E402,F401,F403
 # 评分/保留度纯函数已拆到 mem_score.py（v3.40）
 from mem_score import (terms, jaccard, build_idf, relevance, _num, heuristic_importance,
     _imp_key_safe, retention, activation, ACTIVATION_FORGET_THRESHOLD, activation_forget,
-    _KIND_STABILITY_FACTOR, _cosine_sim)  # noqa: E402,F401  # noqa: E402,F401  # noqa: E402,F401
+    _KIND_STABILITY_FACTOR, _cosine_sim, actr_base_level)  # noqa: E402,F401
+    # LS4-FIX（6.7.1）：actr_base_level 此前漏在清单外 → recall 打分处 NameError 被吞，
+    # ACT-R 频次加权从未生效（线上日志刷 1886 次）。  # noqa: E402,F401  # noqa: E402,F401
 
 
 # 会话话题栈已拆到 mem_topic.py（v3.69）
@@ -7168,3 +7175,8 @@ from mem_topic import *  # noqa: E402,F401,F403
 
 # 教训库已拆到 mem_lesson.py（v3.70）
 from mem_lesson import *  # noqa: E402,F401,F403
+# LS4-FIX（6.7.1）：mood_now / mood_brief 定义在 emotion，memory 里 3 处裸用但全局
+# 命名空间没有（此前仅函数内 import emotion as _emo 的局部别名）→ 每次调用 NameError，
+# 被 except 吞成 warn。这里显式导出到全局。
+from emotion import mood_now, mood_brief  # noqa: E402,F401
+
