@@ -1915,3 +1915,101 @@ def desire_compensation(threshold: float = 35.0) -> dict:
     if items:
         hint = "；".join(f"{i['desire']}偏低（{int(i['level'])}）→ {i['action']}" for i in items[:2])
     return {"items": items, "hint": hint, "count": len(items)}
+
+
+# ---------------------------------------------------------------- LS4 收尾（6.12.1）
+
+def hijack_cooldown(window_min: float = 30.0) -> dict:
+    """LS4-013：杏仁核劫持的「冷却窗」显式化。
+    心理学上强情绪（arousal>=0.65）会暂时压制前额叶——这段时间做重大决策容易后悔。
+    此前只有 suppress 百分比，缺"这段时间别做大事"的明确约束。"""
+    try:
+        m = mood_now()
+        inten = float(m.get("intensity") or 0)
+        storm = bool(m.get("storm"))
+        active = m.get("active") or []
+        strong = storm or inten >= 0.65
+        if not strong:
+            return {"in": False, "line": "", "intensity": round(inten, 2)}
+        # 强情绪从什么时候开始：取最后一条高唤醒事件
+        started = 0.0
+        try:
+            for ev in reversed(emotion_events(limit=30)):
+                if _num(ev.get("arousal"), 0) >= 0.6 and _num(ev.get("intensity"), 0) >= 0.6:
+                    started = _num(ev.get("ts"), 0)
+                    break
+        except Exception:
+            pass
+        left = 0
+        if started:
+            elapsed_min = (now_ts() - started) / 60.0
+            left = max(0, int(window_min - elapsed_min))
+        emo_name = (active[0].get("emotion") if active else "") or "强烈情绪"
+        line = (f"[冷却窗·还剩约 {left} 分钟] 刚才「{emo_name}」上头了（强度 {int(inten*100)}%）。"
+                "这段时间别替用户做重大取舍——把选项摆清楚，让他定。")
+        return {"in": True, "line": line, "intensity": round(inten, 2),
+                "minutes_left": left, "emotion": emo_name}
+    except Exception as exc:
+        return {"in": False, "line": "", "error": str(exc)}
+
+
+def compound_mood() -> dict:
+    """LS4-014：复合情绪——真实情绪极少单一（情绪粒度研究支持）。
+    主情绪之外，把次要情绪拼进来，如"欣慰中带点失落"。"""
+    try:
+        m = mood_now()
+        main = str(m.get("label") or "平静")
+        subs = m.get("sub_emotions") or []
+        if not subs:
+            # 从近期事件里取第二条不同情绪
+            seen = []
+            for ev in reversed(emotion_events(limit=12)):
+                e = str(ev.get("emotion") or "")
+                if e and e not in seen:
+                    seen.append(e)
+                if len(seen) >= 2:
+                    break
+            if len(seen) >= 2:
+                subs = [{ "emotion": seen[1], "intensity": 0.4 }]
+        if not subs:
+            return {"label": main, "compound": main, "has_sub": False}
+        sub_name = str(subs[0].get("emotion") or "").strip()
+        if not sub_name or sub_name == main:
+            return {"label": main, "compound": main, "has_sub": False}
+        return {"label": main, "compound": f"{main}中带点{sub_name}",
+                "main": main, "sub": sub_name, "has_sub": True}
+    except Exception as exc:
+        return {"label": "", "compound": "", "has_sub": False, "error": str(exc)}
+
+
+def desire_quality() -> dict:
+    """LS4-015：六欲的「满足质量」区分——数量满足（聊得多）≠ 质量满足（聊得深）。
+    心理学对照：社交零食 vs 社交营养。这里用"深度信号"（长文/洞察/教训类记忆）
+    占比估算每块欲望的满足质量，而不是只看满足次数。"""
+    out = {"items": {}, "note": ""}
+    try:
+        import memory as _mem
+        recs = _mem.load_all()
+    except Exception:
+        return out
+    if not recs:
+        return out
+    # 深度信号：kind in insight/mistake/fact 且长度 >= 60
+    deep = 0
+    shallow = 0
+    for r in recs[-300:]:
+        txt = str(r.get("text") or "")
+        k = str(r.get("kind") or "")
+        if k in ("insight", "mistake", "fact", "preference") and len(txt) >= 60:
+            deep += 1
+        elif k == "episode":
+            shallow += 1
+    total = deep + shallow
+    if total:
+        ratio = round(deep / total, 3)
+        note = ""
+        if ratio < 0.2 and total >= 20:
+            note = (f"最近的记忆大多是浅层流水（深度融合仅 {ratio:.0%}）——"
+                    "连接/表达这些欲可能只被数量填着，质量不够。")
+        out = {"deep": deep, "shallow": shallow, "deep_ratio": ratio, "note": note}
+    return out

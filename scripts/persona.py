@@ -3359,3 +3359,81 @@ def mind_weigh_log(topic: str, result: dict) -> None:
                                ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+def overload_check(session_threads: int = 0, window_hours: float = 6.0) -> dict:
+    """LS4-004：好奇心「信息过载」自检——单会话开了太多头却没一个收尾。
+    心理学上这是"追新拖延"：不断开新线索来回避把上一件做完。"""
+    open_cnt = 0
+    try:
+        import memory as _mem
+        ws = _mem.load_working() or []
+        open_cnt = sum(1 for w in ws if w.get("open", True))
+    except Exception:
+        pass
+    n = max(session_threads, open_cnt)
+    warn = n >= 4
+    line = ""
+    if warn:
+        line = ("[提示·头开太多] 当前有 {} 件没收敛的事——先收一个再开新的，"
+                "别用追新来回避把手上这件做完。".format(n))
+    return {"count": n, "warn": warn, "line": line}
+
+
+def knowledge_gap_mark(topic: str, known: bool = False, note: str = "") -> dict:
+    """LS4-005：好奇心的「缺口精度」记录——区分两类缺口：
+      known=False 我知道自己不知道（有效缺口，值得追）
+      known=True  我以为知道其实不知道（盲区，该明说"这块我不了解"）
+    """
+    path = HOME / "knowledge_gaps.jsonl"
+    row = {"ts": int(now_ts()), "topic": str(topic)[:120],
+           "kind": "known_miss" if known else "valid_gap", "note": str(note)[:200]}
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return row
+
+
+def knowledge_gap_report(days: float = 30.0) -> dict:
+    """统计缺口精度：valid_gap 多说明好奇方向明确；known_miss 多说明存在盲区。"""
+    path = HOME / "knowledge_gaps.jsonl"
+    out = {"valid_gap": 0, "known_miss": 0, "total": 0, "hint": ""}
+    if not path.exists():
+        return out
+    cutoff = now_ts() - days * 86400
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if _num(r.get("ts"), 0) < cutoff:
+                continue
+            out["total"] += 1
+            k = r.get("kind")
+            if k == "valid_gap":
+                out["valid_gap"] += 1
+            elif k == "known_miss":
+                out["known_miss"] += 1
+        if out["known_miss"] and out["known_miss"] * 2 > out["total"]:
+            out["hint"] = ("近 {} 天记了 {} 个盲区——有些事我以为知道其实不知道，"
+                           "该先明说这块我不了解。".format(int(days), out["known_miss"]))
+    except OSError:
+        pass
+    return out
+
+
+def intuition_gate(topic: str, hits: int, success_rate: float) -> dict:
+    """LS4-009：直觉通道——高熟练领域允许跳过完整权衡。
+    心理学依据：专家直觉（Klein RPD）在高熟练+高成功率下比逐步推理更快且不差；
+    理智全堵反而拖慢熟悉的事。准入：同类命中 >=5 次且成功率 >=80%。"""
+    ok = (hits >= 5 and success_rate >= 0.8)
+    line = ""
+    if ok:
+        line = ("[直觉通道] 这类事（{}）你做过 {} 次、成功率 {:.0%}——"
+                "不用把每一步都权衡一遍，凭经验直接给方案。".format(topic, hits, success_rate))
+    return {"allow": ok, "line": line, "hits": hits, "success_rate": success_rate}

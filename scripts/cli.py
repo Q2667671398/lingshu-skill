@@ -2728,7 +2728,10 @@ def _main(argv=None) -> int:
                        choices=["state", "set", "tune", "weigh",
                                 # LS4（6.10.1）心理学账本
                                 "debt", "curiosity", "paralysis",
-                                "cxmark", "cxsettle", "brake"])
+                                "cxmark", "cxsettle", "brake",
+                                 # LS4 收尾（6.12.1）
+                                 "cooldown", "compound", "quality",
+                                 "overload", "gap", "intuition"])
     p_mind.add_argument("topic", nargs="?", default="")
     p_mind.add_argument("--curiosity", type=int, default=None, help="set 绝对值 0-100；tune 增量如 +5")
     p_mind.add_argument("--reason", type=int, default=None, help="set 绝对值 0-100；tune 增量如 -3")
@@ -4805,6 +4808,62 @@ def _main(argv=None) -> int:
                 return 1
             _r = _p6.curiosity_settle(_args[0], _g)
             print("结算{}：{} = {}".format("成功" if _r["ok"] else "失败", _args[0], _g))
+            return 0
+        if _act == "cooldown":
+            import emotion as _em
+            _r = _em.hijack_cooldown()
+            print(_r.get("line") or "当前不在情绪冷却窗里。")
+            return 0
+        if _act == "compound":
+            import emotion as _em2
+            _c = _em2.compound_mood()
+            print("当前心情：" + (_c.get("compound") or "—"))
+            return 0
+        if _act == "quality":
+            import emotion as _em3
+            _q = _em3.desire_quality()
+            if _q.get("note"):
+                print(_q["note"])
+            else:
+                print("深度记忆 {} / 浅层 {}，占比 {}".format(
+                    _q.get("deep", 0), _q.get("shallow", 0), _q.get("deep_ratio", "—")))
+            return 0
+        if _act == "overload":
+            import persona as _po
+            _o = _po.overload_check()
+            print(_o.get("line") or "当前 {} 件未收敛（未达阈值）".format(_o["count"]))
+            return 0
+        if _act == "gap":
+            import persona as _pg
+            _args = list(getattr(args, "text", []) or [])
+            if _args and _args[0] == "report":
+                _r = _pg.knowledge_gap_report()
+                print("有效缺口 {} / 盲区 {} / 共 {}".format(
+                    _r["valid_gap"], _r["known_miss"], _r["total"]))
+                if _r.get("hint"):
+                    print("  " + _r["hint"])
+                return 0
+            if not _args:
+                print("用法：mind gap <主题> [--known]  或  mind gap report", file=sys.stderr)
+                return 1
+            _known = "--known" in _args
+            _topic = " ".join(a for a in _args if not a.startswith("--"))
+            _pg.knowledge_gap_mark(_topic, known=_known)
+            print("已记录{}：{}".format("盲区" if _known else "有效缺口", _topic))
+            return 0
+        if _act == "intuition":
+            import persona as _pi
+            _args = list(getattr(args, "text", []) or [])
+            if len(_args) < 3:
+                print("用法：mind intuition <主题> <做过次数> <成功率0-1>", file=sys.stderr)
+                return 1
+            try:
+                _h = int(_args[1]); _sr = float(_args[2])
+            except ValueError:
+                print("次数要整数、成功率要小数（如 0.85）", file=sys.stderr)
+                return 1
+            _r = _pi.intuition_gate(_args[0], _h, _sr)
+            print(_r.get("line") or "未达直觉通道门槛（需 ≥5 次且成功率 ≥80%）。")
             return 0
         if _act == "brake":
             import persona as _p7

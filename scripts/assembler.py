@@ -248,4 +248,28 @@ def ls4_insights() -> list:
                        + "——这轮少问一层，别追。")
     except Exception:
         pass
+    # ④ 杏仁核劫持冷却窗（LS4-013）
+    try:
+        import emotion as _emo2
+        _hj = _emo2.hijack_cooldown()
+        if _hj.get("in") and _hj.get("line"):
+            out.append(_hj["line"])
+    except Exception:
+        pass
+    # ⑤ 信息过载自检（LS4-004）
+    try:
+        import persona as _p3
+        _ov = _p3.overload_check()
+        if _ov.get("warn") and _ov.get("line"):
+            out.append(_ov["line"])
+    except Exception:
+        pass
+    # ⑥ 六欲满足质量（LS4-015）
+    try:
+        import emotion as _emo3
+        _q = _emo3.desire_quality()
+        if _q.get("note"):
+            out.append("[满足质量] " + _q["note"])
+    except Exception:
+        pass
     return out
