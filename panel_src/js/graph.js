@@ -6,7 +6,14 @@ const GRAPH = { data: null, pos: [], yaw: 0.6, pitch: -0.35, dist: 360,
                 selected: null, hover: null, loaded: false, nbrs: null, anim: null,
                 pathEdges: null, hideIsolated: false, stats: null, deg: null,
                 colorBy: "importance", communityHue: null, communities: null,
-                layout: "force", timePct: 100, timeMin: 0, timeMax: 0, hoverEdge: null };
+                layout: "force", timePct: 100, timeMin: 0, timeMax: 0, hoverEdge: null,
+                // LS5（v6.9.1）可读性三件套：
+                //   lod        —— 语义缩放级别（按 dist 自动推：far/mid/near）
+                //   aggregate  —— 屏幕空间密度聚合（挤成一点的节点合成 +N）
+                //   labelMode  —— 标签策略：auto（碰撞检测）/ all（全显示）/ none
+                lod: "mid", aggregate: true, labelMode: "auto",
+                // 显示密度档位（LS5 v6.9.1）：clean 清爽 / balanced 平衡 / full 全部
+                density: "balanced" };
 const LAYER_COLOR = { cortex: "#d9a441", hippo: "#5fa8a0", dust: "#5d646e", archive: "#8f92b8" };
 // 颜色 = 重要程度（与图例一致）：红=很重要 / 金=较重要 / 青=一般 / 灰=不重要；人格星核专属暖金
 // 主题跟随：取 --node-* RGB 三元组（浅色主题在 enhance.css 里覆盖为深色版本）
@@ -370,6 +377,65 @@ function renderGraph(){
     if (p.z < GRAPH.dist * 0.9 && p.s > 0.12) shown.add(i);
   });
 
+  // ---- LS5（v6.9.1）clean 档信息量剪枝：从源头减少节点，而非事后聚合 ----
+  // 诊断：456 条记忆里绝大多数度数为 1（只连人格星核）——它们贡献拥挤却不含结构。
+  // clean 档只画"有结构"的：星核 / 度数≥2 / 重要度≥0.7 / 选中及邻居。
+  if (GRAPH.density === "clean"){
+    const _keep = new Set();
+    shown.forEach(i => {
+      const n = nodes[i];
+      const _deg = (GRAPH.deg && GRAPH.deg[i]) || 0;
+      const _imp = n.importance == null ? 0.5 : n.importance;
+      const _isCore = (n.layer === "persona" || n.kind === "persona");
+      const _sel = (GRAPH.selected === i);
+      const _nbr = (GRAPH.selected != null && GRAPH.nbrs && GRAPH.nbrs.has(i));
+      const _search = (GRAPH.searchHits && GRAPH.searchHits.includes(i));
+      if (_isCore || _deg >= 2 || _imp >= 0.7 || _sel || _nbr || _search) _keep.add(i);
+    });
+    // 原地收缩 shown（用 delete 而非重新赋值，避免影响下游闭包）
+    [...shown].forEach(i => { if (!_keep.has(i)) shown.delete(i); });
+  }
+
+  // ---- LS5（v6.9.1）语义缩放：按相机距离自动定 LOD 级别 ----
+  // 远景(>520) 只给簇名；中景(300~520) 给 hub+高重要度节点的名字；近景(<300) 全给（仍走碰撞检测）。
+  // 这样"节点多的时候不乱"，缩近才逐层展开细节——就是语义缩放。
+  let _lod = GRAPH.dist > 520 ? "far" : (GRAPH.dist > 300 ? "mid" : "near");
+  // 密度档位强制覆盖自动 LOD（用户手动选择优先于自动判断）
+  if (GRAPH.density === "clean") _lod = "far";
+  else if (GRAPH.density === "full") _lod = "near";
+  GRAPH.lod = _lod;
+  // 聚合与标签策略随档位联动
+  GRAPH.aggregate = GRAPH.density !== "full";
+  GRAPH.labelMode = GRAPH.density === "full" ? "all" : "auto";
+
+  // ---- LS5 屏幕空间密度聚合：把挤在 ~14px 内的节点合成一个簇点（+N）----
+  // 只在"远景/中景"或节点数超过 120 时启用，近景不聚合（要看单个节点）。
+  const _groups = new Map();     // key -> {x, y, members:[i], topImp, topDeg}
+  const _aggOn = GRAPH.aggregate && GRAPH.density !== "full" && (_lod !== "near" || shown.size > 160);
+  if (_aggOn){
+    // LS5：聚合格子大小随缩放联动——缩得越远格子越大、聚合越强（LOD 聚合的经典做法）。
+    // 这样远景一眼看结构（几十个大团），近景才逐个数节点。
+    let CELL = 14;
+    if (GRAPH.density === "clean")  CELL = 30;
+    else if (_lod === "far")        CELL = 26;
+    else if (_lod === "mid")        CELL = 18;
+    shown.forEach(i => {
+      const p = proj[i];
+      const gx = Math.round(p.x / CELL), gy = Math.round(p.y / CELL);
+      const key = gx + ":" + gy;
+      const cur = _groups.get(key);
+      const imp = nodes[i].importance == null ? 0.5 : nodes[i].importance;
+      const deg = (GRAPH.deg && GRAPH.deg[i]) || 0;
+      if (!cur) _groups.set(key, { x: p.x, y: p.y, members: [i], topImp: imp, topDeg: deg, top: i });
+      else {
+        cur.members.push(i);
+        if (imp > cur.topImp || (imp === cur.topImp && deg > cur.topDeg)){
+          cur.topImp = imp; cur.topDeg = deg; cur.top = i; cur.x = p.x; cur.y = p.y;
+        }
+      }
+    });
+  }
+
   // 注意力焦点：选中的节点 + 它的直接邻居被"点亮"，其余压暗（激活扩散 / 侧抑制）
   const sel = GRAPH.selected;
   const hot = new Set();
@@ -461,16 +527,72 @@ function renderGraph(){
     ctx.shadowBlur = 0;
     if (focusHit){ ctx.lineWidth = 2; ctx.strokeStyle = "rgb(" + P.focusRing + ")"; ctx.stroke(); }
     const labelable = (GRAPH.selected === i || (sel != null && hot.has(i) && i !== sel) || (GRAPH.selected == null && n.importance >= 0.8));
-    if (p.s > 0.45 && labelable && shown.has(i)){
-      ctx.globalAlpha = dim ? 0.35 : ctx.globalAlpha;
-      ctx.font = (GRAPH.selected === i ? "bold 11px" : "10px") + " system-ui,sans-serif";
-      ctx.fillStyle = GRAPH.selected === i ? "rgba(" + P.path + ",.98)" : "rgba(" + P.label + ",.95)";
-      ctx.fillText((n.gist || "").slice(0, GRAPH.selected === i ? 16 : 12), cx + p.x + r + 4, cy + p.y + 4);
+    // LS5 标签策略：按 LOD 收紧阈值，再走屏幕空间碰撞检测——重叠的只留"更要紧"的那个。
+    // 远景只给高重要度 + hub；中景放宽；近景几乎全给（但仍防重叠）。
+    const _imp = n.importance == null ? 0.5 : n.importance;
+    const _deg = (GRAPH.deg && GRAPH.deg[i]) || 0;
+    const _hub = _deg >= 4;
+    let _lodOk;
+    if (_lod === "far")       _lodOk = (_imp >= 0.75 || _hub || GRAPH.selected === i);
+    else if (_lod === "mid")  _lodOk = (_imp >= 0.5 || _hub || GRAPH.selected === i);
+    else                      _lodOk = true;
+    // 优先级：选中 > 搜索命中 > 高重要度 > hub > 其余
+    const _pri = (GRAPH.selected === i ? 1000 : 0)
+               + (GRAPH.searchHits && GRAPH.searchHits.includes(i) ? 500 : 0)
+               + _imp * 100 + Math.min(_deg, 10) * 5;
+    if (labelable && shown.has(i) && _lodOk && GRAPH.labelMode !== "none" && p.s > 0.18){
+      const _txt = (n.gist || "").slice(0, GRAPH.selected === i ? 16 : 12);
+      if (_txt){
+        ctx.font = (GRAPH.selected === i ? "bold 11px" : "10px") + " system-ui,sans-serif";
+        const _tw = ctx.measureText(_txt).width;
+        const _lx = cx + p.x + r + 4, _ly = cy + p.y + 4;
+        // 碰撞检测：与已画标签的矩形比（留 2px 边距）
+        let _clash = false;
+        if (GRAPH.labelMode === "auto" && GRAPH.selected !== i){
+          for (const rc of _labelRects){
+            if (_lx < rc.x + rc.w + 2 && _lx + _tw + 2 > rc.x
+                && _ly - 9 < rc.y + rc.h && _ly + 3 > rc.y){ _clash = true; break; }
+          }
+        }
+        if (!_clash){
+          _labelRects.push({ x: _lx, y: _ly - 9, w: _tw, h: 12, pri: _pri });
+          ctx.globalAlpha = dim ? 0.35 : ctx.globalAlpha;
+          ctx.fillStyle = GRAPH.selected === i ? "rgba(" + P.path + ",.98)" : "rgba(" + P.label + ",.95)";
+          ctx.fillText(_txt, _lx, _ly);
+        }
+      }
     }
     ctx.globalAlpha = 1;
   };
+  // LS5：标签碰撞检测的占位表——重要的先画先占位，不重要的被挤掉，
+  // 密集区域里保住的总是最该读的那几个标签（drawNode 内按需 push/查询）。
+  const _labelRects = [];
   order.forEach(i => { if (hot.size && !hot.has(i)) drawNode(i); });
   order.forEach(i => { if (!hot.size || hot.has(i)) drawNode(i); });
+
+  // ---- LS5 聚合点渲染：密集区合成一个「+N」大点，避免一片糊在一起 ----
+  // 只在 _aggOn 时有内容；单成员组跳过（那本来就有自己的节点点了）。
+  if (_aggOn && _groups.size){
+    for (const g of _groups.values()){
+      if (g.members.length < 2) continue;
+      const n0 = nodes[g.top];
+      const base = nodeColor(n0, P);
+      // 圆半径随合并成员数增长（封顶），让"大团"在远景也能一眼看出
+      const rr = 4 + Math.min(g.members.length, 24) * 0.85 + g.topImp * 5;
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath(); ctx.arc(cx + g.x, cy + g.y, rr, 0, Math.PI * 2);
+      ctx.fillStyle = base; ctx.fill();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = "rgba(" + P.label + ",.35)"; ctx.stroke();
+      // 数量角标
+      ctx.globalAlpha = 1;
+      ctx.font = "bold 9px system-ui,sans-serif";
+      ctx.fillStyle = "rgba(" + P.focus + ",.95)";
+      ctx.textAlign = "center";
+      ctx.fillText("+" + g.members.length, cx + g.x, cy + g.y + 3);
+      ctx.textAlign = "left";
+    }
+    ctx.globalAlpha = 1;
+  }
 
   // ---- 簇标签（LOD）：缩远时在每簇重心写名字 ----
   // 为什么需要：171 个点 + 231 条边，缩到全景时单个节点的标签全挤在一起没法读。

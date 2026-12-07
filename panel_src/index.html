@@ -576,6 +576,11 @@
               <option value="force" selected>力导向</option>
               <option value="timeline">时间轴</option>
             </select>
+            <select id="graph-density" style="width:110px" title="显示密度：绽放=看结构（自动聚合密集节点、只标重点）；平衡=默认；全部=每个节点都画、都给标签（节点多时会挤）">
+              <option value="clean">清爽</option>
+              <option value="balanced" selected>平衡</option>
+              <option value="full">全部</option>
+            </select>
             <label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none"
                    title="默认全部显示：每条记忆都有人格连线，图不会断。取消勾选可只看有真实关联的记忆（更稀疏，适合记忆很多时找结构）">
               <input type="checkbox" id="graph-hide-isolated">只看有联想的
