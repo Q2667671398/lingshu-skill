@@ -1,5 +1,37 @@
 # 更新日志
 
+## v6.10.1（2026-12-07）
+
+### 🧠 LS4 第二批·心理学闭环（从「观测」走向「学习」）
+
+上一批只加了观测（情绪 signal、好奇双轴），这批把它们接成闭环。
+
+1. **LS4-002 好奇心收益回写**：新增好奇心账本 `curiosity_ledger.jsonl`——
+   `curiosity_mark()` 记一次好奇、`curiosity_settle(rid, gain)` 结算收益（>0 有收获 / 0 白追 / <0 添乱）、
+   `curiosity_score()` 算近 14 天命中率。**好奇从此能真正从经历里学习**，不再只能单调漂移。
+2. **LS4-003 好奇心越界熔断**：`curiosity_brake_set(level)` —— 用户连续敷衍或明确拒绝后，
+   本会话压制好奇驱动（level 1 收敛 / 2 静默），默认 4h 自动解除。防止好奇心变成审问感。
+3. **LS4-011 情绪累积债务**：`emotion_debt_update()` —— 连续 ≥3 天 mood 偏负 → 累积成「未偿债务」，
+   注入时作为独立块提示；出现强正向事件自动冲销一级。**不再靠"每天提醒一次"这种记不住的方式**。
+4. **LS4-006 过度理性告警**：`over_reason_warning()` —— 理智高 + 近期 mood 偏负 + 负向情绪占比高
+   → 提示"先接住情绪再给方案"，防止把道理讲成冷脸。
+5. **LS4-008 分析瘫痪提醒**：`paralysis_check()` + `mind_weigh_log()` —— 同一决策 24h 内权衡 ≥3 次
+   → 提示"权衡够了，选个能回滚的先动"。
+6. **注入联动**：`assembler.ls4_insights()` 统一收集上述提示（没有对应情况就不产生内容，绝不硬凑）。
+
+**新增命令**：
+```bash
+brain.py mind debt          # 看情绪债
+brain.py mind curiosity     # 看好奇心账本命中率 + 熔断状态
+brain.py mind paralysis     # 看是否在反复权衡
+brain.py mind cxmark "追了什么"        # 记一次好奇
+brain.py mind cxsettle <rid> 1         # 结算（1 有收获 / 0 白追）
+brain.py mind brake [1|2|clear]        # 手动熔断/解除
+```
+
+---
+
+
 ## v6.9.1（2026-12-07）
 
 ### 🕸️ 记忆联想图谱可读性大改（LS5）：节点多也不乱
