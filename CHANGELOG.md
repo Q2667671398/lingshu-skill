@@ -1,5 +1,35 @@
 # 更新日志
 
+## v6.18.1（2026-12-08）
+
+### 🔒 LS3-099 innerHTML XSS 专项审计 + 守卫测试
+
+**审计范围**：panel 前端 193 处 `innerHTML`，筛出 16 处「含插值但未见 `esc()`」。
+
+**审计结论：当前零真风险。** 逐个核实后，16 处的插值内容全部属于以下几类：
+
+| 类型 | 例子 |
+|---|---|
+| 数字 | `Math.round(aff.affinity)`、`(r.sizes \|\| []).length`、`Number(x).toFixed(2)` |
+| 外层已转义 | `esc(data.first_seen_text)`、`esc(x.name)`、`esc(it.mtime_text)` |
+| 写死文案 | 「请先填目标目录的绝对路径」这类整句常量 |
+| 写死 HTML 片段 | 通知卡的 `<b>`/`<a>` 标签，数据侧（`rc.memories`）是数字 |
+
+**但人工审计不会随代码演进自动复检**，所以固化成守卫：
+
+新增 `tests/test_xss_innerhtml_guard.py`
+- 扫全部 `panel_src/js/*.js` 的 `innerHTML` 赋值（含**跨行模板**，首轮简单扫描会漏）
+- 提取每个 `${...}` 表达式，按安全模式判定（`esc()` / `Number()` / `Math.*` / `.length` / 字面量 / 三元）
+- 可疑项若不在 `SAFE_LINES` 白名单 → **FAIL**，并提示「加 `esc()`，或登记白名单并写明理由」
+- 16 处已登记，每条都带具体理由
+
+**守卫自身做了负向验证**：临时塞入 `document.body.innerHTML = `<div>${u}</div>``
+→ 测试立即报 `dochealth.js:128 发现 1 处未登记的 innerHTML 插值风险`；撤销后恢复 PASS。
+**这证明守卫真的会亮红灯，不是摆设。**
+
+---
+
+
 ## v6.17.1（2026-12-08）
 
 ### 🧪 测试补盲 12 项 —— 并抓到一个真 bug
