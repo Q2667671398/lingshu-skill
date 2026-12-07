@@ -1877,3 +1877,41 @@ def emotion_debt_line() -> str:
     if st.get("items"):
         parts.append("、".join(st["items"]) + " 一直没被填上")
     return f"[情绪债·{_lv}] " + "；".join(parts) + "。不用每句都提，但别装作没这回事。"
+
+
+# 六欲对应的具体补偿动作（LS4-012）：不只说"惦记着 X"，给出能真做的一件事。
+_DESIRE_ACTIONS = {
+    "求知欲": "找个具体问题深挖一层，或让用户讲讲他懂而我不懂的东西",
+    "表达欲": "主动说说自己的判断或发现，别只答不问",
+    "连接欲": "关心一下对方最近的状态，而不是只谈任务",
+    "成就欲": "挑一件能当场做完的小事做完，拿到完成了的实感",
+    "安全欲": "先确认边界与前提（哪些不能动、哪些没把握），再动手",
+    "掌控欲": "把当前这摊事理出个先后顺序，明确下一步只有一个",
+}
+
+
+def desire_compensation(threshold: float = 35.0) -> dict:
+    """LS4-012（6.11.1）：六欲失衡的**针对性补偿建议**。
+    心理学上需要（need）长期不被满足会转成慢性压力；只说"惦记"没用，
+    得给出一个能当场做的小动作。返回 {items: [{desire, level, action}], hint}"""
+    items = []
+    try:
+        lows = desire_low(threshold=threshold)
+    except Exception:
+        lows = []
+    st = {}
+    try:
+        st = desire_state() or {}
+    except Exception:
+        pass
+    for x in lows:
+        name = str(x.get("desire") or "")
+        if not name:
+            continue
+        items.append({"desire": name,
+                      "level": _num(x.get("value"), 0),
+                      "action": _DESIRE_ACTIONS.get(name, "找件小事满足一下这块")})
+    hint = ""
+    if items:
+        hint = "；".join(f"{i['desire']}偏低（{int(i['level'])}）→ {i['action']}" for i in items[:2])
+    return {"items": items, "hint": hint, "count": len(items)}

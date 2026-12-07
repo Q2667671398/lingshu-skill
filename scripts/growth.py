@@ -5643,3 +5643,54 @@ if __name__ == "__main__":
     _ensure_utf8_stdout()
     sys.exit(run())
 
+
+# ---------------------------------------------------------------- LS4（6.11.1）
+def rationalization_check(knowledge_rows: list | None = None) -> dict:
+    """LS4-007：合理化检测（假理性）——心理学上最隐蔽的认知偏差不是"没推理"，
+    而是"先有结论再凑理由"（rationalization 而非 rationality）。
+
+    判据：某条知识的证据链里，source_ids 指向的记忆**创建时间晚于**知识本身的
+    创建时间 mins_lag 分钟以上 → 结论先下、证据后凑，标记为可疑。
+    这不是判决，只是给自省一个线索。"""
+    import json as _json
+    if knowledge_rows is None:
+        try:
+            knowledge_rows = load_knowledge()
+        except Exception:
+            return {"checked": 0, "suspect": []}
+    # 记忆 id -> created
+    mem_ts = {}
+    try:
+        import memory as _mem
+        for m in _mem.load_all():
+            if m.get("id"):
+                mem_ts[m["id"]] = _num(m.get("created"), 0)
+    except Exception:
+        pass
+
+    MIN_LAG = 600   # 10 分钟：结论比证据早 10 分钟以上才算"先有结论"
+    suspects = []
+    checked = 0
+    for k in (knowledge_rows or []):
+        if not isinstance(k, dict):
+            continue
+        src = [s for s in (k.get("source_ids") or []) if isinstance(s, str)]
+        if not src:
+            continue
+        k_ts = _num(k.get("created"), 0)
+        if not k_ts:
+            continue
+        checked += 1
+        later = []
+        for sid in src:
+            m_ts = mem_ts.get(sid)
+            if m_ts and m_ts > k_ts + MIN_LAG:
+                later.append(sid)
+        # 过半证据都晚于结论 → 高度可疑
+        if later and len(later) * 2 >= len(src):
+            suspects.append({"id": k.get("id"), "title": str(k.get("title") or "")[:60],
+                             "later_evidence": len(later), "total_evidence": len(src)})
+    return {"checked": checked, "suspect": suspects,
+            "ok": not suspects,
+            "hint": (f"{len(suspects)} 条知识的证据比结论晚出现——可能是在给已有结论凑理由，"
+                     "建议人工复核这几条") if suspects else ""}

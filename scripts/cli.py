@@ -1878,11 +1878,72 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     except Exception as _e:
         log_event("daily", f"好奇轨迹段生成失败（不影响日记）：{_e}", level="warn")
 
+    # ③.7 LS4-018（v6.11.1）：理智自查段——今天有没有"讲道理不讲人"或"先有结论后凑证据"。
+    # 心理学上最隐蔽的偏差不是不思考，而是把合理化误当理性。
+    try:
+        _self_chk = []
+        # ① 过度理性：理智高但情绪偏负
+        try:
+            import persona as _p_ow
+            _ow = _p_ow.over_reason_warning()
+            if _ow.get("warn"):
+                _self_chk.append("今天有点过于讲道理了——对方情绪偏沉时我还在给方案。")
+        except Exception:
+            pass
+        # ② 合理化：知识库里证据比结论晚出现
+        try:
+            import growth as _g_rr
+            _rr = _g_rr.rationalization_check()
+            if _rr.get("suspect"):
+                _names = "、".join((x.get("title") or "")[:14] for x in _rr["suspect"][:2])
+                _self_chk.append(f"有 {len(_rr['suspect'])} 条结论的证据是后补的（{_names}），"
+                                 "可能是先想好了再找理由。")
+        except Exception:
+            pass
+        if _self_chk:
+            body.append("")
+            body.append("今天理智上要自查的地方：")
+            for _s in _self_chk:
+                body.append("　◦ " + _s)
+    except Exception as _e:
+        log_event("daily", f"理智自查段生成失败（不影响日记）：{_e}", level="warn")
+
+    # ③.8 LS4-019（v6.11.1）：未偿情绪债延续段——昨天欠的今天还了没。
+    # 情绪不会每天清零，连着几天低落会累积成底色；这里把"账"续上。
+    try:
+        import emotion as _emo_dbt
+        _debt = _emo_dbt.emotion_debt_update()
+        _dlv = int(_debt.get("debt_level") or 0)
+        if _dlv > 0:
+            _lvtxt = {1: "还有点", 2: "明显", 3: "比较重"}.get(_dlv, "有点")
+            _dparts = []
+            if _debt.get("days_negative"):
+                _dparts.append(f"连着 {_debt['days_negative']} 天心情偏沉")
+            if _debt.get("items"):
+                _dparts.append("、".join(_debt["items"][:3]) + " 一直空着")
+            body.append("")
+            body.append(f"这笔情绪债{_lvtxt}还挂着：" + "，".join(_dparts)
+                        + "。今天没算还清，先记在这儿。")
+        elif _debt.get("cleared_at") and now_ts() - _num(_debt.get("cleared_at"), 0) < 86400:
+            body.append("")
+            body.append("前几天欠的那点情绪债，今天算是还上了。")
+    except Exception as _e:
+        log_event("daily", f"情绪债延续段生成失败（不影响日记）：{_e}", level="warn")
+
     # ④ 没被填满的渴望：说成"惦记"而不是"指标偏低"
     low = desire_low()
     if low:
         _names = "、".join(x["desire"] for x in low)
         body.append(f"心里也有点惦记着 {_names} 这一块，今天没怎么顾上。写下来的时候反倒松了口气。")
+        # LS4-012（v6.11.1）：不只说"惦记"，给一件能真做的小事
+        try:
+            import emotion as _emo_cp
+            _cp = _emo_cp.desire_compensation()
+            if _cp.get("items"):
+                _first = _cp["items"][0]
+                body.append(f"　明天可以试试：{_first['action']}。")
+        except Exception:
+            pass
         if not dry_run:
             desire_nudge({x["desire"]: 5.0 for x in low}, cooldown=20 * HOUR)
     else:
