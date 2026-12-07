@@ -273,3 +273,51 @@ def ls4_insights() -> list:
     except Exception:
         pass
     return out
+
+
+def reason_emotion_ratio() -> dict:
+    """LS4-025：理性/情绪配比。
+    依据（网易）："理性像是方向盘，情绪则像油箱，提供前行的能量。缺一不可。
+    当一个人长期压抑情绪、过度理性，他就像开着没油的车，方向再精准，也无法前行。"
+    用简单代理指标算配比：分析类记忆 vs 感受类记忆。"""
+    out = {"analyze": 0, "feel": 0, "ratio": None, "line": ""}
+    try:
+        import memory as _mem
+        rows = _mem.load_all()[-200:]
+    except Exception:
+        return out
+    _A = ("方案", "原因", "逻辑", "分析", "优化", "实现", "参数", "架构", "根因", "步骤")
+    _F = ("感受到", "我觉得", "情绪", "心里", "难受", "开心", "委屈", "累了", "想要")
+    for r in rows:
+        txt = str(r.get("text") or "")
+        if any(w in txt for w in _A):
+            out["analyze"] += 1
+        if any(w in txt for w in _F):
+            out["feel"] += 1
+    tot = out["analyze"] + out["feel"]
+    if tot >= 20:
+        out["ratio"] = round(out["analyze"] / tot, 3)
+        if out["ratio"] >= 0.85:
+            out["line"] = ("[提示·油箱快空了] 最近记的 {} 条里有 {}% 是分析/方案类，"
+                           "感受类的只有 {} 条。理性在开车，但油快没了——"
+                           "说点自己的感受，别只做分析。").format(tot, int(out["ratio"] * 100), out["feel"])
+    return out
+
+
+def labeling_prompt(user_text: str) -> dict:
+    """LS4-029：情绪标注（affect labeling）主动引导。
+    依据（搜狐引利伯曼团队研究）："用语言把感受说出来，有助于降低杏仁核的过度反应，
+    让前额叶更好地参与调节。"
+    当用户情绪表达模糊（"有点烦""说不上来""不舒服"）时，主动给 2-3 个候选情绪名。"""
+    txt = str(user_text or "")
+    _VAGUE = ("有点烦", "说不上来", "不舒服", "感觉怪", "不对劲", "讲不清",
+              "不知道怎么说", "莫名", "心慌", "怪怪的", "空空的")
+    hit = next((v for v in _VAGUE if v in txt), "")
+    if not hit:
+        return {"vague": False, "candidates": [], "line": ""}
+    # 给候选（按常见度排序，覆盖不同极性）
+    cands = ["焦虑", "烦躁", "失落", "委屈", "疲惫"]
+    line = ("[先帮他把感觉说出来] 他说的是「{}」——这是模糊的。"
+            "先别给方案，帮他把感受命名（这本身就能降杏仁核反应），"
+            "可以从这几个里问：{}？").format(hit, " / ".join(cands[:3]))
+    return {"vague": True, "hit": hit, "candidates": cands[:3], "line": line}

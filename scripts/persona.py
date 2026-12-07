@@ -3566,3 +3566,97 @@ def cold_reply_check(reply_text: str) -> dict:
         line = ("[提示·这段回复偏冷] 分析/方案表述 {} 处，一句承接情绪的话都没有。"
                 "先加一句「我听到你现在...」，再讲方案。").format(an)
     return {"cold": cold, "analyze": an, "empathy": em, "line": line}
+
+
+# ---------------------------------------------------------------- 六期第二批（6.14.1）
+def futile_curiosity_warn(topic: str, days: float = 30.0) -> dict:
+    """LS4-020：好奇心「无用功」劝阻。
+    依据（小猫测试）："执着于一些事情，不达目的不罢休。但如果这件事情没有意义，
+    盲目坚持下去，只是在无端的浪费时间。"
+    curiosity_score 只做事后统计，这里做事前劝阻。
+    判据：同一主题近 N 天有 >=3 次 curioscity 结算为"白追"（gain<=0）。"""
+    path = HOME / "curiosity_ledger.jsonl"
+    out = {"topic": topic, "zero_hits": 0, "warn": False, "line": ""}
+    if not path.exists() or not topic:
+        return out
+    cutoff = now_ts() - days * 86400
+    words = [w for w in str(topic).split() if len(w) >= 2][:4] or [str(topic)[:8]]
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if _num(r.get("ts"), 0) < cutoff:
+                continue
+            g = r.get("settled")
+            if g is None or g > 0:
+                continue
+            ctx = str(r.get("context") or "")
+            if any(w in ctx for w in words):
+                out["zero_hits"] += 1
+        out["warn"] = out["zero_hits"] >= 3
+        if out["warn"]:
+            out["line"] = ("[提示·可能又白追] 这个主题（{}）近 {} 天已经追过 {} 次都没结果。"
+                           "动手前先问一句：这次追它，期望得到什么具体的东西？"
+                           "如果答不上来，先停在这。").format(
+                               str(topic)[:30], int(days), out["zero_hits"])
+    except OSError:
+        pass
+    return out
+
+
+def notice_mark(what: str, why: str = "") -> dict:
+    """LS4-022：好奇心「观察敏锐」奖励——记录"注意到用户没说但可能重要的事"。
+    依据（小猫测试正面特征）："喜欢关注别人不喜欢聚焦的人或事"。
+    这不同于追问/深挖：它是被动观察，不是主动探索。"""
+    path = HOME / "curiosity_ledger.jsonl"
+    import uuid
+    rid = "cq_{}_{}".format(int(now_ts()), uuid.uuid4().hex[:6])
+    row = {"rid": rid, "ts": int(now_ts()), "context": str(what)[:160],
+           "kind": "notice", "note": str(why)[:160], "settled": None}
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return row
+
+
+def observation_score(days: float = 30.0) -> dict:
+    """统计"观察敏锐"类好奇的表现：notice 型支出里有多少被确认有用。"""
+    path = HOME / "curiosity_ledger.jsonl"
+    out = {"notice_total": 0, "notice_settled": 0, "notice_positive": 0, "hint": ""}
+    if not path.exists():
+        return out
+    cutoff = now_ts() - days * 86400
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if _num(r.get("ts"), 0) < cutoff:
+                continue
+            if r.get("kind") != "notice":
+                continue
+            out["notice_total"] += 1
+            g = r.get("settled")
+            if g is not None:
+                out["notice_settled"] += 1
+                if g > 0:
+                    out["notice_positive"] += 1
+        if out["notice_total"] >= 5:
+            rate = out["notice_positive"] / max(1, out["notice_settled"])
+            if rate >= 0.5:
+                out["hint"] = "你的观察挺准（{} 次留意里 {} 次真有用），可以更相信自己的直觉。".format(
+                    out["notice_total"], out["notice_positive"])
+            elif out["notice_settled"] >= 3 and rate < 0.2:
+                out["hint"] = "留意到的东西大多没用上——可能太把细节当回事了。"
+    except OSError:
+        pass
+    return out
