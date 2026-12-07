@@ -98,7 +98,7 @@ DAY = 86400
 HOUR = 3600
 
 # ---------------------------------------------------------------- 库 schema 版本（v3.02 #16）
-WEEK = 7 * 86400   # LS3-CONST（v5.101）：周常量，替换散落的 604800
+WEEK = 7 * 86400   # LS3-CONST（v5.101）：周常量，替换散落的 WEEK
 
 # 记忆库结构版本号落在 HOME/_meta.json。当前代码只认 1；读到更高版本说明
 # 数据是被更新版本写出的，盲写可能破坏未知字段——降级只读并留痕，由用户升级程序。
@@ -538,6 +538,7 @@ def load_config() -> dict:
                         atomic_json(path, _fresh)
             except Exception:
                 pass  # 写不动就跳过，内存里用新值也够
+    _validate_config_keys(locals().get("cfg", {}) )
     return cfg
 
 
@@ -729,6 +730,37 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception as _e:
         log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        pass
+
+
+def _validate_config_keys(cfg: dict) -> None:
+    """LS3-PERF（v5.104）：config.json 未知键警告——拼写错误的配置键会静默失效，
+    这里对一眼能认出的"疑似拼错"键打 warn（与已知键编辑距离≤2）。失败不影响加载。"""
+    if not isinstance(cfg, dict) or READONLY:
+        return
+    try:
+        _KNOWN = {
+            "mode", "owners", "admins", "remember_max_chars", "io_retry_timeout",
+            "rrf_k", "mmr_diversity", "mmr_lambda", "panel_idle_minutes",
+            "update_source", "log_level", "embed", "daily", "dream_min_interval_hours",
+            "custom_redact", "recall", "panel", "persona", "inject", "channel",
+            "theme", "language",
+        }
+        import json as _json
+        _prefix_ok = ("astro", "dsh", "cordis")
+        for k in cfg.keys():
+            k_l = str(k).lower()
+            if k_l in _KNOWN or k_l.startswith(_prefix_ok):
+                continue
+            # 编辑距离 ≤2 的疑似拼错
+            for known in _KNOWN:
+                if abs(len(known) - len(k_l)) <= 2:
+                    _diff = sum(1 for a, b in zip(k_l, known) if a != b) + abs(len(known) - len(k_l))
+                    if _diff <= 2:
+                        log_event("config", f"疑似拼错的配置键 '{k}'（是否想写 '{known}'？）",
+                                  level="warn")
+                        break
+    except Exception:
         pass
 
 

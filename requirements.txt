@@ -1,0 +1,9 @@
+# 灵枢核心零依赖（纯标准库，Python 3.10+）。
+# 本文件仅声明【可选增强】依赖——不装也能正常用：
+
+# 语义召回真向量模型（推荐，空闲 5 分钟自动卸载）：
+# 无 pip 依赖——通过 Ollama 服务使用 nomic-embed-text：
+#   https://ollama.com  →  ollama pull nomic-embed-text
+
+# 开发/测试可选：
+# pytest            # 部分测试文件兼容 pytest 收集
