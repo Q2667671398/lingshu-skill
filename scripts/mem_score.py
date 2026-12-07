@@ -324,3 +324,48 @@ def _cosine_sim(a: list, b: list) -> float:
     an = math.sqrt(sum(x * x for x in a)) or 1.0
     bn = math.sqrt(sum(x * x for x in b)) or 1.0
     return sum(x * y for x, y in zip(a, b)) / (an * bn)
+
+
+# ---------------------------------------------------------------- LS3-MEM（第三期）
+# 记忆可信度与健康度（LS3-MEM-01，v5.103）：每条记忆算一个 0-1 的可信度，
+# 召回展示与做梦建议可引用。三因子相乘：
+#   来源权重（user=1.0 / ai=0.7）× 证据链完整度（有 source_ids/evidence 加成）
+#   × 复核状态（confirmed=1.0 / pending=0.6 / 无标记=0.8）
+def credibility(m: dict) -> float:
+    if not isinstance(m, dict):
+        return 0.5
+    src = str(m.get("source") or "").lower()
+    _src_w = 1.0 if src == "user" else (0.7 if src == "ai" else 0.85)
+    _ev = 1.0
+    if m.get("source_ids") or m.get("evidence_ids"):
+        _ev = 1.0
+    elif m.get("verbatim"):
+        _ev = 0.95   # 原文封存可追溯
+    else:
+        _ev = 0.85   # 无证据链轻微降权
+    rv = str(m.get("review") or "").lower()
+    _rv_w = {"confirmed": 1.0, "pending": 0.6}.get(rv, 0.8)
+    _c = _src_w * _ev * _rv_w
+    # NaN/Inf 防
+    if _c != _c or _c in (float("inf"), float("-inf")):
+        return 0.5
+    return round(min(1.0, max(0.0, _c)), 3)
+
+
+# 语义衰减自适应（LS3-MEM-02，v5.103）：不同 kind 的记忆衰减速度不同——
+# 事实/教训/偏好是骨架，衰减打 0.5 折（记得更久）；对话流水/情绪事件是血肉，
+# 衰减 1.2 倍（更快让位）。返回衰减速度乘数，调用方拿它乘原衰减步长。
+_KIND_DECAY_MULT = {
+    "fact": 0.5, "insight": 0.5, "mistake": 0.5, "preference": 0.5, "habit": 0.6,
+    "relationship": 0.7,
+    "episode": 1.2, "emotion": 1.2,
+}
+
+
+def kind_decay_multiplier(m: dict) -> float:
+    k = str(m.get("kind") or "").lower() if isinstance(m, dict) else ""
+    mult = _KIND_DECAY_MULT.get(k, 1.0)
+    # correction（用户亲手改口）类永抗衰减（与 dream 淡忘守则一致）
+    if m.get("correction"):
+        mult = min(mult, 0.3)
+    return mult

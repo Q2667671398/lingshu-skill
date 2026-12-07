@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import pathlib
 import threading
 import time
 import zipfile
@@ -2136,7 +2137,10 @@ def _main(argv=None) -> int:
     p_init.add_argument("--force", action="store_true", help="重置人格档案（清空初识与演化历史）")
 
     p_rem = sub.add_parser("remember", help="写入一条记忆")
-    p_rem.add_argument("text", nargs="+")
+    p_rem.add_argument("--batch", metavar="FILE",
+                        help="从 JSONL 文件批量导入（每行一条 {text,kind,importance,tags,entities}）")
+    p_rem.add_argument("text", nargs="*", default=[],
+                       help="记忆正文；--batch 模式下可省略")
     p_rem.add_argument("--kind", default="fact", choices=KINDS)
     p_rem.add_argument("--importance", type=float, default=None, help="0-1 或 0-10")
     p_rem.add_argument("--emotion", default="", help="同时记下此刻的情绪（杏仁核标记，情绪强的记得更牢）")
@@ -3104,6 +3108,42 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "remember":
+        # LS3-MEM-03（v5.103）：--batch <file.jsonl> 批量导入——每行一条
+        # {"text": "...", "kind": "fact", "importance": 0.8, "tags": [...], "entities": [...]}
+        # 逐条 remember，失败行不中断，最后给汇总报告。
+        _batch_file = getattr(args, "batch", None)
+        if _batch_file:
+            _bp = pathlib.Path(_batch_file)
+            if not _bp.is_file():
+                print(f"[错误] 批量文件不存在：{_batch_file}", file=sys.stderr)
+                return 1
+            _ok = _fail = _skip = 0
+            for ln_no, raw in enumerate(_bp.read_text(encoding="utf-8-sig").splitlines(), 1):
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    row = json.loads(raw)
+                    txt = str(row.get("text") or "").strip()
+                    if not txt:
+                        _skip += 1
+                        continue
+                    _imp = row.get("importance")
+                    try:
+                        _imp = float(_imp) if _imp is not None else None
+                    except (TypeError, ValueError):
+                        _imp = None
+                    remember(txt, str(row.get("kind") or "fact"), _imp,
+                             [str(x) for x in (row.get("tags") or [])][:6],
+                             [str(x) for x in (row.get("entities") or [])][:6],
+                             str(row.get("source") or "user"))
+                    _ok += 1
+                except Exception as row_err:
+                    print(f"  第 {ln_no} 行失败：{row_err}", file=sys.stderr)
+                    _fail += 1
+            print(f"批量导入完成：成功 {_ok} / 失败 {_fail} / 空行跳过 {_skip}")
+            audit_log("cli", "remember_batch", str(_bp), f"ok={_ok} fail={_fail}")
+            return 0 if _fail == 0 else 2
         # v3.02 #10：--ttl / --review-at 解析。ttl 支持天数（可小数）；
         # review-at 支持 YYYY-MM-DD（当天末尾）或裸时间戳。
         _ttl_days = _review_ts = None
