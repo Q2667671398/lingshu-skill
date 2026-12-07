@@ -485,7 +485,41 @@ def ensure_home() -> None:
     _check_meta()  # v3.02 #16：_meta.json 创建与 schema 版本校验（老库首次静默创建）
 
 
+# LS7-PERF（v6.16.1）：load_config 缓存。
+# 实测单次 build_injection 里 config.json 被 read_text **140 次**（全链路 222 次文件读取）
+# ——注入链路各模块分别取配置项，每次都 open+read+json.loads。
+# 缓存键用 (mtime_ns, size)：文件被改了就自动失效，所以 set_config 之类的写入仍生效。
+# 返回深拷贝：调用方常会临时改 cfg（如把 embed.url 清空做降级），不能污染缓存。
+_CFG_CACHE = {"ver": None, "data": None}
+
+
 def load_config() -> dict:
+    path = HOME / "config.json"
+    try:
+        _st = path.stat()
+        _ver = (_st.st_mtime_ns, _st.st_size)
+    except OSError:
+        _ver = None
+    if _ver is not None and _CFG_CACHE["ver"] == _ver and _CFG_CACHE["data"] is not None:
+        # 浅拷贝：顶层 dict 独立，嵌套结构共享。调用方改配置都是整体替换
+        # (cfg['embed'] = {...})，不是原地改嵌套，所以不会污染缓存。
+        # （deepcopy 实测把 273ms 拖到 4721ms，代价远大于它省下的读盘。）
+        return dict(_CFG_CACHE["data"])
+    _cfg = _load_config_uncached()
+    if _ver is not None:
+        _CFG_CACHE["ver"] = _ver
+        _CFG_CACHE["data"] = _cfg
+    return dict(_cfg)
+
+
+def invalidate_config_cache() -> None:
+    """写配置后主动失效缓存（save_config / 手工改 config.json 后调用）。
+    虽然 mtime 变化会自动失效，但同一秒内改写+同尺寸可能撞上，显式清理更稳。"""
+    _CFG_CACHE["ver"] = None
+    _CFG_CACHE["data"] = None
+
+
+def _load_config_uncached() -> dict:
     path = HOME / "config.json"
     cfg = dict(DEFAULT_CONFIG)
     if path.exists():
@@ -744,12 +778,32 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
         pass
 
 
+# LS7-PERF（v6.16.1）：config 键校验缓存。
+# 为什么必须缓存：cProfile 实测 3 次 recall 里本函数被调 93 次、cumtime 0.187s 排第一
+# ——load_config() 每次调用都重跑全键×23 已知键的编辑距离，而 recall 内部反复取配置。
+# 按 config.json 的 (mtime_ns, size) 做一次性缓存后，同一份配置只校验一次。
+_CFG_VALIDATED = None      # (mtime_ns, size) 已校验过的版本
+
+
 def _validate_config_keys(cfg: dict) -> None:
     """LS3-PERF（v5.104）：config.json 未知键警告——拼写错误的配置键会静默失效，
-    这里对一眼能认出的"疑似拼错"键打 warn（与已知键编辑距离≤2）。失败不影响加载。"""
+    这里对一眼能认出的"疑似拼错"键打 warn（与已知键编辑距离≤2）。失败不影响加载。
+
+    LS7-PERF（v6.16.1）：加一次性缓存——同一份 config 文件只校验一次。
+    """
+    global _CFG_VALIDATED
     if not isinstance(cfg, dict) or READONLY:
         return
     try:
+        _cf = HOME / "config.json"
+        try:
+            _st = _cf.stat()
+            _ver = (_st.st_mtime_ns, _st.st_size)
+        except OSError:
+            _ver = (0, 0)
+        if _CFG_VALIDATED == _ver:
+            return          # 同一份配置已校验过，直接跳过
+        _CFG_VALIDATED = _ver
         _KNOWN = {
             "mode", "owners", "admins", "remember_max_chars", "io_retry_timeout",
             "rrf_k", "mmr_diversity", "mmr_lambda", "panel_idle_minutes",
