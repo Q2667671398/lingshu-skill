@@ -3055,6 +3055,7 @@ def _main(argv=None) -> int:
                             help="revive 的目标活跃层（默认 cortex）")
     mem_sub.add_parser("diagnose", help="数据自诊断：死链、冲突未裁决、数据膨胀、来源归属完整率、折叠状态")
     mem_sub.add_parser("fix-links", help="一键清理死链：摘除指向不存在 id 的 links/conflicts/superseded_by（不删记忆）")
+    mem_sub.add_parser("scan-degenerate", help="LS7：扫描全库找模型重复退化污染（只报告不删）")
     p_mem_boost = mem_sub.add_parser("boost", help="遗忘纠正（v3.01）：判定某条淡忘记忆仍重要时拉回——R 回 1、稳定度 ×1.5")
     p_mem_boost.add_argument("id", help="记忆 id（如 m_xxx）")
     # #28 记忆冻结：保留但不主动出现（召回/注入/做梦都跳过），可随时解冻
@@ -7219,6 +7220,22 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "memory":
+
+        # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
+        if getattr(args, "memory_action", None) == "scan-degenerate":
+            import memory as _mem7
+            _r = _mem7.scan_degenerate()
+            print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
+                _r["scanned"], _r["count"]))
+            for _h in _r["hits"][:20]:
+                print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
+                print("     原因：{}".format(_h["reason"]))
+                print("     预览：{}".format(_h["preview"]))
+            if _r["count"] > 20:
+                print("  …共 {} 条，只显示前 20".format(_r["count"]))
+            if _r["count"]:
+                print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
+            return 0
         mem_cmd = getattr(args, "mem_cmd", None)
         if mem_cmd == "export":
             # IDEA-08 记忆交换导出
@@ -7260,6 +7277,22 @@ def _main(argv=None) -> int:
             else:
                 print("没有死链，库里干干净净。")
             return 0
+        # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
+        if mem_cmd == "scan-degenerate":
+            import memory as _mem7
+            _r = _mem7.scan_degenerate()
+            print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
+                _r["scanned"], _r["count"]))
+            for _h in _r["hits"][:20]:
+                print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
+                print("     原因：{}".format(_h["reason"]))
+                print("     预览：{}".format(_h["preview"]))
+            if _r["count"] > 20:
+                print("  …共 {} 条，只显示前 20".format(_r["count"]))
+            if _r["count"]:
+                print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
+            return 0
+
         if mem_cmd == "boost":
             try:
                 r = boost(args.id)
