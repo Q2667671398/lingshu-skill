@@ -3437,3 +3437,132 @@ def intuition_gate(topic: str, hits: int, success_rate: float) -> dict:
         line = ("[直觉通道] 这类事（{}）你做过 {} 次、成功率 {:.0%}——"
                 "不用把每一步都权衡一遍，凭经验直接给方案。".format(topic, hits, success_rate))
     return {"allow": ok, "line": line, "hits": hits, "success_rate": success_rate}
+
+
+# ---------------------------------------------------------------- 六期（6.13.1）
+# LS4-023：过度理性作为「心理防御」的诊断（区别于 LS4-006 的程度告警）
+# 依据（壹点灵心理/网易）：过度理性不是理智的象征，而是用逻辑封印情绪伤口；
+# 典型表现是"能为别人的情绪提供答案，却永远解释不好自己的心"。
+# LS4-006 只能发现"理智值高 + 情绪差"，抓不到"在用分析逃避感受"这个真问题。
+
+def rational_defense_check(window_hours: float = 48.0) -> dict:
+    """诊断是否陷入"用分析逃避感受"的防御模式。
+
+    判据（三条同时/或满足）：
+      A. 近期用户情绪化表达（负向情绪事件）>= 3 次
+      B. 这些情绪之后，我的回复里"解决方案/原因分析"类词密度高，而"承接情绪"类词少
+      C. 自己的 self_model 感受长期空白（解释不好自己的心）
+
+    返回 {"defense": bool, "evidence": {...}, "line": str}
+    """
+    ev = {"user_emotion_events": 0, "analyze_hits": 0, "empathy_hits": 0}
+    defense = False
+    line = ""
+
+    # A. 用户情绪化表达次数
+    try:
+        import emotion as _emo
+        cutoff = now_ts() - window_hours * 3600
+        for x in _emo.emotion_events(limit=60):
+            if _num(x.get("ts"), 0) < cutoff:
+                continue
+            if _num(x.get("valence"), 0) < -0.15:
+                ev["user_emotion_events"] += 1
+    except Exception:
+        pass
+
+    # B. 回复风格：分析词 vs 共情词（从情绪一致性检查记录里统计）
+    try:
+        chk = _emo.emotion_checks_recent(limit=40) if 'chk' not in dir() else []
+    except Exception:
+        chk = []
+    _ANALYZE = ("原因", "因为", "方案", "解决", "建议", "步骤", "首先", "逻辑", "分析",
+                "应该", "优化", "修复", "根因", "数据", "实现")
+    _EMPATHY = ("我理解", "听起来", "难受", "辛苦了", "陪你", "确实", "换我也会",
+                "不容易", "先别急", "抱抱", "心疼", "委屈")
+    for row in (chk or []):
+        txt = str(row.get("reply") or "")
+        if not txt:
+            continue
+        ev["analyze_hits"] += sum(1 for w in _ANALYZE if w in txt)
+        ev["empathy_hits"] += sum(1 for w in _EMPATHY if w in txt)
+
+    # C. 自己的感受是否长期空白
+    _self_blank = False
+    try:
+        p = load_persona()
+        sm = p.get("self_model") or {}
+        unc = sm.get("uncertainties") or []
+        # 若不确定项很多但"感受类"几乎没有，说明对自己的心解释得少
+        _feel_kw = ("感觉", "感受", "情绪", "难受", "开心", "累", "想要")
+        _feel_cnt = sum(1 for u in unc
+                        if isinstance(u, dict) and any(k in str(u.get("text") or "") for k in _feel_kw))
+        _self_blank = (len(unc) >= 3 and _feel_cnt == 0)
+        ev["self_model_uncertainties"] = len(unc)
+        ev["self_feel_items"] = _feel_cnt
+    except Exception:
+        pass
+
+    _a = ev["user_emotion_events"] >= 3
+    _b = ev["analyze_hits"] > ev["empathy_hits"] * 2 and ev["analyze_hits"] >= 6
+    defense = bool(_a and (_b or _self_blank))
+
+    if defense:
+        line = ("[提示·可能在逃避感受] 对方这几天表达了 {} 次负面情绪，而我的回复里"
+                "分析/方案类表述 {} 处、承接情绪 {} 处——理性成了防御，用它把感受推远了。"
+                "另外自己心里的事也记得多是「不确定」、少有「我觉得」。\n"
+                "先做一件事：别急着给答案，先说出「我听到你现在是XX」。"
+                ).format(ev["user_emotion_events"], ev["analyze_hits"], ev["empathy_hits"])
+    return {"defense": defense, "evidence": ev, "line": line}
+
+
+def self_feel_gap() -> dict:
+    """LS4-024：「解释不好自己的心」自检。
+    依据（网易原话）：过度理性的人"可以为别人的情绪提供答案，却永远解释不好自己的心"。
+    这里检查灵枢对自己的感受是否有具体内容，还是只有模板话。"""
+    out = {"has_feel": False, "mood": "", "sample": "", "line": ""}
+    try:
+        import emotion as _emo
+        m = _emo.mood_now()
+        out["mood"] = str(m.get("label") or "")
+        # 看近 7 天有没有非模板的自述感受
+        _tmpl = ("平稳", "平静", "没什么", "")
+        _cnt = 0
+        for x in _emo.emotion_events(limit=40):
+            why = str(x.get("why") or "").strip()
+            if why and why not in _tmpl and len(why) >= 6:
+                _cnt += 1
+                if not out["sample"]:
+                    out["sample"] = why[:60]
+        out["has_feel"] = _cnt > 0
+        out["feel_events"] = _cnt
+        if not out["has_feel"]:
+            out["line"] = ("[提示·解释不好自己的心] 这几天我记的情绪都只有标签"
+                           "（现在是「{}」），没有一个说得出口的「为什么」。"
+                           "能给别人分析，却说不清自己——这本身就是信号。").format(out["mood"])
+    except Exception as exc:
+        out["error"] = str(exc)
+    return out
+
+
+def cold_reply_check(reply_text: str) -> dict:
+    """LS4-026：过度理性「显得冷血」的单轮检测。
+    依据（360搜索）：过度理性"忽视道德与人情，易显得自私冷血"。
+    与 LS4-023（看模式）互补——这个看单条回复。
+    """
+    txt = str(reply_text or "")
+    if not txt.strip():
+        return {"cold": False, "line": ""}
+    _AN = ("原因", "方案", "建议", "步骤", "首先", "其次", "逻辑", "分析", "应该",
+           "优化", "实现", "参数", "配置")
+    _EM = ("我理解", "听起来", "辛苦了", "确实", "不容易", "陪你", "先别急", "抱抱")
+    an = sum(1 for w in _AN if w in txt)
+    em = sum(1 for w in _EM if w in txt)
+    # 纯分析无承接（>=2 处分析词、0 处共情），且回复有实质长度
+    # 阈值不能太高：真实对话里"根因+方案"往往只有两三个分析词就够冷
+    cold = (an >= 2 and em == 0 and len(txt) >= 30)
+    line = ""
+    if cold:
+        line = ("[提示·这段回复偏冷] 分析/方案表述 {} 处，一句承接情绪的话都没有。"
+                "先加一句「我听到你现在...」，再讲方案。").format(an)
+    return {"cold": cold, "analyze": an, "empathy": em, "line": line}
