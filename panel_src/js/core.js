@@ -2908,6 +2908,12 @@ $("graph-color") && $("graph-color").addEventListener("change", e => {
 
 // 布局切换：力导向 ↔ 时间轴。时间轴把物理关掉，位置由 created 决定
 $("graph-layout") && $("graph-layout").addEventListener("change", e => {
+  // LS5（v6.9.1）：显示密度切换——clean 清爽 / balanced 平衡 / full 全部
+  const _gd = $("graph-density");
+  if (_gd) _gd.addEventListener("change", () => {
+    GRAPH.density = _gd.value || "balanced";
+    renderGraph();
+  });
   GRAPH.layout = e.target.value === "timeline" ? "timeline" : "force";
   const tb = $("graph-time");
   if (tb) tb.classList.toggle("hidden", GRAPH.layout !== "timeline");
