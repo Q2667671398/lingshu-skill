@@ -428,7 +428,7 @@ python scripts/brain.py skill borrow 质检评审 --as my-qa --note "改成适�
 3. **中文技能名**：`质检评审`、`灵枢` 这类名字直接可用，不需要拼音转写。
 4. **解析健壮**：frontmatter 支持引号、多行块标量（`|`/`>`），各家写的 SKILL.md 都能读对。
 
-把灵枢本体装成全局技能（一次性）：`skill install lingshu --from "E:\丁厚同\文档\程序\灵枢-skill" --force --yes`。
+把灵枢本体装成全局技能（一次性）：`skill install lingshu --from "<仓库路径>" --force --yes`。
 
 **DSH（DeepSeek）插件 · 只读可见**：DSH 桌面上安装的插件（如 `whale-girl-plus`）也能看到，但它们不是灵枢技能格式，只看不改：
 

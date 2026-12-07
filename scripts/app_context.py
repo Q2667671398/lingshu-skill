@@ -63,7 +63,7 @@ def _load_json(path: Path):
 def _encode_part(part: str) -> str:
     """APP 的目录名转义：ASCII 保留字母数字与 ._-，其余 ASCII 变 '-'，非 ASCII 变 ~XXXX。
 
-    实测 `E:\\丁厚同\\文档\\程序` → `--E-~4E01~539A~540C-~6587~6863-~7A0B~5E8F--`。
+    实测 `E:\\<用户名>\\文档\\程序` → `--E-~4E01~539A~540C-~6587~6863-~7A0B~5E8F--`。
     """
     out = []
     for ch in part:

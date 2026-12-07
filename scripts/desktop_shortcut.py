@@ -75,7 +75,7 @@ def _icon_path() -> Path | None:
     """快捷方式图标：优先用**数据目录**里的 ASCII 路径副本。
 
     为什么不直接用 `assets/lingshu.ico`：程序目录常常含中文
-    （如 `E:\\丁厚同\\文档\\程序\\灵枢-skill`），Explorer 有概率加载不了
+    （如 `E:\\<用户名>\\文档\\程序\\灵枢-skill`），Explorer 有概率加载不了
     IconLocation，回退成 wscript.exe 的**白色脚本图标**（实测踩过）。
     所以把图标复制到 `~/.brain-memory/lingshu.ico`（纯 ASCII、稳定存在）再用。
     """
@@ -106,7 +106,7 @@ def _write_launcher(port: int | None = None, script: Path | None = None) -> Path
     arg = f" --port {port}" if port else ""
     # VBS：0 = 隐藏窗口运行；路径含空格用双引号包住（VBS 里 "" 表示一个 "）。
     # ⚠ 必须以 **UTF-16LE + BOM** 写盘：wscript 默认按 ANSI 解析 .vbs，
-    # 而本项目路径常含中文（如 E:\丁厚同\...），UTF-8 会被当成 GBK 曲解，
+    # 而本项目路径常含中文（如 E:\<用户名>\...），UTF-8 会被当成 GBK 曲解，
     # 于是 pythonw 收到一个不存在的路径、静默退出（实测踩过）。
     lines = [
         "' 由灵枢生成：静默启动可视化面板",

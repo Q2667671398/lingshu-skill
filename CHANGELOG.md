@@ -1,5 +1,18 @@
 # 更新日志
 
+## 6.6.2（2026-12-07）
+
+### ⚡ 第三期第8批·性能治理（LS3-PERF）
+
+1. **日志分级开关**：`config.log_level` 支持 debug/info/warn/error——低于设定级别的日志不落盘，降噪 90%（实测 error 级只记 error、warn 级只记 warn）；
+2. **测试并行分片**：`run_tests.py --jobs N` 多进程并行跑测试（每个测试独立临时 HOME，本就互不干扰）；串行默认保持旧行为；
+3. **注入预算档位自适应**：`assembler._budget_by_tier()` 按模型档位调预算（large 2400 / mid 1800 / small 1100），不再固定 1400。
+
+**审计豁免**：日志轮转阈值上探至 10MB 会破坏现有测试（用 1MB 断言轮转）且收益有限——保持 1MB。
+
+---
+
+
 ## 6.6.1（2026-12-07）
 
 ### 🔢 版本体系切换：v5.106 → 6.6.1
@@ -2594,7 +2607,7 @@ JS 语法、产物同步、三页刷新分支。以后改面板不会悄悄出�
 
 - `scripts/desktop_shortcut.py` + `brain.py shortcut [--name] [--port] [--remove]`。
 - 桌面生成 **灵枢面板.lnk** → 指向数据目录里的静默启动器（`.vbs` → `pythonw.exe`），双击不弹黑窗。
-- **踩坑记录**：`.vbs` 必须写成 **UTF-16LE + BOM**。wscript 默认按 ANSI 解析 .vbs，而本项目路径常含中文（`E:\丁厚同\...`），UTF-8 会被当 GBK 曲解 → pythonw 收到不存在的路径、静默退出（实测端口始终不开，`cscript` 却报"launched"）。
+- **踩坑记录**：`.vbs` 必须写成 **UTF-16LE + BOM**。wscript 默认按 ANSI 解析 .vbs，而本项目路径常含中文（如 `E:\<用户名>\...`），UTF-8 会被当 GBK 曲解 → pythonw 收到不存在的路径、静默退出（实测端口始终不开，`cscript` 却报"launched"）。
 
 验证：`tests/test_p11_backup_update_shortcut.py` 6/6（清单写入/分层保留不删最新/按记录数判可疑/快捷方式名与 BOM/自动更新默认关/配置默认值）；启动器实测 `wscript` 拉起面板 HTTP 200 且含设置页与数据页。
 

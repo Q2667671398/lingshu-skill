@@ -23,7 +23,7 @@ def _fresh():
     os.environ["BRAIN_MEMORY_HOME"] = home
     for m in ("gap_memory", "memory", "core", "brain", "cli", "persona", "emotion", "dream"):
         sys.modules.pop(m, None)
-    sys.path.insert(0, r"E:\丁厚同\文档\程序\灵枢-skill\scripts")
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "scripts"))
     import gap_memory
     return gap_memory
 

@@ -39,7 +39,7 @@ def _write_session(path: pathlib.Path, events: list[dict], torn_tail: bool = Fal
 
 def test_session_dir_name_encoding():
     home = tempfile.mkdtemp(prefix="ls-ctx-")
-    out = _run("print(app_context.session_dir_name(r'E:\\丁厚同\\文档\\程序'))", home)
+    out = _run("print(app_context.session_dir_name(r'E:\\<用户名>\\文档\\程序'))", home)
     got = out.strip().splitlines()[-1]
     assert got == "--E-~4E01~539A~540C-~6587~6863-~7A0B~5E8F--", got
 

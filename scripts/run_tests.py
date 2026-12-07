@@ -80,10 +80,28 @@ def main(argv: list[str]) -> int:
         return 2
 
     print(f"共 {len(files)} 个测试文件（每个独立临时 HOME）")
+    # LS3-PERF-12（v6.6.2）：--jobs N 并行分片——每个测试独立临时 HOME 本就互不干扰，
+    # 串行 60+ 文件要 10 分钟+，并行能把墙钟时间压到 1/N。Windows 上进程创建较重，
+    # 默认串行；显式传 --jobs 才并行。=0 或省略走串行（保持旧行为）。
+    _jobs = 1
+    for _i, _a in enumerate(argv):
+        if _a == "--jobs" and _i + 1 < len(argv):
+            try:
+                _jobs = max(1, int(argv[_i + 1]))
+            except ValueError:
+                _jobs = 1
+        elif _a.startswith("--jobs="):
+            try:
+                _jobs = max(1, int(_a.split("=", 1)[1]))
+            except ValueError:
+                _jobs = 1
+    if _jobs > 1:
+        print(f"并行模式：{_jobs} 路")
     failed: list[tuple[str, str]] = []
     ran = 0
-    for f in files:
-        ran += 1
+
+    def _run_one(f):
+        """跑单个测试文件，返回 (name, ok, tail)。独立临时 HOME，互不干扰。"""
         tmp = Path(tempfile.mkdtemp(prefix="ls-test-"))
         env = dict(os.environ)
         env["BRAIN_MEMORY_HOME"] = str(tmp / "home")
@@ -118,22 +136,48 @@ def main(argv: list[str]) -> int:
             except Exception as _e:
                 log_event("run_tests", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
-            failed.append((f.name, "超时（>30 分钟）"))
-            print(f"FAIL {f.name} 超时")
             shutil.rmtree(tmp, ignore_errors=True)
-            continue
+            return f.name, False, "超时（>30 分钟）", None
         out = (r.stdout or "") + (r.stderr or "")
-        if r.returncode == 0:
-            print(f"PASS {f.name}")
-            if verbose:
-                for line in out.splitlines():
-                    if line.startswith(("PASS ", "FAIL ", "ERROR ", "   SKIP")):
-                        print("     " + line)
-        else:
-            tail = "\n".join(out.strip().splitlines()[-40:])
-            failed.append((f.name, tail))
-            print(f"FAIL {f.name}（exit {r.returncode}）")
         shutil.rmtree(tmp, ignore_errors=True)
+        if r.returncode == 0:
+            return f.name, True, "", out
+        tail = "\n".join(out.strip().splitlines()[-40:])
+        return f.name, False, tail, out
+
+    if _jobs > 1:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=_jobs) as _pool:
+            _futs = {_pool.submit(_run_one, f): f for f in files}
+            for _fu in as_completed(_futs):
+                name, ok, tail, out = _fu.result()
+                ran += 1
+                if ok:
+                    print(f"PASS {name}")
+                    if verbose and out:
+                        for line in out.splitlines():
+                            if line.startswith(("PASS ", "FAIL ", "ERROR ", "   SKIP")):
+                                print("     " + line)
+                else:
+                    failed.append((name, tail))
+                    print(f"FAIL {name}{'（超时）' if tail.startswith('超时') else ''}")
+    else:
+        for f in files:
+            ran += 1
+            name, ok, tail, out = _run_one(f)
+            if ok:
+                print(f"PASS {name}")
+                if verbose and out:
+                    for line in out.splitlines():
+                        if line.startswith(("PASS ", "FAIL ", "ERROR ", "   SKIP")):
+                            print("     " + line)
+            else:
+                if tail.startswith("超时"):
+                    failed.append((name, tail))
+                    print(f"FAIL {name} 超时")
+                else:
+                    failed.append((name, tail))
+                    print(f"FAIL {name}")
 
     # —— 失败重试一次（可见，不掩盖）——
     # 本机 360/索引器在 66 个测试文件连跑时会造成瞬时占用，个别测试（如
