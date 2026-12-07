@@ -83,7 +83,11 @@ const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
     try { fetch("/api/ping", {cache: "no-store", keepalive: true}).catch(() => {}); } catch (_) {}
   };
   beat();
-  setInterval(beat, 30000);
+  // LS3-PERF（v5.105）：页面隐藏时降频心跳（60s），回前台恢复 30s——省电省流
+  let _beatTimer = null;
+  const _startBeat = (ms) => { if (_beatTimer) clearInterval(_beatTimer); _beatTimer = setInterval(beat, ms); };
+  _startBeat(30000);
+  document.addEventListener("visibilitychange", () => _startBeat(document.hidden ? 60000 : 30000));
 })();
 
 async function api(path, opts){
