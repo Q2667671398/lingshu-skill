@@ -1480,7 +1480,8 @@ def apply_dream(result: dict) -> dict:
     # 此前直接引用未定义变量，auto_dream 每次做到这步都 NameError 中止（自动做梦实际从未成功）。
     if narrative:
         try:
-            write_note("idea", "做梦灵感（自动暂存）", narrative[:500])
+            import growth as _growth_wn  # LS5-FIX（6.13.1）：函数内延迟导入避免循环
+            _growth_wn.write_note("idea", "做梦灵感（自动暂存）", narrative[:500])
         except Exception as _e:
             log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass

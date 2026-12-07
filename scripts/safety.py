@@ -401,3 +401,57 @@ def confirm_destructive(action: str, impact: str | list[str], *,
     if hint:
         print(f"        {hint}", file=out)
     return False
+
+
+# ---------------------------------------------------------------- 六期（6.13.1）
+# LS4-021：好奇心驱动的"不可逆操作"防护。
+# 依据（小猫测试）：好奇心过重会"不听劝阻去做一些具有危害性的事情"。
+# 这不是体验问题，是安全缺口：purge/restore/覆盖写在好奇探索中被触发，
+# 可能造成真实数据损失。这里提供统一判据 + 提示文案。
+
+_IRREVERSIBLE_ACTIONS = {
+    "purge": "物理删除记忆（不可恢复）",
+    "restore": "从备份恢复（会覆盖当前库）",
+    "truncate": "清空文件内容",
+    "wipe": "清空记忆库",
+    "delete": "删除文件",
+    "overwrite": "覆盖写入已有文件",
+}
+
+# 判定用的关键词（命令/参数名）
+_IRREVERSIBLE_CUES = ("purge", "restore", "truncate", "wipe", "rmtree", "unlink",
+                      "rm -", "del ", "--force", "cleanup-retired", "overwrite")
+
+
+def irreversible_guard(action: str, target: str = "",
+                       reason: str = "") -> dict:
+    """在好奇驱动/自动探索触发不可逆操作前调用。
+    返回 {"block": bool, "level": str, "line": str}
+
+    · level="irreversible"：明确不可逆，必须用户显式确认
+    · level="caution"：可能不可逆，先列后果
+    · level="ok"：无需干预
+    """
+    act = str(action or "").strip().lower()
+    desc = _IRREVERSIBLE_ACTIONS.get(act)
+    if not desc:
+        # 从提示或目标里猜
+        joined = (act + " " + str(target or "")).lower()
+        for cue in _IRREVERSIBLE_CUES:
+            if cue in joined:
+                desc = "可能不可逆的操作（命中关键词 {}）".format(cue)
+                break
+    if not desc:
+        return {"block": False, "level": "ok", "line": ""}
+
+    line = ("[动手前停一下] 这次要动的是「{}」{}——不可逆或难以回滚。"
+            "先回答两个问题，再动手：\n"
+            "  1) 最坏后果是什么？\n"
+            "  2) 能回滚吗？如果不能，先做一份可恢复的快照。").format(
+                desc, ("（目标：{}）".format(str(target)[:60]) if target else ""))
+    if reason:
+        line += "\n  触发原因：{}".format(str(reason)[:100])
+    # 好奇心驱动 + 不可逆 = 需要显式确认
+    level = "irreversible" if act in ("purge", "wipe", "truncate", "restore") else "caution"
+    return {"block": level == "irreversible", "level": level, "line": line,
+            "action": act, "target": str(target)[:120]}

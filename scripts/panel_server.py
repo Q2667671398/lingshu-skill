@@ -889,14 +889,35 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 # Windows 无 psutil：用 ctypes 查进程工作集（仅诊断用，失败忽略）
                 if os.name == "nt":
+                    # LS5-FIX（6.13.1）：GetProcessMemoryInfo 真正的宿主是 psapi.dll
+                    # （kernel32 里没有这个导出——之前每轮 /api/ping 都 AttributeError，
+                    # 近 4h 刷了 113 条 warn）。同时必须给函数设 restype/argtypes，
+                    # 否则 ctypes 按默认 int 推断在 64 位下会失败。
                     import ctypes as _ct
+                    from ctypes import wintypes as _wt
                     class _PMC(_ct.Structure):
-                        _fields_ = [("cb", _ct.c_ulong), ("PageFaultCount", _ct.c_ulong),
+                        _fields_ = [("cb", _wt.DWORD), ("PageFaultCount", _wt.DWORD),
                                     ("PeakWorkingSetSize", _ct.c_size_t),
-                                    ("WorkingSetSize", _ct.c_size_t)]
+                                    ("WorkingSetSize", _ct.c_size_t),
+                                    ("QuotaPeakPagedPoolUsage", _ct.c_size_t),
+                                    ("QuotaPagedPoolUsage", _ct.c_size_t),
+                                    ("QuotaPeakNonPagedPoolUsage", _ct.c_size_t),
+                                    ("QuotaNonPagedPoolUsage", _ct.c_size_t),
+                                    ("PagefileUsage", _ct.c_size_t),
+                                    ("PeakPagefileUsage", _ct.c_size_t)]
                     _pmc = _PMC()
                     _pmc.cb = _ct.sizeof(_PMC)
-                    if _ct.windll.kernel32.GetProcessMemoryInfo(
+                    _gpm = None
+                    for _dll in ("psapi", "kernel32"):
+                        try:
+                            _fn = getattr(_ct.windll, _dll).GetProcessMemoryInfo
+                        except (AttributeError, OSError):
+                            continue
+                        _fn.restype = _wt.BOOL
+                        _fn.argtypes = [_wt.HANDLE, _ct.POINTER(_PMC), _wt.DWORD]
+                        _gpm = _fn
+                        break
+                    if _gpm is not None and _gpm(
                             _ct.windll.kernel32.GetCurrentProcess(),
                             _ct.byref(_pmc), _pmc.cb):
                         _runtime["rss_mb"] = round(_pmc.WorkingSetSize / 1024 / 1024, 1)
