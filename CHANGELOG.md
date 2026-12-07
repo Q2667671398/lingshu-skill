@@ -1,10 +1,20 @@
 # 更新日志
 
+## v6.6.4（2026-12-07）
+
+### 🐛 Release 正文抽取支持三段式版本
+
+- release.yml 的 CHANGELOG 小节抽取正则放宽到支持三段式（6.x.x）——此前三段式版本（如 6.6.3）只匹配到 6.6，导致 GitHub Release 正文只剩版本号。
+- 本地已用 6.6.3 实测抽取正确。
+
+---
+
+
 ## v6.6.3（2026-12-07）
 
 ### 🐛 CHANGELOG 标题格式修正（Release 正文抽取）
 
-- 6.x 三段式版本的 CHANGELOG 标题补 v 前缀（\## v6.6.3\）——GitHub Release 工作流与 check_version 都按 \## v版本\ 匹配，此前无前缀导致 Release 正文只显示版本号。
+- 6.x 三段式版本的 CHANGELOG 标题补 v 前缀（## v6.6.3）——GitHub Release 工作流与 check_version 都按 ## v版本 匹配，此前无前缀导致 Release 正文只显示版本号。
 
 ---
 
