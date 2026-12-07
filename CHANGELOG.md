@@ -1,5 +1,19 @@
 # 更新日志
 
+## v5.103（2026-12-07）
+
+### 🧠 第三期第5批·记忆引擎深化（LS3-MEM）
+
+1. **LS3-MEM-01 记忆可信度评分**：`mem_score.credibility(m)` 三因子（来源权重×证据链×复核状态）算出 0-1 可信度，召回与做梦建议可引用；
+2. **LS3-MEM-02 语义衰减自适应**：`mem_score.kind_decay_multiplier(m)`——fact/insight/mistake/preference 等骨架类记忆衰减打 0.5 折，episode/emotion 流水 1.2 倍快衰减，correction（改口）0.3 折强保护；
+3. **LS3-MEM-03 批量导入**：`remember --batch <file.jsonl>` 每行一条 {text,kind,importance,tags,entities}，逐条校验、失败行不中断，汇总报告+审计；
+4. **LS3-MEM-04 实体共现图**：`memory.entity_cooccurrence(top_n)` 返回 nodes/edges，面板可画"这个人和哪些事有关"。
+
+**核实豁免**：MMR 多样性采样（v5.77 已有 `mmr_diversity` config）、时间轴（已有）、recall 时间窗（ dream 已有 since 语义）。
+
+---
+
+
 ## v5.102（2026-12-07）
 
 ### 🐛 第三期第4批·异常可观测性全面覆盖 + 作用域缺陷修复

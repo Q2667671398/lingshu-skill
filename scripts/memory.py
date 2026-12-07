@@ -7026,6 +7026,34 @@ def lines_join_len(lines: list) -> int:
 
 # ---------------------------------------------------------------- 统计
 
+def entity_cooccurrence(top_n: int = 30) -> dict:
+    """LS3-MEM-04（v5.103）：实体共现图——统计哪些实体经常一起出现在同一条记忆里。
+    返回 {"nodes": [{"name": X, "count": N}...], "edges": [{"a": X, "b": Y, "weight": N}...]}
+    供面板可视化"这个人和哪些事有关"。纯读不写，失败返回空。"""
+    from collections import Counter
+    try:
+        records = load_all()
+        node_c, edge_c = Counter(), Counter()
+        for m in records:
+            ents = [str(e).strip() for e in (m.get("entities") or []) if str(e).strip()]
+            ents = list(dict.fromkeys(ents))[:8]   # 单条最多 8 实体防组合爆炸
+            for e in ents:
+                node_c[e] += 1
+            for a_i in range(len(ents)):
+                for b_i in range(a_i + 1, len(ents)):
+                    a, b = sorted((ents[a_i], ents[b_i]))
+                    edge_c[(a, b)] += 1
+        nodes = [{"name": n, "count": c} for n, c in node_c.most_common(top_n)]
+        top_set = {n["name"] for n in nodes}
+        edges = [{"a": a, "b": b, "weight": w}
+                 for (a, b), w in edge_c.most_common(top_n * 3)
+                 if a in top_set and b in top_set]
+        return {"nodes": nodes, "edges": edges}
+    except Exception as exc:
+        log_event("memory", f"实体共现图构建失败：{exc}", level="warn")
+        return {"nodes": [], "edges": []}
+
+
 def stats() -> dict:
     records = load_all()
     active = [m for m in records if m.get("layer") != "dust"]
