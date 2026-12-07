@@ -4228,7 +4228,7 @@ function startOverviewSSE(){
         _applyLightUpdate(data);
         pollFailCount = 0;
         $("net-banner").classList.remove("on");
-      } catch { /* 坏帧忽略 */ }
+      } catch (e) { console.warn("SSE 坏帧:", e && e.message || e); }
     });
     return true;
   } catch { return false; }

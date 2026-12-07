@@ -1,24 +1,24 @@
 {
-  "version": "5.103",
+  "version": "5.104",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "b58119c5317e76e63f77d18f581108d258b3e6c6fbe2654efcd738f0c2871fdf",
-      "size": 483532
+      "sha256": "7a2c7e44bc77de7f7d1de9deacdb5e27c0e054d5969d6186827c06d0e9be695a",
+      "size": 484192
     },
     "README.md": {
       "sha256": "5ab87b76dc757e6edd6ef1d760e9a979e55df48b2b8c2b76552747fabb7b1026",
       "size": 114306
     },
     "SKILL-lite.md": {
-      "sha256": "301791d977b5d1f0e93c5514973c9df17187bb310e8a36449f7a0fdde0cbdfe9",
+      "sha256": "179f31bb8be1b82c1de6c58fe1c88a0df3125e7ed663b136a8f8bf93e635d703",
       "size": 4441
     },
     "SKILL-tiny.md": {
-      "sha256": "a942e3b84e71b1837bb051712ac754d82c9da80465aed2f6c84790b2daa8f665",
+      "sha256": "777bf47318f456ce89d68018ad88a8034772d827349b88f3d4b790b7a8db4ded",
       "size": 1914
     },
     "SKILL.md": {
-      "sha256": "2d118d1a47237990827fbc03cb2f2a4e4bf1d57a7eed04e0010740083c4a205a",
+      "sha256": "c241ee51b29adc77585de7eb7f873d3c7c95666c31d00bd497bf00fc1d5dc974",
       "size": 25367
     },
     "assets/lingshu-icon-preview.png": {
@@ -34,8 +34,8 @@
       "size": 53924
     },
     "assets/panel.html": {
-      "sha256": "08df2eba589817411002048e82a42522a1422cae48c24ba6a36ba336c2cc6333",
-      "size": 433158
+      "sha256": "193746c248f947a3a7f7c8dd5ec8dc5f84b2ec989bf52ee88b62a6e90849c9fb",
+      "size": 434915
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -138,7 +138,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "021732281f6cad3b3e9ef822284af933f18e70a34d0e3afd8a48d7bd4755efb5",
+      "sha256": "a7b76613859b2d4a68eb6f34ee5d19e41049abb2590a5bc1bdd15cb3fb69724c",
       "size": 1552
     },
     "scripts/anchor_retention.py": {
@@ -202,8 +202,8 @@
       "size": 10014
     },
     "scripts/core.py": {
-      "sha256": "af66424a36d7bc1c67205c5bb3b9db6e2d1ab08f253db0f8098121acdfe3ff20",
-      "size": 120967
+      "sha256": "64941514f61e15563c049a7304a6ccfd167e16aea31d4593f05567f658af4535",
+      "size": 122465
     },
     "scripts/coverage_report.py": {
       "sha256": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",

@@ -1,5 +1,19 @@
 # 更新日志
 
+## v5.104（2026-12-07）
+
+### 🔧 第三期第6批·工程治理与前端健壮性（LS3-PERF）
+
+1. **config 未知键警告**：core.py _validate_config_keys()——拼写错误的配置键（编辑距离≤2）打 warn 防静默失效；
+2. **requirements.txt**：可选增强依赖说明（Ollama nomic-embed-text 语义召回 / pytest）；
+3. **面板无障碍**：123 个 button ��� type=button 防误提交，img 补 alt；
+4. **前端 SSE 坏帧 catch 加 console.warn**（不再完全静默）；
+5. **魔法数字收敛**：core.py 首处 604800 → WEEK 常量；
+6. **面板 token 随机源核实**（secrets/urandom，豁免）。
+
+---
+
+
 ## v5.103（2026-12-07）
 
 ### 🧠 第三期第5批·记忆引擎深化（LS3-MEM）
