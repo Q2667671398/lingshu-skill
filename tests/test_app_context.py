@@ -41,8 +41,8 @@ def test_session_dir_name_encoding():
     home = tempfile.mkdtemp(prefix="ls-ctx-")
     out = _run("print(app_context.session_dir_name(r'E:\\<用户名>\\文档\\程序'))", home)
     got = out.strip().splitlines()[-1]
-    # 「<用户名>」按码点逐字编码（< ~3C、用 ~7528、户 ~6237、名 ~540D、> ~3E）
-    assert got == "--E-~3C~7528~6237~540D~3E-~6587~6863-~7A0B~5E8F--", got
+    # 非 ASCII 按码点逐字编码（用 ~7528、户 ~6237、名 ~540D）；ASCII 的 <> 折成 -
+    assert got == "--E--~7528~6237~540D--~6587~6863-~7A0B~5E8F--", got
 
 
 def test_read_tolerates_torn_tail_and_dedupes():

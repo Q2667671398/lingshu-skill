@@ -1,5 +1,23 @@
 # 更新日志
 
+## v6.7.1（2026-12-07）
+
+### 🚨 三个真实运行时 NameError 修复（面板日志实测抓到）
+
+线上日志近 6 小时刷了 **1886 条 warn**，追下去全部是"静默异常被吞"，根因是三个模块级缺名：
+
+1. **`actr_base_level` 未导入**（memory.py，1886 次）——定义在 `mem_score`，memory 末尾的显式清单漏了它。后果：**recall 的 ACT-R 频次加权从未生效**（每次都在打分处抛异常被吞）。
+2. **`bump_lesson_hit` 未导入**（memory.py，16 次）——定义在 `mem_lesson`，且不在该模块 `__all__` 里，star-import 带不过来。后果：**教训命中计数从未累加**。
+3. **`mood_now` / `mood_brief` 未导入**（memory.py，3 处调用）——定义在 `emotion`，此前只有函数内的 `import emotion as _emo` 局部别名。后果：remember/recall 里读心情的路径随时崩。
+4. **`apply_dream` 里 `dry_run` 未定义**（dream.py:1479，2 次）——`apply_dream(result)` 签名根本没有该参数。后果：**`auto_dream` 每次做到"存梦的叙事"这一步就 NameError 中止**，也就是说自动做梦此前从未真正成功过。
+
+**验证**：16 个入口函数实跑全 OK；构造 pending 后 `apply_dream` 成功产出 1 条长期记忆；全量回归绿灯。
+
+**教训**：`except Exception: pass` 加日志是好事，但把"命名错误"这种**必然错误**也一起吞成了 warn——功能性 bug 就伪装成了"偶发小异常"。后续应把 `NameError`/`AttributeError` 在关键路径上升级为 error 并单独计数。
+
+---
+
+
 ## v6.6.4（2026-12-07）
 
 ### 🐛 Release 正文抽取支持三段式版本

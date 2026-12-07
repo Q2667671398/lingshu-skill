@@ -1476,7 +1476,9 @@ def apply_dream(result: dict) -> dict:
 
     narrative = (result.get("narrative") or "").strip()
     # LS2-063（v5.90）：做梦叙事自动存入灵感笔记备选池（notes.jsonl 的 idea 类）。
-    if narrative and not dry_run:
+    # LS4-FIX（6.7.2）：apply_dream 是应用阶段，本身就在写盘——dry_run 语义恒为 False。
+    # 此前直接引用未定义变量，auto_dream 每次做到这步都 NameError 中止（自动做梦实际从未成功）。
+    if narrative:
         try:
             write_note("idea", "做梦灵感（自动暂存）", narrative[:500])
         except Exception as _e:
