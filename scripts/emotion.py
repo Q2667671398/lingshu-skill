@@ -408,8 +408,13 @@ def emotion_cool(factor: float = 0.15) -> dict:
 
 def feel(name: str, intensity: float = 0.6, why: str = "",
          about: str = "", decay_hours: float | None = None,
-         genesis: bool = False, evaluation: dict | None = None) -> dict:
+         genesis: bool = False, evaluation: dict | None = None,
+         signal: str = "") -> dict:
     """记一次情绪波动。intensity 0-1：这件事当时对你有多重。
+
+    signal（LS4-010）：这个情绪在提示什么——情绪不只是"感觉"，更是信息。
+    例：焦虑 → "有个截止日我没把握"；烦躁 → "被打断太多次"。
+    做梦时会把同类 signal 聚合，形成"我总在什么情境下有什么情绪"的自我认知。
 
     genesis=True 表示这条情绪不是手动记的，是认知评价自动产生的。
     情感设置里被用户抑制（suppressed）的情绪，强度会打折（不是不允许有，
@@ -461,6 +466,7 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
         "ts": ts_now, "emotion": name, "valence": v, "arousal": a,
         "intensity": round(eff, 3),
         "why": _why, "about": _about,
+        "signal": (signal or "").strip()[:200],  # LS4-010：这个情绪在提示什么
         # ⚠ 用 `is not None` 判"给没给"，不能用真值判断（审计 emotion.py:413）：
         # `if decay_hours` 把 0 当假 → `--decay-hours 0` 不落到钳制下限 0.5，
         # 而是回落默认 6 小时，用户显式传 0 却被无视。

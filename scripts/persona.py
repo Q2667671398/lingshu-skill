@@ -1987,7 +1987,14 @@ def mind_state() -> dict:
         return None
 
     cur, rea = _scalar(dr.get("curiosity")), _scalar(dr.get("reason"))
+    # LS4-001（v6.8.1）：好奇心分广度/深度两轴——心理学上"什么都想看看"与
+    # "非把这一件事挖穿"是两种不同的好奇，单值表达不了。缺省时两轴都等于
+    # curiosity（旧数据零迁移成本，行为不变）。
+    _cb = _scalar(dr.get("curiosity_breadth"))
+    _cd = _scalar(dr.get("curiosity_depth"))
     return {"curiosity": cur, "reason": rea,
+            "curiosity_breadth": _cb if _cb is not None else cur,
+            "curiosity_depth": _cd if _cd is not None else cur,
             "formed": cur is not None or rea is not None}
 
 

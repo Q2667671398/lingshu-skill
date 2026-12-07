@@ -1,13 +1,12 @@
 {
-  "ts": 1796616950.9011884,
+  "ts": 1796617620.6317215,
   "failed": [
     "test_assembler.py",
     "test_backup_robustness.py",
     "test_behavior_baseline.py",
+    "test_dream_replay.py",
     "test_dust_archive.py",
-    "test_engine_sync_docs.py",
     "test_lingshu_guard.py",
-    "test_p15_app_pin.py",
     "test_p18_polarity.py",
     "test_p19_token_calib.py",
     "test_p25_index_memory.py",

@@ -1817,6 +1817,67 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     if en.get("emotion"):
         body.append(f"到后来，情绪慢慢落到「{en.get('emotion')}」。")
 
+    # ③.5 LS4-016（v6.8.1）：情绪信息段——情绪不只是感觉，更是信息。
+    # 心理学上（情绪信息理论）情绪告诉人"什么重要、什么是威胁"。这里把今天
+    # 记录过的 emotion.signal 汇总成一句自我解读，而不是只写"今天有 N 阵情绪"。
+    try:
+        _sig_rows = []
+        for _ev in emotion_events(limit=60):
+            _sg = str(_ev.get("signal") or "").strip()
+            if not _sg:
+                continue
+            # 只取今天的
+            if _num(_ev.get("ts"), 0) < floor:
+                continue
+            _sig_rows.append((str(_ev.get("emotion") or ""), _sg))
+        if _sig_rows:
+            # 同 signal 去重，最多 3 条
+            _seen = set()
+            _sig_lines = []
+            for _emo, _sg in _sig_rows:
+                if _sg in _seen:
+                    continue
+                _seen.add(_sg)
+                _sig_lines.append(f"「{_emo}」在提醒我：{_sg}")
+                if len(_sig_lines) >= 3:
+                    break
+            body.append("")
+            body.append("今天这些情绪其实都在说事，不只是心情：")
+            for _sl in _sig_lines:
+                body.append("　◦ " + _sl)
+    except Exception as _e:
+        log_event("daily", f"情绪信息段生成失败（不影响日记）：{_e}", level="warn")
+
+    # ③.6 LS4-017（v6.8.1）：好奇轨迹——今天因为好奇追过什么、追到了什么。
+    # 好奇心是好事，但需要一个"账本"才能知道哪些追得值、哪些白追了。
+    try:
+        _CURIOUS_CUES = ("调研", "查查", "研究", "深挖", "了解一下", "为什么", "原理",
+                         "搜搜", "百度", "看看有没有", "借鉴", "探索")
+        _cur_marks = []
+        for _m in mems:
+            _tx = str(_m.get("text") or "")
+            if not _tx or _tx.startswith("最近关于「"):
+                continue
+            _hit = next((c for c in _CURIOUS_CUES if c in _tx), "")
+            if not _hit:
+                continue
+            _g = heuristic_gist(_tx, 40)
+            if _g and _g not in [x[1] for x in _cur_marks]:
+                _cur_marks.append((_hit, _g, _num(_m.get("importance"), 0.5)))
+        if _cur_marks:
+            # 按重要度排序，取前 3 —— 重要度高 = 追到了东西
+            _cur_marks.sort(key=lambda x: -x[2])
+            body.append("")
+            body.append("今天顺着好奇心追下去的有这么几处：")
+            for _hit_w, _g, _imp in _cur_marks[:3]:
+                _worth = "，追到了些东西" if _imp >= 0.7 else ""
+                body.append(f"　◦ {_g}{_worth}")
+            _blank = [x for x in _cur_marks if x[2] < 0.5]
+            if _blank:
+                body.append(f"　　（另有 {len(_blank)} 处追着追着就散了，没留下什么。）")
+    except Exception as _e:
+        log_event("daily", f"好奇轨迹段生成失败（不影响日记）：{_e}", level="warn")
+
     # ④ 没被填满的渴望：说成"惦记"而不是"指标偏低"
     low = desire_low()
     if low:
