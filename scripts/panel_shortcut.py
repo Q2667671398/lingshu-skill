@@ -15,6 +15,7 @@ WorkingDirectory）原样保留——改错一个字段就会让快捷方式指�
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -73,7 +74,11 @@ def normalize_hotkey(raw: str) -> str:
 def find_shortcut() -> Path:
     """按优先级找出面板快捷方式。"""
     home = Path.home()
-    for p in (home / "Desktop" / "灵枢面板.lnk",
+    # LS3-125（v6.17.1）：桌面目录隔离——测试时用 LINGSHU_TEST_DESKTOP_DIR，
+    # 绝不让测试往真实桌面写 .lnk（desktop_shortcut.py 早有此隔离，这里之前漏了）。
+    _override = (os.environ.get("LINGSHU_TEST_DESKTOP_DIR") or "").strip()
+    _desktop = Path(_override) if _override else (home / "Desktop")
+    for p in (_desktop / "灵枢面板.lnk",
               Path(r"C:\Users\Public\Desktop") / "灵枢面板.lnk",
               home / "Desktop" / "lingshu-panel.lnk"):
         if p.is_file():
@@ -311,7 +316,7 @@ def repair_shortcut(lnk: Path | None = None) -> dict:
     真实事故：热键写入把 .lnk 清空 → 桌面图标变白、双击没反应。
     这里的值来自灵枢自己生成的启动器约定（wscript + 启动器.vbs + lingshu.ico）。
     """
-    lk = lnk or (Path.home() / "Desktop" / "灵枢面板.lnk")
+    lk = lnk or (_DESKTOP_DIR / "灵枢面板.lnk")
     home = Path.home()
     vbs = home / ".brain-memory" / "灵枢面板启动器.vbs"
     ico = home / ".brain-memory" / "lingshu.ico"

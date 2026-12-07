@@ -1,5 +1,39 @@
 # 更新日志
 
+## v6.17.1（2026-12-08）
+
+### 🧪 测试补盲 12 项 —— 并抓到一个真 bug
+
+新增 `tests/test_untested_modules_smoke.py`，统一覆盖 12 个**此前零测试**的模块。
+这批模块改坏了没人知道，例如：`check_version` 坏了会放出错误版本号、
+`npm_prepack` 坏了会把垃圾桶打进 npm 包、`autotag` 坏了会打错标签。
+
+覆盖清单：`check_version`（版本门禁）· `npm_prepack`（打包范围）· `autotag`（打标签）·
+`panel_shortcut`（桌面隔离）· `panel_icon` · `coverage_report` · `bench` ·
+`check_pressure_sync` · `_sync_trae_cn` · `_smoke_v299` · `prepublish_tests` · `startup_fast`
+
+### 🐛 抓到的真 bug：panel_shortcut 桌面隔离缺失
+
+测试直接照出问题：`panel_shortcut.py` 里两处硬编码 `Path.home() / "Desktop"`，
+**没有** `LINGSHU_TEST_DESKTOP_DIR` 环境变量隔离——而 `desktop_shortcut.py` 早就有。
+后果：**任何测试跑 panel_shortcut 都会往真实桌面写 `.lnk` 文件**。
+
+已修：检测路径与创建路径都改为优先读 `LINGSHU_TEST_DESKTOP_DIR`，并补上漏掉的 `import os`。
+（修的过程中我把缩进改坏过一次，回归立刻报 `IndentationError`，已修正并验证可 import。）
+
+### 📝 测试设计的三个教训（都踩了一遍）
+
+1. **纯脚本模块不能 import 测**：`npm_prepack.py` 没有 `def`，顶层直接执行——
+   `import` 它会**真的跑一遍打包流程**。改为「编译 + 源码契约」校验。
+2. **有副作用的模块不能 import 测**：`check_pressure_sync`、`_sync_trae_cn`
+   import 时就真的同步副本，输出把测试结果冲掉、后续用例被截断。同样改为编译 + 契约。
+3. **断言要按模块真实职责写**：`prepublish_tests` 的职责是「把本地测试从 git 暂存区摘回」，
+   不是「跑测试」。我最初断言它引用 `run_tests` 是错的，改为校验 `git ls-tree` 口径。
+   ——**测试写错会逼你去改本来正确的代码**，所以每个 FAIL 都要先核实是测试错还是代码错。
+
+---
+
+
 ## v6.16.1（2026-12-08）
 
 ### ⚡ 性能优化：注入链路读取从 222 次降到 79 次
