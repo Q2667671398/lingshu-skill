@@ -1729,6 +1729,19 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
         raise ValueError("记忆内容基本全是乱码（GBK/UTF-8 解码错位），已拒收："
                          "请检查写入方的控制台编码（PYTHONIOENCODING=utf-8）。")
     text = sanitize_mojibake(text)
+    # LS7-001（v6.15.1）：重复退化拦截——模型 looping 时会把同一短语刷几百次
+    # （实测 `<当代码>`×200），这类文本无信息量还占注入预算。整段退化直接拒收；
+    # 局部退化先折叠再入库（保住前后的有效内容）。
+    # LS7：多信号检测（n-gram + 压缩比 + 窗口重复 + 行重复），比单信号准得多。
+    # 先尝试折叠：局部退化（正文里夹一段循环）能救回来；折完仍然退化才拒收。
+    _sig = loop_signature(text)
+    if _sig["is_loop"]:
+        _folded = _compact_degenerate(text)
+        if loop_signature(_folded)["is_loop"] or not _has_residual_value(text, _folded):
+            raise ValueError(
+                f"记忆内容疑似模型重复退化（{_sig['reason']}），已拒收："
+                "请在生成侧加 repetition penalty 或分段重试。")
+        text = _folded
     # 单条记忆原文上限（config.remember_max_chars，默认 1200）：超长截断保主干，
     # 只影响写入上限，不改变近重复合并等逻辑。
     _rmax = _cfg_num(load_config(), "remember_max_chars", 1200, int)
@@ -4406,6 +4419,15 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
     payload = sanitize_mojibake(payload)
     if _is_mojibake_noise(payload):
         raise ValueError("封存内容基本全是乱码（GBK/UTF-8 解码错位），已拒收。")
+    # LS7-001（v6.15.1）：capture 是"原文搬运"通道，退化的重复污染最容易从这里进来。
+    # 整段退化拒收；局部退化折叠（保住真实上下文）。
+    _sig2 = loop_signature(payload)
+    if _sig2["is_loop"]:
+        _folded2 = _compact_degenerate(payload)
+        if loop_signature(_folded2)["is_loop"] or not _has_residual_value(payload, _folded2):
+            raise ValueError(
+                f"封存内容疑似模型重复退化（{_sig2['reason']}），已拒收。")
+        payload = _folded2
     if READONLY:
         raise PermissionError("记忆库当前只读，无法封存。用 --home 指向可写目录。")
 
@@ -7180,3 +7202,281 @@ from mem_lesson import *  # noqa: E402,F401,F403
 # 被 except 吞成 warn。这里显式导出到全局。
 from emotion import mood_now, mood_brief  # noqa: E402,F401
 
+
+# ---------------------------------------------------------------- LS7（6.15.1）
+# 重复退化检测：模型在长输出/格式混乱时会陷入 looping（同一短语反复生成），
+# 典型如 `<当代码>` 重复 200 次。这类文本既无信息量又会污染记忆库与注入预算。
+# 现有三道防线（乱码/噪音标记/做梦聚合）都不覆盖它——这里补上。
+
+def repetition_ratio(text: str, n: int = 4) -> float:
+    """最高频 n-gram 的占比。正常中文通常 <0.02，退化污染会 >0.1。"""
+    s = str(text or "")
+    if len(s) < n * 4:      # 太短无法可靠判断
+        return 0.0
+    from collections import Counter
+    grams = [s[i:i + n] for i in range(len(s) - n + 1)]
+    if not grams:
+        return 0.0
+    top_cnt = Counter(grams).most_common(1)[0][1]
+    return top_cnt / len(grams)
+
+
+# LS7：合法重复的排除表——这些 n-gram 高频出现是正常的，不算退化。
+# 真实误报案例：两个版本号 "v6.6.1"/"v6.7.1" 让 2-gram ".1" 占 12%。
+_LEGIT_REPEAT_RE = None
+
+
+def _is_legit_gram(gram: str) -> bool:
+    """这个 n-gram 是否属于"合法重复"（数字/标点/版本号/常见虚词）。"""
+    g = str(gram or "")
+    if not g.strip():
+        return True
+    # 纯数字或数字+点（版本号 6.6.1、小数、日期）
+    if all(c.isdigit() or c in ".-" for c in g):
+        return True
+    # 纯标点/空白
+    if all(not c.isalnum() and c not in "的一是了我不在人有他这" for c in g):
+        return True
+    # 常见的结构噪声：markdown 符号、路径分隔、空白组合
+    if all(c in " \t\n->/\\|*#`_~" for c in g):
+        return True
+    return False
+
+
+def max_repetition_ratio(text: str, ns: tuple = (2, 4, 6, 8)) -> tuple:
+    """多档 n 取最大重复率，返回 (ratio, n, 最短重复单元)。
+
+    LS7：跳过"合法重复"的 gram（纯数字/标点/结构符号），避免版本号之类误报。
+    """
+    best = (0.0, 0, "")
+    s = str(text or "")
+    for n in ns:
+        if len(s) < n * 4:
+            continue
+        from collections import Counter
+        grams = [s[i:i + n] for i in range(len(s) - n + 1)]
+        if not grams:
+            continue
+        total = len(grams)
+        # 只统计"非合法重复"的 gram
+        cnt = Counter(g for g in grams if not _is_legit_gram(g))
+        if not cnt:
+            continue
+        top, top_cnt = cnt.most_common(1)[0]
+        r = top_cnt / total
+        if r > best[0]:
+            best = (r, n, top)
+    return best
+
+
+def _is_degenerate_loop(text: str, threshold: float = 0.10) -> bool:
+    """是否是模型退化导致的重复污染。
+
+    判据（任一）：
+      1. 某 n-gram 占比 > threshold（默认 10%）—— 抽象重复
+      2. 连续相同短单元重复 >= 20 次 —— 显式循环（如 `aaa...` / `<tag><tag>...`）
+
+    为什么阈值取 10%：正常中文文本 4-gram 最高频占比极少超过 2%，
+    技术文档里重复的 `<div>` 之类也很少超过 5%。10% 已经是明显异常。
+    """
+    s = str(text or "").strip()
+    if len(s) < 60:         # 短文本不判（避免误伤正常重复的短句）
+        return False
+    # 判据 1：n-gram 抽象重复
+    ratio, _n, _unit = max_repetition_ratio(s)
+    if ratio > threshold:
+        return True
+    # 判据 2：连续相同单元显式循环
+    # 从短到长试探重复单元（1~40 字），看是否有 >=20 次连续重复
+    for unit_len in range(1, min(41, len(s) // 20 + 1)):
+        unit = s[:unit_len]
+        if not unit.strip():
+            continue
+        times = 0
+        pos = 0
+        while pos + unit_len <= len(s) and s[pos:pos + unit_len] == unit:
+            times += 1
+            pos += unit_len
+        if times >= 20:
+            return True
+    return False
+
+
+def _find_repeat_period(s: str, max_period: int = 40, min_times: int = 3) -> tuple:
+    """找文本里最长的"连续重复段"。返回 (start, period, times)。
+
+    为什么不能拿 n-gram 当重复单元：文本重复周期是 `<当代码>`（5 字符），而
+    最高频 4-gram 是 `<当代码`（4 字符）——两者错位，直接做正则连续匹配会失败。
+    """
+    best = (0, 0, 0)
+    n = len(s)
+    i = 0
+    while i < n:
+        found = False
+        for p_len in range(1, max_period + 1):
+            if i + p_len * min_times > n:
+                break
+            unit = s[i:i + p_len]
+            if not unit.strip():
+                continue
+            times = 1
+            pos = i + p_len
+            while pos + p_len <= n and s[pos:pos + p_len] == unit:
+                times += 1
+                pos += p_len
+            if times >= min_times:
+                span = p_len * times
+                if times > best[2] or (times == best[2] and span > best[1] * best[2]):
+                    best = (i, p_len, times)
+                found = True
+                break
+        if found:
+            nxt = best[0] + best[1] * best[2]
+            i = nxt if nxt > i else i + 1
+        else:
+            i += 1
+    return best
+
+
+def _has_residual_value(original: str, folded: str) -> bool:
+    """折叠后是否还留有值得保存的内容。
+
+    纯污染（`<当代码>`×200）折叠后只会剩一句「〔重复「X」×200 已折叠〕」——
+    没有任何真实信息，不该当成一条记忆入库。
+    """
+    import re as _re
+    # 去掉折叠标记，看还剩多少真实字符
+    residual = _re.sub(r"〔重复「[^」]*」×\d+ 已折叠〕", "", str(folded or "")).strip()
+    orig_len = len(str(original or "").strip())
+    if orig_len <= 0:
+        return False
+    # 判据改为绝对长度优先：只要还剩 >=20 字的真实内容就值得存（折叠标记本身
+    # 说明污染已被压掉，剩下的是真内容）。纯污染折叠后 residual 通常只有 0~3 字。
+    if len(residual) >= 15:
+        return True
+    # 极短文本偶尔会有 <20 字但比例不低的情况（如原文本身只有 60 字）
+    return bool(residual) and len(residual) / orig_len >= 0.30
+
+
+def _compact_degenerate(text: str) -> str:
+    """把退化重复折叠成一句说明，保留前后有效内容。
+
+    不是整段丢弃——退化文本的前后可能还有真正有价值的部分。
+    用"找周期"代替"拿 n-gram 当单元"，否则错位匹配不上。
+    """
+    s = str(text or "")
+    if len(s) < 60:
+        return s
+    start, period, times = _find_repeat_period(s)
+    if not times or times < 3:
+        return s
+    unit = s[start:start + period]
+    head = s[:start]
+    tail = s[start + period * times:]
+    _u = unit[:24].strip() or "同一片段"
+    return "{}〔重复「{}」×{} 已折叠〕{}".format(head, _u, times, tail)
+
+
+# ---------------------------------------------------------------- LS7 第二批（6.15.1）
+# 借鉴 DRY（Don't Repeat Yourself）与 LZ 类信息冗余惩罚的思路：
+# 重复模式本质是"可压缩"的——正常文本 zlib 压缩率有限，退化循环能压到 1/50。
+# 这是一个与 n-gram 互补的独立信号：纯"看起来不重复"但实际高度可预测的文本也抓得到。
+
+def compressibility(text: str) -> float:
+    """压缩比 = 压缩后长度 / 原长度。越低说明越冗余（越可能退化）。"""
+    import zlib
+    s = str(text or "")
+    if len(s) < 100:
+        return 1.0
+    try:
+        raw = s.encode("utf-8", errors="replace")
+        comp = zlib.compress(raw, 6)
+        return len(comp) / max(1, len(raw))
+    except Exception:
+        return 1.0
+
+
+def window_repetition(text: str, window: int = 200, n: int = 3) -> float:
+    """近期窗口重复率（借鉴 n-gram 封锁）：
+    后 window 字符里，有多少比例的 n-gram 在**前文**已出现过。
+    正常文本会有适度重复（汉语虚词），但退化时会接近 1.0。
+    """
+    s = str(text or "")
+    if len(s) < window * 2:
+        return 0.0
+    head = s[:-window]
+    tail = s[-window:]
+    seen = set(head[i:i + n] for i in range(len(head) - n + 1))
+    grams = [tail[i:i + n] for i in range(len(tail) - n + 1)]
+    if not grams:
+        return 0.0
+    return sum(1 for g in grams if g in seen) / len(grams)
+
+
+def loop_signature(text: str) -> dict:
+    """LS7：循环的完整签名——多信号一起判，减少误报。
+
+    返回 {is_loop, signals: {...}, reason: str}
+    多信号融合（借鉴 antidoom 的"外层检测多指标"）：
+      · ngram_ratio  : 最高频 n-gram 占比（>10% 异常）
+      · compress     : 压缩比（<0.15 高度冗余）
+      · window_rep   : 近期窗口重复率（>0.85 在自我复制）
+      · fixed_pattern: 固定模式（同一行/同一 tag 反复）
+    任一强信号 + 总长度足够 → 判为循环。
+    """
+    s = str(text or "").strip()
+    # 统一信号骨架：短文本也返回完整键，避免调用方取键 KeyError
+    out = {"is_loop": False,
+           "signals": {"ngram_ratio": 0.0, "ngram_n": 0, "compress": 1.0,
+                       "window_rep": 0.0, "line_rep": 0.0, "unit": ""},
+           "reason": ""}
+    if len(s) < 60:
+        return out
+    r, n, unit = max_repetition_ratio(s)
+    comp = compressibility(s)
+    wrep = window_repetition(s)
+    # 固定模式：同一行重复多次
+    _lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+    _line_rep = 0.0
+    if len(_lines) >= 5:
+        from collections import Counter
+        _line_rep = Counter(_lines).most_common(1)[0][1] / len(_lines)
+    out["signals"] = {"ngram_ratio": round(r, 3), "ngram_n": n,
+                      "compress": round(comp, 3), "window_rep": round(wrep, 3),
+                      "line_rep": round(_line_rep, 3), "unit": str(unit)[:20]}
+    # 判定：强信号单独成立，或两个中等信号同时成立
+    strong = []
+    if r > 0.10:
+        strong.append("n-gram 重复 {:.0%}（{}「{}」）".format(r, n, str(unit)[:16]))
+    if comp < 0.15:
+        strong.append("压缩比仅 {:.0%}（高度冗余）".format(comp))
+    if wrep > 0.85:
+        strong.append("近期窗口重复 {:.0%}".format(wrep))
+    if _line_rep >= 0.5:
+        strong.append("同一行重复 {:.0%}".format(_line_rep))
+    if len(strong) >= 1 and (r > 0.10 or comp < 0.15 or wrep > 0.85):
+        out["is_loop"] = True
+        out["reason"] = "；".join(strong[:3])
+    elif len(strong) >= 2:
+        out["is_loop"] = True
+        out["reason"] = "；".join(strong[:3])
+    return out
+
+
+def scan_degenerate(limit: int = 0) -> dict:
+    """LS7：扫描全库找出已存在的退化污染记忆（存量清理用）。
+    只报告不自动删——按用户规矩，删除必须走垃圾桶且由人确认。"""
+    hits = []
+    try:
+        records = load_all()
+    except Exception:
+        return {"scanned": 0, "hits": [], "error": "load_all 失败"}
+    scoped = records[:limit] if limit > 0 else records
+    for m in scoped:
+        txt = str(m.get("text") or "")
+        sig = loop_signature(txt)
+        if sig["is_loop"]:
+            hits.append({"id": m.get("id"), "layer": m.get("layer"),
+                         "len": len(txt), "reason": sig["reason"],
+                         "preview": txt[:60]})
+    return {"scanned": len(scoped), "hits": hits, "count": len(hits)}
