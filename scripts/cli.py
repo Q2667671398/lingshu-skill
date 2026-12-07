@@ -1930,6 +1930,65 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     except Exception as _e:
         log_event("daily", f"情绪债延续段生成失败（不影响日记）：{_e}", level="warn")
 
+    # ③.9 LS4-031（v6.14.1）：情绪想保护我什么——今天几个主要情绪各自在守着什么。
+    # 依据（搜狐四步法第③步）：愤怒保护边界、恐惧提醒准备、悲伤请求休息。
+    try:
+        import emotion as _emo_pr
+        _prot_rows = []
+        for _ev in emotion_events(limit=30):
+            if _num(_ev.get("ts"), 0) < floor:
+                continue
+            _en = str(_ev.get("emotion") or "")
+            _pv = _emo_pr.emotion_protect(_en)
+            if _pv and (_en, _pv) not in _prot_rows:
+                _prot_rows.append((_en, _pv))
+        if _prot_rows:
+            body.append("")
+            body.append("今天这几种情绪，其实都在护着我点什么：")
+            for _en, _pv in _prot_rows[:3]:
+                body.append(f"　◦ 「{_en}」——{_pv}")
+    except Exception as _e:
+        log_event("daily", f"情绪保护段生成失败（不影响日记）：{_e}", level="warn")
+
+    # ③.10 LS4-032（v6.14.1）：理性/情绪配比——今天多少在分析、多少在感受。
+    try:
+        import assembler as _asm
+        _rr = _asm.reason_emotion_ratio()
+        if _rr.get("ratio") is not None and _rr.get("analyze", 0) + _rr.get("feel", 0) >= 20:
+            _pct = int(_rr["ratio"] * 100)
+            if _pct >= 85:
+                body.append("")
+                body.append(f"回头看，最近记下的东西里 {_pct}% 是在分析和方案——"
+                            "理性一直在开车，可油箱有点空了。")
+            elif _pct <= 40:
+                body.append("")
+                body.append(f"最近记的东西里只有 {_pct}% 是分析——"
+                            "感受记得多，但梳理得少，可以多沉淀几条结论。")
+    except Exception as _e:
+        log_event("daily", f"理性情绪配比段生成失败（不影响日记）：{_e}", level="warn")
+
+    # ③.11 LS4-033（v6.14.1）：无用功盘点——今天有哪些追了但没结果的。
+    # 依据（小猫测试）："盲目坚持下去只是在无端浪费时间"。
+    try:
+        _futile = []
+        for _m in mems:
+            _tx = str(_m.get("text") or "")
+            if not _tx or _tx.startswith("最近关于「"):
+                continue
+            # 低重要度的探索型记忆 = 可能白追
+            if (_num(_m.get("importance"), 0.5) < 0.4
+                    and any(c in _tx for c in ("调研", "查查", "搜搜", "看看有没有", "研究"))):
+                _g = heuristic_gist(_tx, 30)
+                if _g and _g not in _futile:
+                    _futile.append(_g)
+        if _futile:
+            body.append("")
+            body.append(f"今天有 {len(_futile)} 处追了但没落下东西，记下来下次别再重复：")
+            for _f in _futile[:3]:
+                body.append(f"　◦ {_f}")
+    except Exception as _e:
+        log_event("daily", f"无用功盘点段生成失败（不影响日记）：{_e}", level="warn")
+
     # ④ 没被填满的渴望：说成"惦记"而不是"指标偏低"
     low = desire_low()
     if low:
