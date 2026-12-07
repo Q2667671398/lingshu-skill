@@ -214,3 +214,38 @@ def compare(report: dict, budget: int | None = None) -> dict:
         "saved_pct": saved_pct,
         "degraded": degraded,
     }
+
+
+def ls4_insights() -> list:
+    """LS4（6.10.1）：把心理学的几条自我提醒收成一个列表，供注入层选用。
+    每条都是"可选的软提示"——没有对应情况就不产生内容，绝不硬凑。
+    返回 [str, ...]，可能为空。
+    """
+    out = []
+    # ① 情绪累积债务
+    try:
+        import emotion as _emo
+        _line = _emo.emotion_debt_line()
+        if _line:
+            out.append(_line)
+    except Exception:
+        pass
+    # ② 过度理性告警
+    try:
+        import persona as _p
+        _w = _p.over_reason_warning()
+        if _w.get("warn") and _w.get("line"):
+            out.append(_w["line"])
+    except Exception:
+        pass
+    # ③ 好奇心越界熔断
+    try:
+        import persona as _p2
+        _br = _p2.curiosity_brake()
+        if int(_br.get("level") or 0) >= 1:
+            _why = _br.get("why") or ""
+            out.append("[好奇收敛] 对方刚表达过不想深聊" + (f"（{_why}）" if _why else "")
+                       + "——这轮少问一层，别追。")
+    except Exception:
+        pass
+    return out

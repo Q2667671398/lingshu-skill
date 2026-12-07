@@ -2664,7 +2664,10 @@ def _main(argv=None) -> int:
 
     p_mind = sub.add_parser("mind", help="理智与好奇心：思考决策")
     p_mind.add_argument("action", nargs="?", default="state",
-                       choices=["state", "set", "tune", "weigh"])
+                       choices=["state", "set", "tune", "weigh",
+                                # LS4（6.10.1）心理学账本
+                                "debt", "curiosity", "paralysis",
+                                "cxmark", "cxsettle", "brake"])
     p_mind.add_argument("topic", nargs="?", default="")
     p_mind.add_argument("--curiosity", type=int, default=None, help="set 绝对值 0-100；tune 增量如 +5")
     p_mind.add_argument("--reason", type=int, default=None, help="set 绝对值 0-100；tune 增量如 -3")
@@ -4685,6 +4688,79 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "mind":
+
+        # LS4（6.10.1）：心理学账本查询子命令
+        _act = getattr(args, "action", None) or ""
+        if _act == "debt":
+            import emotion as _emo
+            _st = _emo.emotion_debt_update()
+            print("情绪债等级: {}（连续负向 {} 天，均值 {}）".format(
+                _st.get("debt_level"), _st.get("days_negative"), _st.get("valence_avg")))
+            if _st.get("items"):
+                print("未填的欲: " + "、".join(_st["items"]))
+            _ln = _emo.emotion_debt_line()
+            print(("注入文案: " + _ln) if _ln else "当前没有欠债。")
+            return 0
+        if _act == "curiosity":
+            import persona as _p3
+            _s = _p3.curiosity_score()
+            _hr = _s["hit_rate"] if _s["hit_rate"] is not None else "—"
+            print("好奇心账本（近 14 天）：共 {} 次，已结算 {}，命中率 {}".format(
+                _s["total"], _s["settled"], _hr))
+            print("  有收获 {} / 白追 {} / 帮倒忙 {}".format(
+                _s["positive"], _s["zero"], _s["negative"]))
+            _br = _p3.curiosity_brake()
+            if int(_br.get("level") or 0):
+                import time as _t
+                _h = max(0, int((_br["until"] - _t.time()) / 3600))
+                print("  当前熔断 level={}（{}），{}h 后解除".format(
+                    _br["level"], _br.get("why") or "", _h))
+            else:
+                print("  好奇心未熔断。")
+            return 0
+        if _act == "paralysis":
+            import persona as _p4
+            _topic = " ".join(getattr(args, "text", []) or []).strip()
+            _r = _p4.paralysis_check(_topic)
+            print(_r.get("line") or "近 24h 权衡 {} 次（未达 3 次阈值，正常）".format(_r["count"]))
+            return 0
+        if _act == "cxmark":
+            import persona as _p5
+            _ctx = " ".join(getattr(args, "text", []) or []).strip() or "（未记录上下文）"
+            _row = _p5.curiosity_mark(_ctx, "ask")
+            print("已记一次好奇：{}（结算：mind cxsettle {} <收益>）".format(_row["rid"], _row["rid"]))
+            return 0
+        if _act == "cxsettle":
+            import persona as _p6
+            _args = list(getattr(args, "text", []) or [])
+            if len(_args) < 2:
+                print("用法：mind cxsettle <rid> <收益整数>（>0 有收获 / 0 白追 / <0 添乱）",
+                      file=sys.stderr)
+                return 1
+            try:
+                _g = int(_args[1])
+            except ValueError:
+                print("收益要是整数", file=sys.stderr)
+                return 1
+            _r = _p6.curiosity_settle(_args[0], _g)
+            print("结算{}：{} = {}".format("成功" if _r["ok"] else "失败", _args[0], _g))
+            return 0
+        if _act == "brake":
+            import persona as _p7
+            _args = list(getattr(args, "text", []) or [])
+            if _args and _args[0] == "clear":
+                _p7.curiosity_brake_clear()
+                print("好奇心熔断已解除")
+                return 0
+            _lv = 1
+            try:
+                if _args:
+                    _lv = max(1, min(2, int(_args[0])))
+            except ValueError:
+                pass
+            _st = _p7.curiosity_brake_set(_lv, 4.0, "命令行手动设置")
+            print("好奇心熔断已设为 level={}（4h 自动解除）".format(_st["level"]))
+            return 0
         if args.action == "set":
             dr = mind_set(args.curiosity, args.reason, why="手动设定")
             print("已设定：" + " / ".join(

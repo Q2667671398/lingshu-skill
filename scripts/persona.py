@@ -3156,3 +3156,206 @@ def drift_gap_report(threshold: float = 25.0) -> dict:
                          "面板人格页校准或做梦通道自然回落") if big else ""}
     except Exception as exc:
         return {"gaps": {}, "exceeds": {}, "ok": True, "hint": f"检查失败：{exc}"}
+
+
+# ---------------------------------------------------------------- LS4（6.10.1）
+# 好奇心账本：心理学上好奇心是"信息缺口"驱动的探索欲，但探索有值有不值。
+# 灵枢此前 curioscity 只能单调漂移——追对了没奖励、追空转没代价。
+# 这里给每次好奇记一笔"收益账"，让好奇能真正从经历里学习。
+
+def curiosity_ledger_path():
+    return HOME / "curiosity_ledger.jsonl"
+
+
+def curiosity_mark(context: str, kind: str = "ask") -> dict:
+    """记一次好奇行为（尚未知收益）。kind: ask=追问 / dig=深挖 / search=检索。
+    返回该条记录的 rid，后续用 curiosity_settle 结算收益。"""
+    ensure_home() if hasattr(__builtins__, "ensure_home") else None
+    import uuid
+    rid = f"cq_{int(now_ts())}_{uuid.uuid4().hex[:6]}"
+    row = {"rid": rid, "ts": int(now_ts()), "context": str(context)[:160],
+           "kind": kind, "settled": None}
+    try:
+        with open(curiosity_ledger_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return row
+
+
+def curiosity_settle(rid: str, gain: int) -> dict:
+    """结算一次好奇的收益：gain>0 = 追到了东西；0 = 白追；<0 = 反而添乱。"""
+    path = curiosity_ledger_path()
+    if not path.exists():
+        return {"ok": False, "reason": "no ledger"}
+    rows, hit = [], False
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if r.get("rid") == rid:
+                r["settled"] = int(gain)
+                r["settled_at"] = int(now_ts())
+                hit = True
+            rows.append(r)
+        if hit:
+            with open(path, "w", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    except OSError as _e:
+        return {"ok": False, "reason": str(_e)}
+    return {"ok": hit, "rid": rid, "gain": int(gain)}
+
+
+def curiosity_score(days: float = 14.0) -> dict:
+    """近 N 天的好奇心收益画像：命中率 = 有收益的次数 / 已结算次数。
+    命中率高的好奇方向值得继续；长期 0 收益则该降温（配合 LS4-002）。"""
+    path = curiosity_ledger_path()
+    out = {"total": 0, "settled": 0, "positive": 0, "zero": 0, "negative": 0,
+           "hit_rate": None, "unsettled": 0}
+    if not path.exists():
+        return out
+    cutoff = now_ts() - days * 86400
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if _num(r.get("ts"), 0) < cutoff:
+                continue
+            out["total"] += 1
+            g = r.get("settled")
+            if g is None:
+                out["unsettled"] += 1
+                continue
+            out["settled"] += 1
+            if g > 0:
+                out["positive"] += 1
+            elif g == 0:
+                out["zero"] += 1
+            else:
+                out["negative"] += 1
+        if out["settled"]:
+            out["hit_rate"] = round(out["positive"] / out["settled"], 3)
+    except OSError:
+        pass
+    return out
+
+
+def curiosity_brake() -> dict:
+    """LS4-003：好奇越界熔断状态。
+    用户连续敷衍/明确拒绝后，本会话应压制好奇驱动（少问、少挖）。"""
+    path = HOME / ".curiosity_brake.json"
+    st = {"level": 0, "until": 0, "why": ""}
+    try:
+        if path.exists():
+            st.update(json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    # 熔断自然过期（默认 4 小时）
+    if st.get("until") and now_ts() > st["until"]:
+        st = {"level": 0, "until": 0, "why": ""}
+    return st
+
+
+def curiosity_brake_set(level: int = 1, hours: float = 4.0, why: str = "") -> dict:
+    """设置熔断级别。level 1=收敛（少问一层）2=静默（不再主动追问）。"""
+    path = HOME / ".curiosity_brake.json"
+    st = {"level": int(level), "until": int(now_ts() + hours * 3600),
+          "why": str(why)[:160], "at": int(now_ts())}
+    try:
+        atomic_json(path, st)
+        log_event("persona", f"好奇心熔断设为 level={level}（{why}），{hours}h 后自动解除",
+                  level="info")
+    except Exception as _e:
+        log_event("persona", f"好奇心熔断写入失败：{_e}", level="warn")
+    return st
+
+
+def curiosity_brake_clear() -> dict:
+    path = HOME / ".curiosity_brake.json"
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+    return {"level": 0, "until": 0, "why": ""}
+
+
+def over_reason_warning() -> dict:
+    """LS4-006（6.10.1）：过度理性告警——理智是好事，但"讲道理不讲人"是它的代价。
+    判据：drives.reason 高（>=75）+ 近期 mood 偏负 + 用户近期有情绪化表达。
+    返回 {"warn": bool, "line": str}"""
+    try:
+        import emotion as _emo
+        ms = mind_state()
+        rea = ms.get("reason")
+        arc = _emo.emotion_arc(3)
+        avg = float(arc.get("avg_valence") or 0.0)
+        # 近期负面情绪占比高 → 用户可能正处在情绪里
+        neg = 0
+        total = 0
+        for ev in _emo.emotion_events(limit=30):
+            total += 1
+            if _num(ev.get("valence"), 0) < -0.15:
+                neg += 1
+        neg_ratio = (neg / total) if total else 0.0
+        warn = bool(rea is not None and rea >= 75 and avg < -0.1 and neg_ratio >= 0.35)
+        line = ""
+        if warn:
+            line = ("[提示·先共情] 你现在理智在线（内驱 {}），但对方这几天情绪偏沉"
+                    "（负向占 {:.0f}%）。先接住情绪，再给方案——别把道理讲成冷脸。"
+                    .format(int(rea), neg_ratio * 100))
+        return {"warn": warn, "line": line, "reason": rea,
+                "valence_avg": round(avg, 3), "neg_ratio": round(neg_ratio, 3)}
+    except Exception as exc:
+        return {"warn": False, "line": "", "error": str(exc)}
+
+
+def paralysis_check(topic: str = "", window_hours: float = 24.0) -> dict:
+    """LS4-008（6.10.1）：分析瘫痪提醒——同一个决策反复权衡却迟迟不落地。
+    判据：近 N 小时内 mind_weigh 对同一主题被调用 >=3 次。"""
+    path = HOME / ".mind_weigh_log.jsonl"
+    if not path.exists():
+        return {"warn": False, "count": 0}
+    cutoff = now_ts() - window_hours * 3600
+    cnt = 0
+    try:
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if _num(r.get("ts"), 0) < cutoff:
+                continue
+            if topic and str(r.get("topic") or "") != topic:
+                continue
+            cnt += 1
+    except OSError:
+        pass
+    warn = cnt >= 3
+    line = ""
+    if warn:
+        line = (f"[提示·别权衡了] 同一件事已经权衡 {cnt} 次还没定——"
+                "权衡够了，选一个能回滚的方案先动起来。")
+    return {"warn": warn, "count": cnt, "line": line}
+
+
+def mind_weigh_log(topic: str, result: dict) -> None:
+    """记录一次 mind_weigh 调用，供 paralysis_check 判反复权衡。"""
+    try:
+        with open(HOME / ".mind_weigh_log.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": int(now_ts()), "topic": str(topic)[:80],
+                                "decision": result.get("verdict") or result.get("should_think")},
+                               ensure_ascii=False) + "\n")
+    except OSError:
+        pass

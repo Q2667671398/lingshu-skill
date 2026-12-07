@@ -1783,3 +1783,97 @@ def emotion_timeline(limit: int = 50, all_events: bool = True) -> list:
     return res
 
 
+# ---------------------------------------------------------------- LS4（6.10.1）
+# 情绪累积债务（LS4-011）：心理学上情绪不是"每天清零"的——连续多日的低落会累积成
+# 一种底色，靠"每天提醒一次"根本记不住。这里把它累积成一笔"未偿债务"：
+#   · 连续 N 天 mood 偏负 → 债务加深
+#   · 六欲某项持续低于阈值 → 计入债务明细
+#   · 出现明确正向事件（高唤醒正向情绪）→ 冲销
+# 注入时作为独立块提示，直到真正还清。
+
+def emotion_debt_path():
+    return HOME / ".emotion_debt.json"
+
+
+def emotion_debt_update() -> dict:
+    """扫描近 7 天情绪弧，重算债务。幂等：同一天多次调用结果一致。
+    返回 {days_negative, valence_avg, debt_level, items, cleared_at}"""
+    import json as _json
+    path = emotion_debt_path()
+    st = {"days_negative": 0, "valence_avg": 0.0, "debt_level": 0,
+          "items": [], "cleared_at": 0, "updated": 0}
+    try:
+        if path.exists():
+            st.update(_json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+
+    # 近 7 天逐日 valence
+    arc = emotion_arc(7)
+    avg = float(arc.get("avg_valence") or 0.0)
+    # 逐日：从事件流按天聚合
+    from collections import defaultdict
+    daily = defaultdict(list)
+    try:
+        for ev in emotion_events(limit=400):
+            ts = _num(ev.get("ts"), 0)
+            if not ts or now_ts() - ts > 7 * 86400:
+                continue
+            day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+            daily[day].append(_num(ev.get("valence"), 0) * _num(ev.get("intensity"), 0.5))
+    except Exception:
+        pass
+    neg_days = sum(1 for d, vals in daily.items() if vals and (sum(vals) / len(vals)) < -0.15)
+
+    # 六欲持续偏低
+    low_items = []
+    try:
+        lows = desire_low(threshold=30)
+        for x in lows:
+            low_items.append(str(x.get("desire") or ""))
+    except Exception:
+        pass
+
+    # 债务等级：负天数 + 六欲空缺 各占一半权重
+    lvl = 0
+    if neg_days >= 3:
+        lvl = min(3, 1 + (neg_days - 3) // 2)
+    if len(low_items) >= 2:
+        lvl = max(lvl, 2)
+
+    # 冲销：最近 24h 内有强正向情绪（valence>0.3 且 intensity>=0.6）→ 债务降一级
+    try:
+        for ev in emotion_events(limit=20):
+            if now_ts() - _num(ev.get("ts"), 0) > 86400:
+                continue
+            if _num(ev.get("valence"), 0) > 0.3 and _num(ev.get("intensity"), 0.5) >= 0.6:
+                if lvl > 0:
+                    lvl -= 1
+                    st["cleared_at"] = int(now_ts())
+                break
+    except Exception:
+        pass
+
+    st.update({"days_negative": neg_days, "valence_avg": round(avg, 3),
+               "debt_level": int(lvl), "items": low_items[:4],
+               "updated": int(now_ts())})
+    try:
+        atomic_json(path, st)
+    except Exception as _e:
+        log_event("emotion", f"情绪债务写入失败：{_e}", level="warn")
+    return st
+
+
+def emotion_debt_line() -> str:
+    """给注入用的一行文案。无债返回空串。"""
+    st = emotion_debt_update()
+    lvl = int(st.get("debt_level") or 0)
+    if lvl <= 0:
+        return ""
+    _lv = {1: "有点", 2: "明显", 3: "比较重"}.get(lvl, "有点")
+    parts = []
+    if st.get("days_negative"):
+        parts.append(f"连续 {st['days_negative']} 天心情偏沉")
+    if st.get("items"):
+        parts.append("、".join(st["items"]) + " 一直没被填上")
+    return f"[情绪债·{_lv}] " + "；".join(parts) + "。不用每句都提，但别装作没这回事。"
