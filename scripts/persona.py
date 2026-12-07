@@ -3090,3 +3090,62 @@ def self_model_autosink() -> dict:
               f"limitations+{len(added['limitations'])} autobiography+{len(added['autobiography'])} "
               f"uncertainties+{len(added['uncertainties'])} strengths+{len(added['strengths'])}")
     return {"ok": True, "added": added}
+
+
+def snapshot_diff(a: dict, b: dict) -> dict:
+    """LS3-PSY（v5.105）：两份人格快照的字段级 diff。
+    返回 {"traits": {名: (旧, 新)}, "drives": {...}, "mood": (旧, 新), "identity": bool}
+    供面板"快照对比"视图与 doctor 漂移告警。纯读不写。"""
+    def _scalar(v):
+        if isinstance(v, dict):
+            v = v.get("value")
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    out = {"traits": {}, "drives": {}, "mood": None, "identity_changed": False}
+    ta, tb = a.get("traits") or {}, b.get("traits") or {}
+    for k in sorted(set(ta) | set(tb)):
+        va, vb = _scalar(ta.get(k)), _scalar(tb.get(k))
+        if va != vb:
+            out["traits"][str(k)] = [va, vb]
+    da, db = a.get("drives") or {}, b.get("drives") or {}
+    for k in ("curiosity", "reason"):
+        va, vb = _scalar(da.get(k)), _scalar(db.get(k))
+        if va != vb:
+            out["drives"][k] = [va, vb]
+    ma, mb = ((a.get("state") or {}).get("mood"),
+              (b.get("state") or {}).get("mood"))
+    if ma != mb:
+        out["mood"] = [ma, mb]
+    na = str((a.get("identity") or {}).get("名字") or "")
+    nb = str((b.get("identity") or {}).get("名字") or "")
+    out["identity_changed"] = bool(na and nb and na != nb)
+    return out
+
+
+def drift_gap_report(threshold: float = 25.0) -> dict:
+    """LS3-PSY（v5.105）：内驱实时值与性格基准的偏差报告。
+    |drives - traits| 超过 threshold 持续存在时，提示"漂移过大建议校准"。
+    doctor/面板可调用。纯读不写。"""
+    try:
+        p = load_persona()
+        dr = p.get("drives") or {}
+        tr = p.get("traits") or {}
+
+        def _scalar(v):
+            if isinstance(v, dict):
+                v = v.get("value")
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+        gaps = {}
+        pairs = (("curiosity", "好奇"), ("reason", "理智"))
+        for dk, tk in pairs:
+            dv, tv = _scalar(dr.get(dk)), _scalar(tr.get(tk))
+            if dv is not None and tv is not None:
+                gaps[dk] = round(dv - tv, 1)
+        big = {k: v for k, v in gaps.items() if abs(v) > threshold}
+        return {"gaps": gaps, "exceeds": big,
+                "ok": not big,
+                "hint": (f"内驱与基准偏差过大（{big}）——持续 7 天以上建议"
+                         "面板人格页校准或做梦通道自然回落") if big else ""}
+    except Exception as exc:
+        return {"gaps": {}, "exceeds": {}, "ok": True, "hint": f"检查失败：{exc}"}
