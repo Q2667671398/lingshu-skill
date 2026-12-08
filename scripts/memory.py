@@ -5002,6 +5002,22 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
                     log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             save_all(records)
+    # LS3-137（v6.25.1）：LLM 辅助增量事实抽取（opt-in，默认关闭）。
+    # 关闭时 extract_facts 直接返回 []，这里等价于什么都不做。
+    try:
+        import mem_extract as _mx137
+        if _mx137.is_enabled():
+            _facts = _mx137.extract_facts(payload)
+            for _f in _mx137.facts_to_memories(_facts):
+                try:
+                    _r2, _how2 = remember(_f["text"], kind="insight",
+                                          tags=_f.get("tags") or [])
+                    if _how2 == "created":
+                        saved.append(_r2)
+                except Exception as _e2:
+                    log_event("memory", f"抽取结果入库失败：{_e2}", level="warn")
+    except Exception as _e137:
+        log_event("memory", f"事实抽取跳过：{_e137}", level="warn")
     return {"saved": saved, "skipped": skipped, "archive": archive, "chars": len(payload)}
 
 
@@ -6696,8 +6712,21 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             dyn.append(f"- 语气底色（自然流露即可，不表演）：{tone}")
 
     work = load_working()
-    dyn.append("\n## 工作记忆（就是你现在能看见的对话）")
-    dyn.append("它不进磁盘，也不会被回忆或做梦碰到。只有你自己判断值得留一手时，才显式写下来："
+    _bill["sec"] = "other"   # LS9：复盘段归 other，避免被 dynamic 优先级丢弃
+    # LS9（v6.25.1）：项目复盘——让 AI 记得最近做过什么
+    try:
+        import retro as _rt9
+        _recent = _rt9.load_all()[:3]
+        if _recent:
+            out.append("## 最近做完的事（可用 retro search 查更多）")
+            for _r9 in _recent:
+                out.append("- " + _rt9.render_brief(_r9))
+    except Exception as _e9:
+        log_event("memory", f"复盘注入失败（不影响注入）：{_e9}", level="warn")
+    _bill["sec"] = "dynamic"   # LS9：恢复后续段落的分区标记
+
+    out.append("\n## 工作记忆（就是你现在能看见的对话）")
+    out.append("它不进磁盘，也不会被回忆或做梦碰到。只有你自己判断值得留一手时，才显式写下来："
                "这次要一直盯着的 → `work add`（会话暂存，最多 9 条，12 小时后自动丢）；"
                "值得长期留下的 → 直接 `remember`。")
     if work:

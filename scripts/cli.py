@@ -5148,6 +5148,34 @@ def _main(argv=None) -> int:
                         help="flush 时丢弃已完成条目，不转记忆（做完了就该放下）")
     p_work.add_argument("--json", action="store_true")
 
+
+    p_task = sub.add_parser("task", help="LS8 持续任务：跨会话的长任务，检查点/断点续跑/幂等")
+    p_task.add_argument("action", nargs="?", default="list",
+                        choices=["list", "new", "show", "done", "skip", "doing",
+                                 "add", "finish", "pause", "resume", "context",
+                                 "stats", "brief"])
+    p_task.add_argument("id", nargs="?", default="", help="任务 id（list/stats/brief 可省）")
+    p_task.add_argument("text", nargs="*", default=[], help="标题 / 结果 / 步骤标题")
+    p_task.add_argument("--steps", default="", help="new：步骤标题，用 | 分隔")
+    p_task.add_argument("--note", default="", help="new：备注")
+    p_task.add_argument("--tags", default="")
+    p_task.add_argument("--key", default="", help="context：键名")
+    p_task.add_argument("--value", default="", help="context：值")
+    p_task.add_argument("--step", default="", help="done/skip/doing：步骤 id（如 s1）")
+
+    p_retro = sub.add_parser("retro", help="LS9 项目复盘：把做完一件事的总结沉淀成可回溯的记忆")
+    p_retro.add_argument("action", nargs="?", default="list",
+                         choices=["list", "new", "show", "search", "stats", "from-task"])
+    p_retro.add_argument("id", nargs="?", default="", help="show：复盘 id；search：关键词；from-task：任务 id")
+    p_retro.add_argument("--title", default="", help="new：标题")
+    p_retro.add_argument("--want", default="", help="new：用户要什么（尽量留原话）")
+    p_retro.add_argument("--did", default="", help="new：做了什么")
+    p_retro.add_argument("--result", default="", help="new：结果如何")
+    p_retro.add_argument("--decisions", default="", help="new：关键决策，用 | 分隔")
+    p_retro.add_argument("--lessons", default="", help="new：教训，用 | 分隔")
+    p_retro.add_argument("--artifacts", default="", help="new：产物，用 | 分隔")
+    p_retro.add_argument("--project", default="", help="项目名")
+    p_retro.add_argument("--tags", default="", help="标签，逗号分隔")
     p_intent = sub.add_parser("intent", help="意图层（L7）：跨会话保留的目标/计划")
     p_intent.add_argument("action", nargs="?", default="list",
                           choices=["list", "add", "done", "cancel", "reopen"])
@@ -6778,6 +6806,263 @@ def _main(argv=None) -> int:
         print(f"  今日心情：{r['mood']}")
         print("（每天只跑一次；要重跑加 --force）")
         return 0
+
+    if args.cmd == "retro":
+        import retro as _rt
+        act = args.action or "list"
+
+        if act == "list":
+            rows = _rt.load_all()
+            if not rows:
+                print("还没有项目复盘。用法：")
+                print("  brain.py retro new --title \"做了什么\" --want \"用户要什么\" "
+                      "--did \"过程\" --result \"结果\"")
+                return 0
+            st = _rt.stats()
+            print("项目复盘 %d 条" % st["total"])
+            if st["projects"]:
+                print("项目分布：" + "、".join("%s=%d" % (k, v) for k, v in st["projects"].items()))
+            print()
+            for r in rows[:20]:
+                print("  %-12s %s" % (str(r.get("id") or "")[:12], _rt.render_brief(r)))
+            return 0
+
+        if act == "new":
+            def _split(v):
+                return [x.strip() for x in str(v or "").replace("，", ",").split("|") if x.strip()]
+
+            title = str(getattr(args, "title", "") or "").strip()
+            if not title:
+                print("用法：brain.py retro new --title \"标题\" --want \"用户要什么\" "
+                      "--did \"做了什么\" --result \"结果\"", file=sys.stderr)
+                return 1
+            rec = _rt.record(
+                title,
+                want=getattr(args, "want", "") or "",
+                did=getattr(args, "did", "") or "",
+                result=getattr(args, "result", "") or "",
+                decisions=_split(getattr(args, "decisions", "")),
+                lessons=_split(getattr(args, "lessons", "")),
+                artifacts=_split(getattr(args, "artifacts", "")),
+                project=(getattr(args, "project", "") or "").strip(),
+                tags=[x.strip() for x in (getattr(args, "tags", "") or "").replace("，", ",").split(",") if x.strip()],
+            )
+            print("已记复盘：%s" % rec["id"])
+            if rec.get("memory_id"):
+                print("  已沉淀为记忆：%s（日后 recall 能召回）" % rec["memory_id"])
+            if rec.get("memory_error"):
+                print("  [警告] 记忆写入失败：%s" % rec["memory_error"], file=sys.stderr)
+            print()
+            print(_rt.render_detail(rec))
+            return 0
+
+        if act == "show":
+            rid = str(args.id or "").strip()
+            if not rid:
+                print("用法：brain.py retro show <复盘id>", file=sys.stderr)
+                return 1
+            rec = next((x for x in _rt.load_all() if str(x.get("id")) == rid), None)
+            if rec is None:
+                # 退一步：允许用非完整 id 前缀匹配
+                rec = next((x for x in _rt.load_all()
+                            if str(x.get("id") or "").startswith(rid)), None)
+            if rec is None:
+                print("[错误] 找不到复盘：%s" % rid, file=sys.stderr)
+                return 1
+            print(_rt.render_detail(rec))
+            return 0
+
+        if act == "search":
+            q = str(args.id or "").strip()
+            if not q:
+                print("用法：brain.py retro search <关键词>", file=sys.stderr)
+                return 1
+            hits = _rt.search(q)
+            print("搜「%s」→ %d 条" % (q, len(hits)))
+            for r in hits:
+                print("  %-12s %s" % (str(r.get("id") or "")[:12], _rt.render_brief(r)))
+            return 0
+
+        if act == "stats":
+            st = _rt.stats()
+            print("项目复盘：共 %d 条" % st["total"])
+            for k, v in (st.get("projects") or {}).items():
+                print("  %-16s %d" % (k, v))
+            if st.get("latest"):
+                print()
+                print("最近一条：" + st["latest"])
+            return 0
+
+        if act == "from-task":
+            tid = str(args.id or "").strip()
+            if not tid:
+                print("用法：brain.py retro from-task <任务id> [--want \"用户要什么\"]", file=sys.stderr)
+                return 1
+            rec = _rt.from_task(tid, want=getattr(args, "want", "") or "")
+            if rec is None:
+                print("[错误] 找不到任务或任务未完成：%s" % tid, file=sys.stderr)
+                return 1
+            print("已从任务生成复盘：%s" % rec["id"])
+            if rec.get("memory_id"):
+                print("  已沉淀为记忆：%s" % rec["memory_id"])
+            print()
+            print(_rt.render_detail(rec))
+            return 0
+
+        print("未知操作：%s" % act, file=sys.stderr)
+        return 1
+
+    if args.cmd == "task":
+        import task as _tk
+        act = args.action or "list"
+
+        def _show_one(tk):
+            print(_tk.render_detail(tk))
+            pr = _tk.progress(tk)
+            print()
+            print("当前进度 %d/%d（%d%%）｜下一步：%s"
+                  % (pr["done"], pr["total"], pr["pct"], pr["next"] or "无"))
+            return 0
+
+        if act == "list":
+            allt = _tk.load_all()
+            if not allt:
+                print("还没有持续任务。用法：brain.py task new \"任务标题\" --steps \"步骤1|步骤2\"")
+                return 0
+            st = _tk.stats()
+            print("持续任务 %d 个（进行中 %d / 已完成 %d / 暂停 %d）"
+                  % (st["total"], st["open"], st["done"], st["paused"]))
+            print()
+            for tk in allt[:20]:
+                pr = _tk.progress(tk)
+                badge = {"open": "▶", "done": "✔", "paused": "⏸"}.get(tk.get("state"), "?")
+                print("  %s %-10s %s" % (badge, tk["id"], _tk.render_brief(tk)))
+            return 0
+
+        if act == "new":
+            # 参数顺序是 action -> id -> text，所以 task new "标题" 的标题落在 args.id 上
+            title = " ".join([str(args.id or "")] + list(args.text or [])).strip()
+            if not title:
+                print("用法：brain.py task new \"任务标题\" --steps \"步骤1|步骤2|步骤3\"",
+                      file=sys.stderr)
+                return 1
+            steps = [x.strip() for x in (args.steps or "").split("|") if x.strip()]
+            tags = [x.strip() for x in (args.tags or "").split(",") if x.strip()]
+            tk = _tk.create(title, steps, note=args.note, tags=tags)
+            print("已建持续任务：%s（%d 步）" % (tk["id"], len(tk["steps"])))
+            print(_tk.render_brief(tk))
+            print()
+            print("下一步：brain.py task done %s --step s1 \"结果\"" % tk["id"])
+            return 0
+
+        if act == "show":
+            if not args.id:
+                print("用法：brain.py task show <任务id>", file=sys.stderr)
+                return 1
+            tk = _tk.load(args.id)
+            if tk is None:
+                print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                return 1
+            return _show_one(tk)
+
+        if act in ("done", "skip", "doing"):
+            if not args.id:
+                print("用法：brain.py task %s <任务id> --step s1 [结果]" % act, file=sys.stderr)
+                return 1
+            sid = (args.step or "").strip()
+            if not sid:
+                tk0 = _tk.load(args.id)
+                if tk0 is None:
+                    print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                    return 1
+                nx = _tk.next_step(tk0)
+                if not nx:
+                    print("没有待做步骤了。用 task finish 收尾。")
+                    return 0
+                sid = nx["id"]
+                print("（未指定 --step，默认作用于下一步 %s）" % sid)
+            state = {"done": "done", "skip": "skip", "doing": "doing"}[act]
+            res = " ".join(args.text).strip()
+            tk = _tk.mark(args.id, sid, state, res)
+            if tk is None:
+                print("[错误] 标记失败：任务或步骤不存在", file=sys.stderr)
+                return 1
+            pr = _tk.progress(tk)
+            print("已标记 %s -> %s。进度 %d/%d（%d%%）"
+                  % (sid, state, pr["done"], pr["total"], pr["pct"]))
+            if pr["next"]:
+                print("下一步：%s（%s）" % (pr["next"], pr["next_id"]))
+            else:
+                print("所有步骤做完，可用 task finish %s 收尾。" % args.id)
+            return 0
+
+        if act == "add":
+            if not args.id:
+                print("用法：brain.py task add <任务id> \"新步骤标题\"", file=sys.stderr)
+                return 1
+            title = " ".join(args.text).strip()
+            if not title:
+                print("用法：brain.py task add <任务id> \"新步骤标题\"", file=sys.stderr)
+                return 1
+            tk = _tk.add_step(args.id, title)
+            if tk is None:
+                print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                return 1
+            print("已加一步，现共 %d 步" % len(tk["steps"]))
+            return 0
+
+        if act == "context":
+            if not args.id or not args.key:
+                print("用法：brain.py task context <任务id> --key K --value V", file=sys.stderr)
+                return 1
+            tk = _tk.set_context(args.id, args.key, args.value)
+            if tk is None:
+                print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                return 1
+            print("已记录中间产物：%s" % args.key)
+            return 0
+
+        if act == "finish":
+            if not args.id:
+                print("用法：brain.py task finish <任务id> [总结]", file=sys.stderr)
+                return 1
+            summary = " ".join(args.text).strip()
+            tk = _tk.finish(args.id, summary)
+            if tk is None:
+                print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                return 1
+            print("任务已完成：%s" % tk["title"])
+            return 0
+
+        if act in ("pause", "resume"):
+            if not args.id:
+                print("用法：brain.py task %s <任务id>" % act, file=sys.stderr)
+                return 1
+            tk = (_tk.pause(args.id, " ".join(args.text).strip()) if act == "pause"
+                  else _tk.resume(args.id))
+            if tk is None:
+                print("[错误] 找不到任务：%s" % args.id, file=sys.stderr)
+                return 1
+            print("任务已%s：%s" % ("暂停" if act == "pause" else "恢复", tk["title"]))
+            return 0
+
+        if act == "stats":
+            st = _tk.stats()
+            print("持续任务统计：共 %d（进行中 %d / 已完成 %d / 暂停 %d）"
+                  % (st["total"], st["open"], st["done"], st["paused"]))
+            return 0
+
+        if act == "brief":
+            allt = [t2 for t2 in _tk.load_all() if t2.get("state") == "open"]
+            if not allt:
+                print("（没有进行中的持续任务）")
+                return 0
+            for tk in allt[:8]:
+                print("  " + _tk.render_brief(tk))
+            return 0
+
+        print("未知操作：%s" % act, file=sys.stderr)
+        return 1
 
     if args.cmd == "work":
         # 五-E：顺手把做完超过一天的条目物理归档（幂等，失败不挡主流程）
