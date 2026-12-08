@@ -3074,6 +3074,93 @@ def _cmd_doctor(args) -> int:
     except Exception as e:
         checks.append(("desktop-shortcut", "WARN", f"自检失败：{e}"))
 
+    # 15. LS3-186（v6.27.0）：记忆库目录权限自检——是否被其他用户可读。
+    # 记忆库可能含私密对话/密钥痕迹（.env 的 key 名、token 片段、私人偏好）。
+    # 共享机器上若 Everyone/Users 具「读取」权，等于内容对所有登录者开放。
+    def _doctor_acl() -> tuple:
+        """LS3-186（v6.27.0）：记忆库数据目录是否被其他用户可读。
+
+        只在 Windows 上有实际意义——NTFS ACL 决定谁能读。用 icacls 取 ACL
+        文本，识别「 Everyone / Users / Authenticated Users 」是否被授予读权。
+        Linux/macOS 走 0o077 位掩码兜底。取不到 ACL（权限/环境受限）→ WARN 跳过，
+        绝不因自检本身报错而误判。
+        """
+        import os as _os
+        import subprocess as _sp
+        try:
+            data_dir = Path(HOME)
+        except Exception as e:
+            return ("data-acl", "WARN", f"取不到数据目录：{e}")
+        if not data_dir.is_dir():
+            return ("data-acl", "PASS", "数据目录不存在（跳过）")
+
+        if _os.name != "nt":
+            # POSIX：看 owner 之外是否给组/其他加了读位
+            try:
+                mode = data_dir.stat().st_mode
+                group_others_read = bool(mode & 0o044)
+                if group_others_read:
+                    return ("data-acl", "WARN",
+                            "目录对组/其他用户可读（chmod 700 收紧）")
+                return ("data-acl", "PASS", "目录权限仅限当前用户（POSIX）")
+            except OSError as e:
+                return ("data-acl", "WARN", f"读不了 POSIX 权限：{e}")
+
+        # Windows：用 icacls 列 ACL，识别「宽授权」的读类 ACE
+        read_principals = ("Everyone", "Authenticated Users",
+                           "BUILTIN\\Users", "NT AUTHORITY\\Users")
+        try:
+            proc = _sp.run(["icacls", str(data_dir)],
+                           capture_output=True, text=True,
+                           timeout=10, encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return ("data-acl", "WARN", "icacls 不可用（跳过 Windows ACL 检查）")
+        except Exception as e:
+            return ("data-acl", "WARN", f"icacls 执行失败：{e}")
+
+        if proc.returncode != 0:
+            return ("data-acl", "WARN",
+                    f"取 ACL 失败（exit {proc.returncode}），无法确认目录是否私密度足够")
+
+        risky = []
+        for raw in (proc.stdout or "").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            # icacls 输出每行是「<目录路径> <主体>:(权限)」——**路径和主体同一行**，
+            # 中间用空格隔开。所以不能直接 line.partition(":")：那会切在盘符
+            # `C:` 上，把 principal 切成 "C"、导致永远匹配不到（实测踩过）。
+            # 先把开头那段路径剥掉，再解析剩下的「主体:(权限)」。
+            line = re.sub(r"^[A-Za-z]:\\.*?\s+(?=[^\s]+:)", "", line)
+            if ":" not in line:
+                continue
+            principal, _, perms = line.partition(":")
+            principal = principal.strip()
+            perms_up = perms.upper()
+            # 授予「读」的权限记号：(R) 读 / (RX) 读+执行 / (RD) 读数据 /
+            # (F) 完全控制 / (M) 修改——后两者同样包含读，一并算进来。
+            has_read = any(tok in perms_up
+                           for tok in ("(R)", "(RX)", "(RD)", "(F)", "(M)"))
+            if not has_read:
+                continue
+            for rp in read_principals:
+                pu = principal.upper()
+                if pu == rp.upper() or pu.endswith("\\" + rp.upper()):
+                    risky.append(f"{principal}:{perms.strip()}")
+                    break
+
+        if risky:
+            return ("data-acl", "WARN",
+                    f"记忆库对「{'、'.join(risky[:3])}」可读"
+                    "（含私密对话/密钥痕迹时等于对所有登录者开放；"
+                    "用 icacls 收紧，去掉 Users/Everyone 的读权）")
+        return ("data-acl", "PASS", "记忆库目录仅授权当前用户可读（Windows ACL）")
+
+    try:
+        checks.append(_doctor_acl())
+    except Exception as e:
+        checks.append(("data-acl", "WARN", f"权限自检失败：{e}"))
+
     # v5.12：把本次体检结果追加到 doctor-history.jsonl——灵枢自己的成长账本，
     # 面板"体检历史"页签和未来的健康度分数用它。append-only，单条 try/except 吞掉。
     # ⚠ 字段名必须与 growth.record_doctor_run() 一致（{kind,pass,warn,fail}）：
@@ -5746,7 +5833,10 @@ def _main(argv=None) -> int:
                 print(r.get("text", ""))
             return 0
         query = " ".join(args.query)
-        if not query:
+        # LS3-168（v6.27.0）：剥离 tag:/kind:/date: 高级过滤语法
+        from memory import parse_search_query, match_search_filters, load_all
+        query, _search_filters = parse_search_query(query)
+        if not query and not _search_filters:
             for m in recent(args.k):
                 _print_mem(m)
             return 0
@@ -5769,10 +5859,23 @@ def _main(argv=None) -> int:
         if _since is not None and _until is not None and _since > _until:
             print("[错误] --since 晚于 --until，区间为空", file=sys.stderr)
             return 1
-        results = recall(query, args.k, include_archive=args.include_archive,
-                         mode=args.mode, with_evidence=args.evidence,
-                         since=_since, until=_until,
-                         project=(getattr(args, "project", "") or "").strip() or None, agent_id=(getattr(args, "agent_id", "") or "").strip() or None)
+        # LS3-168（v6.27.0）：有过滤条件时多取候选，过滤后再截断到 k
+        _fetch_k = max(args.k * 4, 40) if _search_filters else args.k
+        if query:
+            results = recall(query, _fetch_k, include_archive=args.include_archive,
+                             mode=args.mode, with_evidence=args.evidence,
+                             since=_since, until=_until,
+                             project=(getattr(args, "project", "") or "").strip() or None, agent_id=(getattr(args, "agent_id", "") or "").strip() or None)
+        else:
+            # 只有过滤条件、没有自由文本：直接全库筛，按重要度+新鲜度排序
+            _hit = [x for x in load_all() if match_search_filters(x, _search_filters)]
+            _hit.sort(key=lambda x: (float(x.get("importance") or 0),
+                                     float(x.get("created") or 0)), reverse=True)
+            # score 传 None：纯过滤没有语义相关度，_print_mem 就不画「回忆度」那行
+            results = [(x, None, {"filter": 1.0}) for x in _hit[:_fetch_k]]
+        if _search_filters:
+            results = [(m, s, p) for m, s, p in results
+                       if match_search_filters(m, _search_filters)][:args.k]
         record_retrieval(query, results, channel="recall")
         # 知识条目命中提示：recall 原本只查记忆层，顺带在 knowledge.jsonl 里做
         # 简单词面匹配——这个问题曾被沉淀成知识时先亮出来（含待审核条目），
@@ -5807,7 +5910,18 @@ def _main(argv=None) -> int:
         if args.json:
             print(json.dumps([{"memory": m, "score": s, "parts": p} for m, s, p in results], ensure_ascii=False, indent=2))
         else:
-            print(f"回忆「{query}」→ {len(results)} 条\n")
+            # LS3-168：有过滤条件时把生效条件也显示出来
+            _disp_q = " ".join(args.query) or ("（无自由文本）" if _search_filters else query)
+            print(f"回忆「{_disp_q}」→ {len(results)} 条\n")
+            if _search_filters:
+                _fparts = []
+                if _search_filters.get("tags"):
+                    _fparts.append("标签 " + "/".join(_search_filters["tags"]))
+                if _search_filters.get("kinds"):
+                    _fparts.append("类型 " + "/".join(_search_filters["kinds"]))
+                if _search_filters.get("dates"):
+                    _fparts.append("日期 " + "/".join(_search_filters["dates"]))
+                print(f"  🔎 过滤条件：{'；'.join(_fparts)}\n")
             for m, s, parts in results:
                 _print_mem(m, s, parts)
         return 0

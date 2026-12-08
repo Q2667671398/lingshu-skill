@@ -2782,6 +2782,91 @@ def _expand_query_terms(query: str, q_terms: set) -> set:
         pass
     return expanded
 
+
+# LS3-168（v6.27.0）：记忆搜索高级语法——tag:xxx kind:fact date:2026-12 组合过滤
+_SEARCH_FILTER_KEYS = ("tag", "kind", "date")
+
+
+def parse_search_query(q: str) -> tuple:
+    """把查询串里的过滤 token 剥离出来，返回 (自由文本, 过滤条件)。
+
+    支持三种前缀，可与自由文本任意组合：
+      tag:架构        记忆的 tags 必须含「架构」；写多个 tag: 表示 AND
+      kind:fact       记忆的 kind 必须是 fact（episode/insight/fact/preference/
+                      mistake/journal/idea 等）；写多个 kind: 表示 OR
+      date:2026-12    按创建时间过滤，前缀匹配：2026 / 2026-12 / 2026-12-08 都行
+
+    例：
+      "缓存 tag:架构 kind:fact"          → 自由文本「缓存」+ 标签+类型过滤
+      "date:2026-12 复盘"                → 2026 年 12 月的复盘
+      "tag:教训 tag:删除"                → 同时带这两个标签
+
+    设计取舍：**只认已知前缀**。像 `http://x` 这种带冒号的普通词不会被误当过滤，
+    因为冒号前的 `http` 不在 _SEARCH_FILTER_KEYS 里。
+    """
+    text_tokens = []
+    filters = {"tags": [], "kinds": [], "dates": []}
+    for tok in str(q or "").split():
+        hit = False
+        if ":" in tok:
+            key, _, val = tok.partition(":")
+            key_l = key.strip().lower()
+            val = val.strip().strip('"').strip("'")
+            if key_l in _SEARCH_FILTER_KEYS and val:
+                if key_l == "tag":
+                    if val not in filters["tags"]:
+                        filters["tags"].append(val)
+                elif key_l == "kind":
+                    if val.lower() not in filters["kinds"]:
+                        filters["kinds"].append(val.lower())
+                else:
+                    if val not in filters["dates"]:
+                        filters["dates"].append(val)
+                hit = True
+        if not hit:
+            text_tokens.append(tok)
+    filters = {k: v for k, v in filters.items() if v}
+    return " ".join(text_tokens).strip(), filters
+
+
+def _rec_created_day(rec: dict) -> str:
+    """取记忆创建时间，返回本地日期串 YYYY-MM-DD（失败返回空串）。"""
+    try:
+        import datetime as _dt
+        ts = float(rec.get("created") or 0)
+        if ts <= 0:
+            return ""
+        return _dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def match_search_filters(rec: dict, filters: dict) -> bool:
+    """判断一条记忆是否满足 parse_search_query 给出的过滤条件。"""
+    if not filters:
+        return True
+    # 标签：全部都要有（AND），大小写不敏感
+    want_tags = [t.lower() for t in (filters.get("tags") or [])]
+    if want_tags:
+        have = {str(t).lower() for t in (rec.get("tags") or [])}
+        if not all(t in have for t in want_tags):
+            return False
+    # 类型：命中任一即可（OR）
+    want_kinds = [k.lower() for k in (filters.get("kinds") or [])]
+    if want_kinds:
+        if str(rec.get("kind") or "").lower() not in want_kinds:
+            return False
+    # 日期：命中任一即可（OR），按前缀匹配 YYYY[-MM[-DD]]
+    want_dates = filters.get("dates") or []
+    if want_dates:
+        day = _rec_created_day(rec)
+        if not day:
+            return False
+        if not any(day.startswith(str(d).strip()) for d in want_dates):
+            return False
+    return True
+
+
 def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
            strengthen: bool = True, include_dust: bool = False,
            include_archive: bool = False,
