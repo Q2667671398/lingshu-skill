@@ -308,6 +308,9 @@ DEFAULT_CONFIG = {
         "term_overlap": 0.25,   # 词集重合度阈值（召回/联想）
         "doc_cluster": 0.45,    # 文档聚类（growth 复盘）
     },
+    # LS3-144（v6.21.1）：多跳联想检索。默认 hops=1 / hop_max=5 与改造前完全一致，
+    # 想挖掘更远的联想链再调大；hop_decay 是每多一跳的分数衰减（避免弱关联淹没直接命中）。
+    "recall_hops": {"hops": 1, "hop_decay": 0.6, "hop_max": 5},
     # remember 写入时的正文截断上限（字符）：单条记忆原文最长保留多少。
     "remember_max_chars": 1200,
     # 上下文水位三级防线（比例，0-1）：

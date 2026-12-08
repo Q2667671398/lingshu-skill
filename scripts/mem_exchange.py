@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -217,4 +218,122 @@ def import_exchange(src_path: str, dry_run: bool = False,
     log_event("exchange",
               f"导入交换文件 {src.name}（{fmt}）：新增 {added} / 跳过 {skipped} / 共 {len(docs)}"
               + ("（dry-run 未写盘）" if dry_run else ""))
+    return result
+
+
+# ---------------------------------------------------------------- LS3-151（v6.21.1）
+# 补齐 import md：把 `brain.py export --format md` 产出的 markdown 解析回记忆。
+# 之前 export 能出 md，但 import 只吃交换格式 JSON——导出的 md 回不来，环不闭环。
+
+_LAYER_BY_TITLE = {
+    "短期（海马体）": "hippo",
+    "长期（新皮层）": "cortex",
+    "淡忘区": "dust",
+    "冷归档": "archive",
+}
+
+# 元数据行：  `m_id` · 2026-12-08 08:30 · fact · 重要度 0.8 · #tag1 #tag2 · 📌置顶
+_META_RE = re.compile(
+    r"`(?P<id>[^`]+)`\s*·\s*(?P<time>[^·]+?)\s*·\s*(?P<kind>[^·\s]+)"
+    r"\s*·\s*重要度\s*(?P<imp>[\d.]+)(?P<rest>.*)$"
+)
+
+
+def _clean_body(s: str) -> str:
+    """去掉 markdown 加粗与导出时的截断省略号。"""
+    x = str(s or "").strip()
+    if x.startswith("**") and x.endswith("**") and len(x) > 4:
+        x = x[2:-2]
+    # 导出时 >300 字符会被截断并加 "…"，这是有损的，解析时去掉标记
+    if x.endswith("…"):
+        x = x[:-1]
+    return x.strip()
+
+
+def parse_markdown_export(text: str) -> dict:
+    """把 export 的 markdown 解析成 {layers: {layer: [record, ...]}, skipped: [...]}
+
+    只认记忆段落（## 短期/长期/淡忘/归档）；知识库、笔记段落记为 skipped。
+    """
+    out = {"layers": {}, "skipped": [], "total": 0}
+    cur_layer = None
+    lines = str(text or "").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"^##\s+(.+?)(?:（\d+\s*条）)?\s*$", line)
+        if m:
+            title = m.group(1).strip()
+            cur_layer = _LAYER_BY_TITLE.get(title)
+            if cur_layer is None:
+                out["skipped"].append(title)
+            else:
+                out["layers"].setdefault(cur_layer, [])
+            i += 1
+            continue
+        # 记忆正文行：行首 "- " 但不是 "  - "（那是元数据）
+        if cur_layer and line.startswith("- "):
+            body = _clean_body(line[2:])
+            meta = lines[i + 1] if i + 1 < len(lines) else ""
+            mm = _META_RE.search(meta.strip())
+            rec = {"text": body, "layer": cur_layer}
+            if mm:
+                rec["src_id"] = mm.group("id")
+                rec["kind"] = mm.group("kind")
+                try:
+                    rec["importance"] = float(mm.group("imp"))
+                except (TypeError, ValueError):
+                    rec["importance"] = 0.5
+                tags = re.findall(r"#([\w\u4e00-\u9fff-]+)", mm.group("rest") or "")
+                if tags:
+                    rec["tags"] = tags
+                if "📌" in (mm.group("rest") or ""):
+                    rec["pinned"] = True
+            if rec["text"]:
+                out["layers"][cur_layer].append(rec)
+                out["total"] += 1
+            i += 2 if mm else 1
+            continue
+        i += 1
+    return out
+
+
+def import_markdown(text: str, *, apply: bool = False, limit: int = 0) -> dict:
+    """把 markdown 里的记忆导入库（走 remember 主链路，自动去重/建链）。
+
+    apply=False 时只报告会导入什么（默认干跑，防手滑）。
+    """
+    import memory as _mem
+    parsed = parse_markdown_export(text)
+    plan = []
+    for layer, recs in parsed["layers"].items():
+        for r in recs:
+            plan.append(r)
+    if limit and limit > 0:
+        plan = plan[:limit]
+
+    result = {"parsed": parsed["total"], "planned": len(plan),
+              "imported": 0, "skipped_dup": 0, "failed": 0,
+              "layers": {k: len(v) for k, v in parsed["layers"].items()},
+              "skipped_sections": parsed["skipped"],
+              "applied": bool(apply), "errors": []}
+    if not apply:
+        return result
+
+    for r in plan:
+        try:
+            _rec, how = _mem.remember(
+                r["text"],
+                kind=r.get("kind") or "fact",
+                importance=float(r.get("importance") or 0.5),
+                tags=r.get("tags") or [],
+            )
+            if how in ("dup", "merged", "reinforced"):
+                result["skipped_dup"] += 1
+            else:
+                result["imported"] += 1
+        except Exception as exc:
+            result["failed"] += 1
+            if len(result["errors"]) < 5:
+                result["errors"].append("%s: %s" % (type(exc).__name__, str(exc)[:80]))
     return result
