@@ -69,6 +69,7 @@
 | 人格审计链 | `persona audit [--days 30] [--json]`（时间线回看谁改了什么、证据是哪条记忆） |
 | 变动已读 | `persona viewed`（把「先生效后告知」的未读人格变动标为已读） |
 | 遗忘纠正 | `memory boost <记忆id>`（恢复被遗忘/低稳定度的记忆，稳定度×1.5） |
+| 永久记忆 | `memory pin <记忆id>`（置顶：不衰减/不归档/不淡忘/不合并/不回收，用于约定与重大决定）／`memory unpin <记忆id>`（恢复自然衰减） |
 | 人格编辑 | `persona set traits.幽默=70`（逐字段改，写进历史可回滚） |
 | 初识 | `persona interview [--name ... --traits ...\|--unsure]` → `persona self [--name ... --traits ... --likes ... --dislikes ... --habits ...]` |
 | 初识·一条命令（v3.58） | `persona interview --quick --name "砚" --traits "好奇:80,理智:70"`（只收名字 + 最多 3 个 traits，其余全部可跳过；没给名字用占位名「灵枢」；完成后 `onboarding.completed=true`，注入不再催初识） |
@@ -126,7 +127,7 @@
 | 话题栈 | `topic [list\|touch\|feedback\|drop\|status] [名字]`（拟人闲聊用，记聊过的话题与权重） |
 | 归档 | `archive [run\|list\|restore <id>]`（冷热归档，原文保留可回捞）/ `auto-archive`（pending 记忆按事实/事件沉淀进知识库或日记） |
 | 联想与向量 | `relink [--dry-run]`（按词面相似度补挂 links）/ `rebuild-embeds`（换模型/缓存坏/缺向量时重建）/ `drift [--days N]`（按近期情感倾向静默微调 mood_score） |
-| 记忆操作 | `memory dust fold\|unfold\|revive <id>`（淡忘可逆）/ `memory diagnose` / `memory fix-links` / `memory freeze\|unfreeze <id>` / `memory purge <id>`（物理删除，需 dust 满 7 天 + 手输 id 前 8 位） |
+| 记忆操作 | `memory dust fold\|unfold\|revive <id>`（淡忘可逆）/ `memory diagnose` / `memory fix-links` / `memory freeze\|unfreeze <id>` / `memory pin\|unpin <id>`（永久/取消永久）/ `memory purge <id>`（物理删除，需 dust 满 7 天 + 手输 id 前 8 位） |
 | 审计 / 导出 | `auditlog [--limit N]`（敏感写/删/导出的最近记录）/ `export [--out 文件] [--layer ...] [--md]` |
 | 可视化面板 | `serve [--port 8765] [--no-browser]` → http://127.0.0.1:8765（面板细节见下节） |
 

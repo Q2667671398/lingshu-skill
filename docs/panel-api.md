@@ -193,6 +193,49 @@ index.json               目录清单 {"panels":[{name,title,version,author,desc
   3. 面板自身 JS 报错只崩 iframe，不影响外壳与其它功能。
 - 外壳右上角有悬浮「⇱ 返回默认面板」按钮，永远有逃生口。
 
+### 5.1 自定义面板也请自带错误兜底
+
+内置面板在 `assets/panel.html` 里挂了全局兜底（`window.onerror` +
+`unhandledrejection` → `console.error` + toast），所以**内置面板**不会静默白屏。
+但自定义面板跑在独立 iframe 里，外壳的兜底**管不到你** —— 你的 JS 一抛错，
+用户看到的就是一片白，还以为是灵枢坏了。
+
+请在自定义面板里至少加这一段（无依赖，直接抄）：
+
+```html
+<script>
+(function () {
+  function show(msg) {
+    var d = document.getElementById("__err");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "__err";
+      d.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:2147483647;" +
+        "background:#7f1d1d;color:#fee2e2;padding:10px 14px;" +
+        "font:13px/1.6 sans-serif;white-space:pre-wrap;";
+      document.body.appendChild(d);
+    }
+    d.textContent = "面板出错：" + msg + "\n（其余功能可能仍可用；请把这段信息反馈给作者）";
+  }
+  window.addEventListener("error", function (e) {
+    show((e.error && e.error.message) || e.message || "未知错误");
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e.reason;
+    show((r && (r.message || r)) || "未处理的 Promise 拒绝");
+  });
+})();
+</script>
+```
+
+三条要点：
+
+1. **别只 `console.error`** —— 用户不开控制台，等于没提示。
+2. **错误处理器自身不能抛** —— 整个 handler 包 try/catch，否则会二次崩溃。
+3. **别把整页替换掉** —— 用顶部横幅/浮层，让用户还能点「返回默认面板」逃生。
+
+> 内置面板的兜底实现可参考 `assets/panel.html` 里的 `N3: 全局兜底` 段。
+
 ## 6. 最小可运行示例
 
 `my-panel/panel.json`：
