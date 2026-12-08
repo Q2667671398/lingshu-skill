@@ -177,7 +177,10 @@ GLOBAL_SKILLS = _global_roots()[0]  # 安装目标（主目录）
 MAX_INSTALL_FILES = 3000
 MAX_INSTALL_BYTES = 200 * 1024 * 1024
 
-NOTE_KINDS = ("journal", "log", "growth")
+# LS3-DIARY-FIX（v6.20.2）：加入 idea（做梦灵感）——原来 dream.py 写
+# write_note("idea",...) 但 idea 不在表里，被静默兜底成 journal，
+# 于是 32 字的"自动做梦"提示被当成一篇日记存进日记区。
+NOTE_KINDS = ("journal", "log", "growth", "idea")
 
 # 灵枢是"会自动记忆、会自动整理、能自己改说明书"的技能——装它的后果要说清楚，让用户自己决定。
 LINGSHU_RISKS = [
@@ -732,7 +735,12 @@ def save_notes(rows: list) -> None:
 
 def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
                memory_ids=None, append_same_day: bool = True) -> tuple:
-    kind = kind if kind in NOTE_KINDS else "journal"
+    if kind not in NOTE_KINDS:
+        # LS3-DIARY-FIX：不静默改判——静默归成 journal 会让非日记内容污染日记区，
+        # 而且事后看不出来。保留原 kind 并留痕，方便排查。
+        brain.log_event("growth", f"write_note 收到未知 kind={kind!r}，已按原样保存",
+                        level="warn")
+    kind = str(kind or "journal")
     body = (body or "").strip()
     title = (title or "").strip() or _clip(body, 20) or "无题"
     today = _today()
