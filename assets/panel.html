@@ -2430,18 +2430,116 @@ function toast(msg, err){
 }
 
 // N3: 全局兜底——任何未捕获异常 / Promise 拒绝都落到控制台 + toast，
-// 避免页面静默失效（按钮点了没反应、列表空白）而用户无从排查
-window.addEventListener("error", e => {
-  const msg = (e.error && e.error.message) || e.message || String(e);
-  console.error("[panel 未捕获错误]", e.error || e);
-  if ($("toast")) toast("页面出错：" + msg, true);
-});
-window.addEventListener("unhandledrejection", e => {
-  const r = e.reason;
-  const msg = (r && r.message) || String(r);
-  console.error("[panel 未捕获 Promise 拒绝]", r);
-  if ($("toast")) toast("页面出错：" + msg, true);
-});
+// 避免页面静默失效（按钮点了没反应、列表空白）而用户无从排查。
+// LS3-169（v6.28.0）增强：早期脚本报错不再漏掉；重复错误去重（不刷屏）；
+// 严重错误给持久横幅（带「复制详情」反馈），不只靠 2.4s 后消失的 toast。
+(function () {
+  "use strict";
+  var _seen = Object.create(null);   // åç±»éè¯¯åªå¼¹ä¸æ¬¡ï¼é¿å
+å¾ªç¯æ¥éå·å±
+  var _detail = [];                  // ç´¯ç§¯æææ¥éï¼ä¾ãå¤å¶è¯¦æ
+ãåé¦
+  var _hit = 0;                      // å½ä¸­è®¡æ°
+
+  // â  æ¨ªå¹
+ï¼ä¸¥ééè¯¯ç»ä¸æ¡**ä¸èªå¨æ¶å¤±**çæç¤ºæ¡ï¼å¯å
+³ãå¯å¤å¶è¯¦æ
+åé¦ã
+  //    æ¯ 2.4s å°±æ¶å¤±ç toast æ´éåãç½å±/åæªçé¢ãè¿ç§éè¦çæ¸
+å¹¶åé¦çåºæ¯ã
+  function _ensureBanner() {
+    var b = document.getElementById("lsErrBanner");
+    if (b && document.documentElement.contains(b)) return b;
+    b = document.createElement("div");
+    b.id = "lsErrBanner";
+    b.setAttribute("role", "alert");
+    b.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:2147483647;" +
+      "background:#7f1d1d;color:#fee2e2;padding:9px 150px 9px 14px;" +
+      "font:13px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;" +
+      "box-shadow:0 2px 14px rgba(0,0,0,.45);display:none;";
+    var msg = document.createElement("div");
+    msg.id = "lsErrBannerMsg";
+    b.appendChild(msg);
+    var hint = document.createElement("div");
+    hint.style.cssText = "opacity:.72;font-size:12px;margin-top:2px;";
+    hint.textContent = "çé¢å
+¶ä½é¨åéå¸¸ä»å¯ç¨ï¼è¥åè½å¼å¸¸ï¼ç¹ãå¤å¶è¯¦æ
+ãåé¦ç»ç»´æ¤è
+ã";
+    b.appendChild(hint);
+    var close = document.createElement("button");
+    close.type = "button"; close.textContent = "×"; close.title = "å
+³é­";
+    close.style.cssText = "position:absolute;right:8px;top:3px;background:none;border:0;" +
+      "color:#fee2e2;font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;";
+    close.onclick = function () { b.style.display = "none"; };
+    b.appendChild(close);
+    var copy = document.createElement("button");
+    copy.type = "button"; copy.textContent = "复制详情";
+    copy.style.cssText = "position:absolute;right:44px;top:8px;background:#991b1b;" +
+      "border:1px solid #b91c1c;border-radius:4px;color:#fee2e2;font-size:12px;" +
+      "padding:2px 8px;cursor:pointer;";
+    copy.onclick = function () {
+      try {
+        var txt = _detail.join("
+
+");
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt);
+        } else {
+          var ta = document.createElement("textarea");
+          ta.value = txt; document.body.appendChild(ta); ta.select();
+          document.execCommand("copy"); ta.remove();
+        }
+        copy.textContent = "已复制";
+        setTimeout(function () { copy.textContent = "复制详情"; }, 1500);
+      } catch (_e) { /* å¤å¶å¤±è´¥ä¸å½±åæç¤º */ }
+    };
+    b.appendChild(copy);
+    (document.body || document.documentElement).appendChild(b);
+    return b;
+  }
+
+  function report(kind, rawMsg, src) {
+    try {
+      var msg = String(rawMsg == null ? "(空)" : rawMsg);
+      var key = kind + "|" + msg.slice(0, 140);
+      _hit++;
+      console.error("[panel " + kind + "]", msg, src || "");
+      if (_seen[key]) return;       // åä¸éè¯¯åªæç¤ºä¸æ¬¡
+      _seen[key] = 1;
+      _detail.push("[" + new Date().toLocaleString() + "] " + kind + ": " + msg +
+                   (src ? "
+    " + src : ""));
+
+      if ($("toast")) toast("页面出错：" + (msg.length > 120 ? msg.slice(0, 120) + "…" : msg), true);
+      var b = _ensureBanner();
+      var short = msg.length > 200 ? msg.slice(0, 200) + "…" : msg;
+      document.getElementById("lsErrBannerMsg").textContent =
+        "面板遇到 " + _hit + " 个错误（最近：" + short + "）";
+      b.style.display = "block";
+    } catch (_e) { /* éè¯¯è¾¹çèªèº«ç»ä¸è½æ */ }
+  }
+
+  // â¡ åªæä¸ç»çå¬ï¼æ©æç¼å²é£å¥ä¼åè¿ééå¤ä¸æ¥ï¼å·²å»æï¼
+  window.addEventListener("error", function (e) {
+    var m = (e.error && e.error.message) || e.message;
+    if (!m && e && e.target && e.target !== window) {
+      var t = e.target;
+      m = "资源加载失败：" + (t.src || t.href || t.tagName || "未知");
+    }
+    report("异常", m || "未知错误",
+           e && e.filename ? e.filename + ":" + e.lineno + ":" + e.colno : "");
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e.reason;
+    var m = (r && (r.message || r)) || "未处理的 Promise 拒绝";
+    report("异步", m,
+           r && r.stack ? String(r.stack).split("
+").slice(0, 3).join("
+    ") : "");
+  });
+})();
 
 // 服务端注入的本机 token：挡住 DNS rebinding / 无 Origin 直连偷读
 const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
