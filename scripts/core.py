@@ -311,6 +311,14 @@ DEFAULT_CONFIG = {
     # LS3-144（v6.21.1）：多跳联想检索。默认 hops=1 / hop_max=5 与改造前完全一致，
     # 想挖掘更远的联想链再调大；hop_decay 是每多一跳的分数衰减（避免弱关联淹没直接命中）。
     "recall_hops": {"hops": 1, "hop_decay": 0.6, "hop_max": 5},
+    # LS3-150（v6.22.1）：capture 超长段自适应切分。默认 800 字符——
+    # 正常对话段很少超这个长度，所以不配置时行为基本不变；
+    # 遇到"一整段几千字"的情况会按句末标点切成语义完整的短段。
+    "capture_seg_max": 800,
+    # LS3-154（v6.22.1）：做梦时间表（5 段 cron：分 时 日 月 周）。
+    # 留空 = 完全走原来的"间隔 + 水位"逻辑（零行为变化）。
+    # 填了才按时间表额外判定，例如 "0 3 * * *" = 每天凌晨 3 点。
+    "dream_schedule": "",
     # remember 写入时的正文截断上限（字符）：单条记忆原文最长保留多少。
     "remember_max_chars": 1200,
     # 上下文水位三级防线（比例，0-1）：
@@ -531,6 +539,73 @@ def invalidate_config_cache() -> None:
     虽然 mtime 变化会自动失效，但同一秒内改写+同尺寸可能撞上，显式清理更稳。"""
     _CFG_CACHE["ver"] = None
     _CFG_CACHE["data"] = None
+
+
+def _cron_field(spec: str, lo: int, hi: int) -> set | None:
+    """解析单个 cron 字段，返回可取值集合；解析失败返回 None。"""
+    spec = str(spec or "").strip()
+    if not spec:
+        return None
+    vals = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        step = 1
+        if "/" in part:
+            rng, _, st = part.partition("/")
+            try:
+                step = int(st)
+            except ValueError:
+                return None
+            if step <= 0:
+                return None
+            part = rng.strip()
+        if part == "*":
+            start, end = lo, hi
+        elif "-" in part:
+            a, _, b = part.partition("-")
+            try:
+                start, end = int(a), int(b)
+            except ValueError:
+                return None
+        else:
+            try:
+                start = end = int(part)
+            except ValueError:
+                return None
+        if start < lo or end > hi or start > end:
+            return None
+        vals.update(range(start, end + 1, step))
+    return vals or None
+
+
+def cron_matches(spec: str, when: float | None = None) -> bool:
+    """LS3-154：5 段 cron（分 时 日 月 周）是否匹配给定时刻。
+
+    spec 为空/非法一律返回 True —— **fail-open**：
+    配置写错了不该让做梦彻底停摆，宁可按原逻辑跑。
+    周字段：0/7 都算周日。
+    """
+    import datetime as _dt
+    s = str(spec or "").strip()
+    if not s:
+        return True
+    fields = s.split()
+    if len(fields) != 5:
+        return True          # 格式不对，fail-open
+    dt = _dt.datetime.fromtimestamp(when if when is not None else time.time())
+    mi = _cron_field(fields[0], 0, 59)
+    ho = _cron_field(fields[1], 0, 23)
+    da = _cron_field(fields[2], 1, 31)
+    mo = _cron_field(fields[3], 1, 12)
+    wd = _cron_field(fields[4], 0, 7)
+    if any(x is None for x in (mi, ho, da, mo, wd)):
+        return True          # 有字段解析失败，fail-open
+    dow = dt.isoweekday() % 7        # Python: 周一=1..周日=7 -> 周日=0
+    dow_ok = (dow in wd) or (dow == 0 and 7 in wd)
+    return (dt.minute in mi and dt.hour in ho and dt.day in da
+            and dt.month in mo and dow_ok)
 
 
 def parse_time_bound(spec: str, *, now: float | None = None) -> float | None:

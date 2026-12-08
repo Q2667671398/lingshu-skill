@@ -4357,6 +4357,103 @@ _NOISE_MARKERS = (
 )
 
 
+# LS3-148（v6.22.1）：主题级剥离。
+# 为什么不满足于 _is_noise_text 的"整段判"：混合段（样板 + 真实内容）会被整段保留，
+# 样板照样进库。这里按**块**剥离——system-reminder 整个标签块、含噪音标记的整行、
+# 宿主样例式长段，逐块删掉，只留真实对话。
+_NOISE_BLOCK_RE = re.compile(
+    r"<(system-reminder|available_skills|session-context|tool-manual)(?:\s[^>]*)?>"
+    r".*?"
+    r"</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def strip_noise_blocks(text: str) -> tuple:
+    """把宿主注入样板逐块剥掉，返回 (干净文本, 剥掉的行数)。
+
+    剥离顺序：
+      1. 整个 XML 式样板块（<system-reminder>...</system-reminder> 等）
+      2. 整行含噪音标记的单行（"Current DSH file policy: ..." 这类）
+      3. 收尾清理多余空行
+    """
+    s = str(text or "")
+    if not s.strip():
+        return "", 0
+
+    removed = 0
+
+    # 1. 整块标签
+    def _drop_block(m):
+        nonlocal removed
+        removed += m.group(0).count("\n") + 1
+        return "\n"
+
+    s = _NOISE_BLOCK_RE.sub(_drop_block, s)
+
+    # 2. 含噪音标记的整行（但不要一刀切掉含标记却仍有真实内容的行）
+    out_lines = []
+    for line in s.splitlines():
+        low = line.lower()
+        # LS3-148：整行以样板句式开头 -> 直接丢（这条比"剔完看剩余"更准，
+        # 因为译文式样板允许后面跟很长的英文解释，剔标记也剔不干净）
+        if _NOISE_LINE_HEAD.match(line):
+            removed += 1
+            continue
+        hit = any(m in low for m in _NOISE_MARKERS)
+        if not hit:
+            out_lines.append(line)
+            continue
+        # 命中了：把标记和常见样板片段剔掉，看剩下的够不够一条真实内容
+        rest = line
+        for m in _NOISE_MARKERS:
+            rest = re.sub(re.escape(m), " ", rest, flags=re.IGNORECASE)
+        rest = re.sub(r"</?[a-zA-Z_][\w-]*[^>]*>", " ", rest)
+        rest = re.sub(r"https?://\S+", " ", rest)
+        rest = _strip_residue(rest)      # LS3-148：再剔一轮样板残渣
+        # 中文按字算（1 字=1），英文按词算——13 个字母的 "harness web" 算不上真内容
+        _cjk = len(re.findall(r"[\u4e00-\u9fff]", rest))
+        _words = len(re.findall(r"[A-Za-z]{2,}", rest))
+        if _cjk >= 6 or _words >= 5:
+            out_lines.append(rest)       # 剔完还有真内容 -> 保留精华
+        else:
+            removed += 1                 # 剔完只剩空壳 -> 整行丢
+
+    s = "\n".join(out_lines)
+
+    # 3. 收尾：压缩连续空行
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    return s, removed
+
+
+# LS3-148：剥离后仍会残留的样板专属词（"Current X Harness Web GUI URL" 剥掉
+# "current deepseek" 后剩下 "harness web gui url"）。再扫一遍这些词。
+_NOISE_RESIDUE = (
+    "harness web gui url", "web gui url", "implementation checkout",
+    "app file policy", "file policy", "danger-full-access",
+    "sandbox", "approval prompts", "require approval", "butterfly",
+    "web gui", "gui url", "checkout",
+)
+
+
+# LS3-148：整行以这些句式开头的，就是宿主样板整句，直接丢（不必再算剩余词数）。
+_NOISE_LINE_HEAD = re.compile(
+    r"^\s*(current\s+(dsh|deepseek|app|session)|the\s+following\s+information"
+    r"|approval\s+prompts|actions\s+that\s+require|you\s+are\s+(the\s+)?root\s+agent"
+    r"|browser\s+time\s+zone|to\s+message\s+other\s+agents"
+    r"|current\s+working\s+directory)",
+    re.IGNORECASE,
+)
+
+
+def _strip_residue(line: str) -> str:
+    """把样板残留词从一行里剔掉，返回剩下的实质内容。"""
+    out = line
+    for w in _NOISE_RESIDUE:
+        out = re.sub(re.escape(w), " ", out, flags=re.IGNORECASE)
+    return out.strip(" \t·—-,:：;／/")
+
+
 def _is_noise_text(text: str) -> bool:
     """判断一段文本是否基本全是宿主注入样板（无对话价值）。
 
@@ -4464,6 +4561,55 @@ def _agg_like(rec: dict) -> bool:
 
 
 
+# LS3-150（v6.22.1）：超长段的语义边界切分。
+# 为什么不能只按字符数硬切：硬切会把一句话劈成两半，两条记忆各持半句，
+# 召回时都"不完整"，做梦合并也拼不回来。所以优先在句末标点处断。
+_SENT_END = "。！？；!?;…"
+_CLAUSE_END = "，、,:："
+
+
+def _split_long_segment(seg: str, max_len: int) -> list:
+    """把超长的一段按语义边界切成不超过 max_len 的几段。
+
+    优先级：句末标点 > 子句标点 > 硬切（最后手段，尽量不触发）。
+    """
+    s = str(seg or "").strip()
+    if max_len <= 0 or len(s) <= max_len:
+        return [s] if s else []
+
+    parts = []
+    buf = ""
+    i = 0
+    n = len(s)
+    while i < n:
+        buf += s[i]
+        i += 1
+        if len(buf) < max_len:
+            # 还没到上限，继续攒
+            continue
+        # 到上限了：往回找最近的句末标点（最多回退 40% 的长度，避免切得太碎）
+        cut = -1
+        for back in range(len(buf) - 1, max(0, int(len(buf) * 0.6)) - 1, -1):
+            if buf[back] in _SENT_END:
+                cut = back + 1
+                break
+        if cut < 0:
+            # 退而求其次：找子句标点
+            for back in range(len(buf) - 1, max(0, int(len(buf) * 0.75)) - 1, -1):
+                if buf[back] in _CLAUSE_END:
+                    cut = back + 1
+                    break
+        if cut < 0:
+            cut = len(buf)          # 实在找不到，硬切
+        piece = buf[:cut].strip()
+        if piece:
+            parts.append(piece)
+        buf = buf[cut:]
+    if buf.strip():
+        parts.append(buf.strip())
+    return parts
+
+
 def _split_segments(text: str) -> list:
     """把一段会话原文切成可独立成条的片段：空行 / 分隔线 / 说话人切换。
 
@@ -4471,6 +4617,12 @@ def _split_segments(text: str) -> list:
     大小写不敏感，兼容插件写入的 `user：` / `assistant：` 与中文 `我：`。
     """
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    # LS3-148（v6.22.1）：必须先剥离宿主样板，再切分。
+    # 因为下面用 " ".join(cur) 把多行压成单行——压完就没有换行，
+    # 按行剥离（_NOISE_LINE_HEAD）永远匹配不上，样板会整段进库。
+    text, _stripped_lines = strip_noise_blocks(text)
+    if not text.strip():
+        return []
     # 分隔线（---、***、===）当成硬边界
     text = re.sub(r"\n\s*(?:-{3,}|\*{3,}|={3,})\s*\n", "\n\n", text)
     segs, cur = [], []
@@ -4496,7 +4648,18 @@ def _split_segments(text: str) -> list:
         # 它们不是对话内容，存成记忆只会污染库与审核队列。verbatim 原文归档
         # 不经过这里，仍完整保留（可追溯性不受影响）。
         if len(s) >= CAPTURE_MIN_LEN and not _is_noise_text(s):
-            out.append(s)
+            # LS3-150（v6.22.1）：超长段按语义边界再切（默认 800，正常对话不会触发）
+            _cap = 800
+            try:
+                _v = load_config().get("capture_seg_max")
+                if isinstance(_v, int) and _v > 0:
+                    _cap = _v
+            except Exception:
+                _cap = 800
+            if _cap and len(s) > _cap:
+                out.extend(_split_long_segment(s, _cap))
+            else:
+                out.append(s)
     return out
 
 
