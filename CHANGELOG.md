@@ -1,5 +1,79 @@
 # 更新日志
 
+## v6.21.1（2026-12-08）
+
+### 🧠 记忆引擎深化 3 项
+
+#### LS3-151 JSONL ↔ MD 双向闭环
+
+原来 `export` 能出 markdown，但 `import` 只吃交换格式 JSON —— **导出的 md 回不来，环断了**。
+
+```bash
+brain.py export --out backup.md              # 导出
+brain.py memory import backup.md --dry-run   # 先看会导入什么
+brain.py memory import backup.md             # 真导入
+```
+
+- 新增 `mem_exchange.parse_markdown_export()` / `import_markdown()`
+- `--format auto` 按扩展名判定（`.md` → markdown，其余 → JSON）
+- 只解析**记忆段落**；知识库/笔记段跳过（那两块没有 id 定位，不重建）
+
+**往返实测**：export 3 条 → 清空整个库 → import md → **3 条全恢复**，
+`kind` / `importance` / `tags` 全部保住：
+
+```
+已导入 3 条 / 跳过重复 0 条 / 失败 0 条
+导入后记忆数: 3
+   fact       | 0.9 | 记忆甲：灵枢的记忆分四层结构
+   episode    | 0.6 | 记忆乙：今天修了 export 的 bug
+   preference | 0.7 | 记忆丙：偏好用中文注释
+```
+
+#### LS3-153 work add 支持 --refs 引用已有记忆
+
+想在工作记忆里"盯着"某几条已有结论时，原来只能重抄文本（冗余 + 原文会漂移）。
+现在存指针：
+
+```bash
+brain.py work add --refs m_xxx,m_yyy            # 纯引用
+brain.py work add "顺便盯着这几条" --refs m_xxx  # 引用 + 正文
+```
+
+- **死链校验**：引用不存在的 id 直接 `LookupError` 拒收 —— 不允许留死指针
+- 纯引用允许 `text` 为空
+- `work_refs_brief()` 把 id 解成摘要，list/status 可直接展示
+
+实测：纯引用 OK / 引用+正文 OK / 死链拦截 OK / 摘要解引用 OK。
+
+#### LS3-144 多跳联想检索深度可配置
+
+原来扩散是硬编码一跳、上限 5 条。现在：
+
+```json
+"recall_hops": { "hops": 1, "hop_decay": 0.6, "hop_max": 5 }
+```
+
+- `hops`：扩散跳数（默认 1）
+- `hop_decay`：每多一跳的分数衰减（默认 0.6）
+- `hop_max`：总条数上限（默认 5）
+
+实现从单层循环改成了 BFS，每层带深度权 `hop_weight`。
+
+**默认配置与原行为完全一致**（hops=1）。实测 hops=2：
+
+```
+hops=1: 2 条，1 条扩散   hop=1 weight=1.0 | 中间环节：关联边由 relink 建立
+hops=2: 3 条，2 条扩散   hop=2 weight=0.6 | 最远环节：relink 依赖实体共现
+```
+
+### 🐛 又一个"编译绿但跑不了"
+
+`mem_exchange.py` 缺 `import re` —— 新加的 markdown 解析用了正则却没导入。
+`py_compile` 完全通过，运行时 `NameError`。**这类问题只有真跑一次才现形。**
+
+---
+
+
 ## v6.20.2（2026-12-08）
 
 ### 📔 回答"日记和笔记重复了吗"——不重复，但顺带修了两个真 bug

@@ -3145,6 +3145,26 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # RET-01: 时序因果链路追溯（Causality Chain Trace）
     # 当关联边或记忆显式包含 causes / leads_to / solved_by 等前因后果时，给邻居注入 causality 标记
     if result:
+        # LS3-144（v6.21.1）：多跳扩散参数。默认 hops=1/hop_max=5 —— 与改造前完全一致。
+        _hp = {}
+        try:
+            _hp = (cfg or {}).get("recall_hops") or {}
+        except Exception:
+            _hp = {}
+        try:
+            _hops = max(1, int(_hp.get("hops", 1)))
+        except (TypeError, ValueError):
+            _hops = 1
+        try:
+            _hop_max = max(0, int(_hp.get("hop_max", 5)))
+        except (TypeError, ValueError):
+            _hop_max = 5
+        try:
+            _hop_decay = float(_hp.get("hop_decay", 0.6))
+        except (TypeError, ValueError):
+            _hop_decay = 0.6
+        if not (0.0 < _hop_decay <= 1.0):
+            _hop_decay = 0.6
         direct_ids = {m["id"] for m, _, _ in result}
         linked_out, seen = [], set(direct_ids)
         id_map = full_index if (q_terms and full_index) else {m["id"]: m for m in records}
@@ -3161,26 +3181,41 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         except Exception:
             causal_edges = {}
 
-        for m, _, _ in result:
-            for nid in (m.get("links") or []):
-                if nid in seen:
-                    continue
-                nb = id_map.get(nid)
-                if nb is None:
-                    continue
-                seen.add(nid)
-                nb = dict(nb)
-                nb["linked"] = True
-                c_rel = causal_edges.get((m["id"], nid))
-                if c_rel:
-                    nb["causality"] = c_rel
-                linked_out.append(nb)
-                if len(linked_out) >= 5:
+        # LS3-144（v6.21.1）：BFS 多跳扩散。hops=1 时与原逻辑等价。
+        _frontier = [m for m, _, _ in result]
+        for _depth in range(1, _hops + 1):
+            _next = []
+            for _src in _frontier:
+                for _nid in (_src.get("links") or []):
+                    if _nid in seen:
+                        continue
+                    _nb = id_map.get(_nid)
+                    if _nb is None:
+                        continue
+                    seen.add(_nid)
+                    _nb = dict(_nb)
+                    _nb["linked"] = True
+                    _nb["hop"] = _depth
+                    # 深度惩罚：第一跳是 1.0（保持原行为），之后每跳乘 hop_decay
+                    _nb["hop_weight"] = 1.0 if _depth == 1 else (_hop_decay ** (_depth - 1))
+                    _c_rel = causal_edges.get((_src["id"], _nid))
+                    if _c_rel:
+                        _nb["causality"] = _c_rel
+                    linked_out.append(_nb)
+                    _next.append(_nb)
+                    if len(linked_out) >= _hop_max:
+                        break
+                if len(linked_out) >= _hop_max:
                     break
-            if len(linked_out) >= 5:
+            if len(linked_out) >= _hop_max or not _next:
                 break
+            _frontier = _next
         if linked_out:
-            result = result + [(m, 0.0, {"linked": True, "causality": m.get("causality")}) for m in linked_out]
+            result = result + [
+                (m, 0.0, {"linked": True, "causality": m.get("causality"),
+                             "hop": m.get("hop"), "hop_weight": m.get("hop_weight")})
+                for m in linked_out
+        ]
 
     # 侧抑制去冗余（lateral inhibition）：近似重复的痕迹只留最强一条。
     # 大脑不会同时点亮两份"同一件事"，弱的那份被压下去。
@@ -4109,20 +4144,62 @@ def work_status() -> dict:
             "ttl_hours": int(WORKING_TTL / HOUR), "items": rows}
 
 
-def work_add(text: str, tag: str = "", why: str = "") -> list:
-    """把一条工作记忆显式落盘为会话暂存。这是 AI 自己的决定，不是自动行为。"""
+def work_add(text: str, tag: str = "", why: str = "",
+             refs: list | None = None) -> list:
+    """把一条工作记忆显式落盘为会话暂存。这是 AI 自己的决定，不是自动行为。
+
+    LS3-153（v6.21.1）：refs 支持引用已有记忆 id —— 想"盯着"某几条已有结论时
+    存指针而不是重抄文本，避免冗余和原文漂移。id 必须真实存在（不许存死链），
+    允许 text 为空（纯引用型工作记忆）。
+    """
     text = (text or "").strip()
-    if not text:
-        raise ValueError("工作记忆内容为空")
+    ref_ids = []
+    for rid in (refs or []):
+        r = str(rid or "").strip()
+        if r and r not in ref_ids:
+            ref_ids.append(r)
+    if not text and not ref_ids:
+        raise ValueError("工作记忆内容为空（text 和 refs 至少给一个）")
     ensure_home()
+    # 校验 refs：id 必须存在，否则拒收（防止指向已删记忆的死链）
+    if ref_ids:
+        alive = {m.get("id") for m in load_all() if m.get("id")}
+        dead = [r for r in ref_ids if r not in alive]
+        if dead:
+            raise LookupError("引用的记忆不存在：%s（先确认 id 或用 memory show 查）"
+                              % "、".join(dead[:5]))
     with _locked(WORKING_FILE):
         rows = load_working()
-        rows.append({"ts": now_ts(), "text": text,
-                     "tag": (tag or "").strip(), "why": (why or "").strip(),
-                     "open": True})
+        rec = {"ts": now_ts(), "text": text,
+               "tag": (tag or "").strip(), "why": (why or "").strip(),
+               "open": True}
+        if ref_ids:
+            rec["refs"] = ref_ids
+        rows.append(rec)
         rows = rows[-WORKING_CAPACITY:]
         write_jsonl(WORKING_FILE, rows)
     return rows
+
+
+def work_refs_brief(rec: dict, max_each: int = 40) -> str:
+    """LS3-153：把工作记忆记录里的 refs 解成一句摘要，供 list/status 展示。"""
+    ids = rec.get("refs") or []
+    if not ids:
+        return ""
+    try:
+        idx = {m.get("id"): m for m in load_all() if m.get("id")}
+    except Exception:
+        idx = {}
+    parts = []
+    for rid in ids[:3]:
+        m = idx.get(rid)
+        if not m:
+            parts.append("%s(已失效)" % rid)
+            continue
+        snippet = str(m.get("text") or "")[:max_each].replace("\n", " ")
+        parts.append("%s「%s」" % (rid, snippet))
+    more = "" if len(ids) <= 3 else " 等 %d 条" % len(ids)
+    return "引用 " + "；".join(parts) + more
 
 
 def _work_archive_path():

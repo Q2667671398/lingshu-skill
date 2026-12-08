@@ -3756,6 +3756,31 @@ def _cmd_memory(args) -> int:
         print(f"已导出 {r['counts']['memories']} 条记忆 / {r['counts']['edges']} 条关联边 → {r['out']}")
         return 0
     if mem_cmd == "import":
+        # LS3-151（v6.21.1）：markdown 回灌——export 出的 md 现在能导回来，环闭合了。
+        _fmt = getattr(args, "format", "auto") or "auto"
+        if _fmt == "auto":
+            _fmt = "md" if str(args.file).lower().endswith((".md", ".markdown")) else "json"
+        if _fmt == "md":
+            import mem_exchange as _mx
+            try:
+                _txt = pathlib.Path(args.file).read_text(encoding="utf-8", errors="replace")
+            except OSError as _e:
+                print("[错误] 读不了文件：%s" % _e, file=sys.stderr)
+                return 1
+            _r = _mx.import_markdown(_txt, apply=not args.dry_run)
+            print("markdown 解析：共 %d 条记忆" % _r["parsed"])
+            if _r["layers"]:
+                print("  分层：" + "、".join("%s=%d" % (k, v) for k, v in _r["layers"].items()))
+            if _r["skipped_sections"]:
+                print("  跳过非记忆段：" + "、".join(_r["skipped_sections"]))
+            if _r["applied"]:
+                print("  已导入 %d 条 / 跳过重复 %d 条 / 失败 %d 条"
+                      % (_r["imported"], _r["skipped_dup"], _r["failed"]))
+                for _e in _r["errors"]:
+                    print("    ! " + _e)
+            else:
+                print("  干跑：将导入 %d 条（去掉 --dry-run 才真写）" % _r["planned"])
+            return 0 if _r["failed"] == 0 else 1
         # IDEA-08 记忆交换导入（兼容 mem0 风格）
         import mem_exchange
         r = mem_exchange.import_exchange(args.file, dry_run=args.dry_run,
@@ -5115,6 +5140,8 @@ def _main(argv=None) -> int:
     p_work.add_argument("text", nargs="*", default=[])
     p_work.add_argument("--tag", default="")
     p_work.add_argument("--why", default="")
+    p_work.add_argument("--refs", default="",
+                        help="LS3-153：引用已有记忆 id（逗号分隔），存指针而非重抄文本")
     p_work.add_argument("--skip-done", action="store_true",
                         help="flush 时丢弃已完成条目，不转记忆（做完了就该放下）")
     p_work.add_argument("--json", action="store_true")
@@ -5230,8 +5257,10 @@ def _main(argv=None) -> int:
     p_mem_export = mem_sub.add_parser("export", help="导出记忆库为标准交换格式 JSON（IDEA-08，含层级/重要度/关联边/感情状态）")
     p_mem_export.add_argument("--out", default=None, help="输出文件路径（缺省写到数据目录 memexchange-<时间戳>.json）")
     p_mem_export.add_argument("--no-dust", action="store_true", help="不导出淡忘区记忆")
-    p_mem_import = mem_sub.add_parser("import", help="导入交换格式 JSON（兼容 mem0 风格；走 remember 主链路，自动去重/建链）")
-    p_mem_import.add_argument("file", help="导入的 JSON 文件路径")
+    p_mem_import = mem_sub.add_parser("import", help="导入记忆：JSON 交换格式（mem0 风格）或 markdown（LS3-151 补齐 md 回灌）")
+    p_mem_import.add_argument("file", help="导入文件路径（.json / .md）")
+    p_mem_import.add_argument("--format", default="auto", choices=["auto", "json", "md"],
+                              help="LS3-151：auto=按扩展名（默认）；json=交换格式；md=export 出的 markdown")
     p_mem_import.add_argument("--dry-run", action="store_true", help="只统计会导入多少条，不写盘")
     p_mem_import.add_argument("--allow-dup", action="store_true", help="允许重复文本（默认跳过已存在的）")
     # 软删除台账：purge 前的留底，可恢复
@@ -6756,10 +6785,18 @@ def _main(argv=None) -> int:
             pass
         if args.action == "add":
             text = " ".join(args.text).strip()
-            if not text:
-                print("用法：work add \"先记着这件事\" --tag 任务 --why \"怕等下忘了\"", file=sys.stderr)
+            # LS3-153（v6.21.1）：--refs 引用已有记忆 id，可以纯引用不带正文
+            _raw_refs = str(getattr(args, "refs", "") or "").strip()
+            _refs = [x.strip() for x in _raw_refs.replace("，", ",").split(",") if x.strip()]
+            if not text and not _refs:
+                print("用法：work add 要记的内容 [--tag x] [--why y] [--refs id1,id2]",
+                      file=sys.stderr)
                 return 1
-            rows = work_add(text, args.tag, args.why)
+            try:
+                rows = work_add(text, args.tag, args.why, refs=_refs)
+            except LookupError as _e:
+                print("[错误] %s" % _e, file=sys.stderr)
+                return 1
             print(f"已写入会话暂存（{len(rows)}/{WORKING_CAPACITY}）。它不是长期记忆，{int(WORKING_TTL / HOUR)} 小时后自动丢。")
             return 0
         if args.action == "done":
