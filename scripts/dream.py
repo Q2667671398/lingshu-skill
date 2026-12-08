@@ -477,6 +477,25 @@ def _mine_lessons(records: list, max_lessons: int = 3) -> list:
     return created
 
 
+def schedule_allows_dream(when: float | None = None) -> bool:
+    """LS3-154（v6.22.1）：dream_schedule 是否允许此刻做梦。
+
+    未配置 → 恒 True（走原逻辑）。
+    已配置 → 只在 cron 匹配时返回 True。
+    """
+    try:
+        spec = (brain.load_config() or {}).get("dream_schedule") or ""
+    except Exception:
+        return True
+    if not str(spec).strip():
+        return True
+    try:
+        return bool(brain.cron_matches(spec, when))
+    except Exception as _e:
+        log_event("dream", f"dream_schedule 判定失败（按放行处理）：{_e}", level="warn")
+        return True
+
+
 def dream_priority() -> dict:
     """#47 按需做梦（SSGM 3.5）：不用固定闹钟，而是每次做梦前先量一遍"记忆库健康度"，
     决定今晚要重点做什么（巩固/淡忘/蒸馏/都不用做）。
@@ -627,6 +646,15 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
     # LS2-065（v5.92）：自动做梦前电量与系统负载侦测——
     # 笔记本低电量（<30%）或 CPU 负载过高（>85%）时自动触发顺延（手动不拦）。
     if trigger == "auto" and not dry_run:
+        # LS3-154（v6.22.1）：时间表判定——配置了 dream_schedule 就只在匹配时段做梦。
+        # 未配置时 schedule_allows_dream 恒 True，行为与改造前一致。
+        try:
+            if not schedule_allows_dream(now):
+                _sched = (brain.load_config() or {}).get("dream_schedule") or ""
+                log_event("dream", f"时间表未到（{_sched}），自动做梦顺延", level="info")
+                return {**report, "skipped": True, "skip_reason": "dream_schedule 未匹配"}
+        except Exception as _e:
+            log_event("dream", f"时间表判定异常（放行）：{_e}", level="warn")
         try:
             _skip = None
             if os.name == "nt":
