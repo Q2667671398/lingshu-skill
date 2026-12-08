@@ -48,6 +48,28 @@ CONFLICT_MIN_OVERLAP = 4
 CONFLICT_MIN_JACCARD = 0.18
 
 
+def is_second_order(m: dict) -> bool:
+    """LS3-143：这条是不是"二阶记忆"（从别的记忆蒸馏/反思出来的）。
+
+    判据（任一）：
+      · 有 evidence_ids —— 做梦合并/蒸馏时记下的证据指针
+      · kind == insight 且带 derived / reflection 标记
+    为什么单独识别：二阶记忆压了多条一阶记忆的共性，信息密度更高，
+    与原文同权会让"想明白的道理"永远排在"具体发生过的事"后面。
+    """
+    if not isinstance(m, dict):
+        return False
+    if m.get("evidence_ids"):
+        return True
+    if str(m.get("kind") or "") == "insight":
+        tags = [str(t).lower() for t in (m.get("tags") or [])]
+        if any(t in ("derived", "reflection", "反思", "蒸馏", "二阶") for t in tags):
+            return True
+        if m.get("derived") or m.get("reflection"):
+            return True
+    return False
+
+
 def detect_conflicts(limit: int = 50) -> list:
     """启发式扫描"可能矛盾的记忆"（如「我用 Windows」vs「我改用 Linux」）。
 
@@ -1453,7 +1475,7 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
                 channel: str | None = None, group_id: str | None = None,
                 user: str | None = None,
                 project: str | None = None, session: str | None = None,
-                agent_id: str | None = None) -> dict:
+                agent_id: str | None = None, refs: list | None = None) -> dict:
     ts = now_ts()
     text = text.strip()
     # 捕获时脱敏：凭据不该进记忆库（备份默认不加密，一旦落盘就一起被拷走）。
@@ -1537,6 +1559,18 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
     # 冲突检测按同源比较（跨项目不误报），做梦/审计按 source 溯源。
     # 缺省回落到 "default"：老数据没有这两个字段照常工作，新写入一律补全。
     rec["project"] = str(project).strip()[:64] if project and str(project).strip() else "default"
+
+    # LS3-155（v6.23.1）：跨项目显式引用。refs 是别的记忆 id 列表，
+    # 存成 cross_refs 便于召回时双向解引用（不同于 links：links 是同项目联想，
+    # cross_refs 表达"这条结论依赖那条别的项目的记忆"）。
+    if refs:
+        _ref_list = []
+        for _r in refs:
+            _rid = str(_r or "").strip()
+            if _rid and _rid not in _ref_list:
+                _ref_list.append(_rid)
+        if _ref_list:
+            rec["cross_refs"] = _ref_list[:20]
     rec["session"] = str(session).strip()[:64] if session and str(session).strip() else "default"
     return rec
 
@@ -1720,7 +1754,8 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
              correction: bool = False,
              fras: dict | None = None,
              source_file: str | None = None,
-             avoid: bool = False) -> tuple:
+             avoid: bool = False,
+             refs: list | None = None) -> tuple:
     # LS-008（v5.61）：公共 remember 入口必须在只读模式下立即拒绝写盘！
     # 覆盖 --ro、环境只读降级与 readonly_scope()。
     if READONLY:
@@ -1864,9 +1899,24 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
                 _remember_side_effects(m, "merged")
                 return m, "merged"
 
+        # LS3-155（v6.23.1）：跨项目引用校验——引用必须指向真实存在的记忆，
+        # 不许留死链（否则召回时解引用会指向空气）。
+        _refs_clean = []
+        if refs:
+            _alive = {m.get("id") for m in load_all() if m.get("id")}
+            for _r in refs:
+                _rid = str(_r or "").strip()
+                if not _rid or _rid in _refs_clean:
+                    continue
+                if _rid not in _alive:
+                    raise LookupError("cross_refs 指向的记忆不存在：%s" % _rid)
+                if _rid == str(locals().get("rec_id") or ""):
+                    continue
+                _refs_clean.append(_rid)
         rec = make_record(text, kind, importance, tags, entities, source, layer,
-                          channel=channel, group_id=group_id, user=user,
-                          project=project, session=session, agent_id=agent_id)
+            channel=channel, group_id=group_id, user=user,
+            project=project, session=session, agent_id=agent_id,
+            refs=_refs_clean)
         # P1-4 分支感知：记下当前 git 分支，召回时跨分支降权（不是硬过滤）。
         # 非 git 目录不写这个字段，行为与以前完全一致。
         if _branch_memory_on():
@@ -3009,6 +3059,16 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         _parts = {"relevance": round(rel, 3), "recency": round(rec, 3),
                   "importance": imp, "hits": hits,
                   "age_boost": 1.0}
+        # LS3-143（v6.23.1）：二阶记忆加权——反思/蒸馏产物压了多条记忆的共性，
+        # 信息密度高于单条原文，与原文同权会被"具体琐事"淹没。
+        # 注意必须放在 _parts 建好之后，否则引用未定义变量。
+        if is_second_order(m):
+            _rb = 1.15
+            _cv = (cfg or {}).get("reflection_boost")
+            if isinstance(_cv, (int, float)) and _cv > 0:
+                _rb = float(_cv)
+            score *= _rb
+            _parts["reflection"] = round(_rb, 3)
         if _temporal_boost:
             _parts["temporal"] = round(_temporal_boost, 3)   # IDEA-07 透明化：时序回溯加成
         if _ds is not None:
@@ -3216,6 +3276,66 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                              "hop": m.get("hop"), "hop_weight": m.get("hop_weight")})
                 for m in linked_out
         ]
+
+    # LS3-155（v6.23.1）：跨项目引用双向解引用。
+    # 命中任一端时，把另一端作为关联记忆带出来（标 cross_ref=True）——
+    # 这样"项目 A 的结论依赖项目 B 的那条证据"在召回时能一起看到。
+    if result and not _archive_pass:
+        try:
+            _hit_ids = {m["id"] for m, _, _ in result}
+            # LS3-155：必须用**全库**建索引——records 在中途已被裁剪成"参与本次打分的
+            # 子集"，被引用的另一端往往不在其中（所以之前一直解引用不出来）。
+            try:
+                _all_for_xref = load_all()
+            except Exception:
+                _all_for_xref = records
+            _id_map = {m["id"]: m for m in _all_for_xref if m.get("id")}
+            # 反向索引：谁引用了我
+            _cited_by = {}
+            for _m in _all_for_xref:
+                for _t in (_m.get("cross_refs") or []):
+                    _cited_by.setdefault(str(_t), []).append(_m.get("id"))
+            _xr_out = []
+            for _m, _s, _p in result:
+                # ① 我引用的
+                for _rid in (_m.get("cross_refs") or []):
+                    if _rid in _hit_ids:
+                        # LS3-155：两端都命中时不清空信息——标注这层引用关系，
+                        # 免得用户看不出"这两条之间有跨项目依赖"。
+                        _p["cross_ref_linked"] = _rid
+                        continue
+                    _tgt = _id_map.get(_rid) or _id_map.get(str(_rid))
+                    if _tgt is None:
+                        continue
+                    _x = dict(_tgt)
+                    _x["cross_ref"] = True
+                    _x["cross_ref_from"] = _m.get("id")
+                    _xr_out.append(_x)
+                    _hit_ids.add(_rid)
+                # ② 引用我的
+                for _sid in (_cited_by.get(_m.get("id"), [])[:3]):
+                    if not _sid:
+                        continue
+                    if _sid in _hit_ids:
+                        _p["cross_cited_by"] = _sid
+                        continue
+                    _src = _id_map.get(_sid)
+                    if _src is None:
+                        continue
+                    _x = dict(_src)
+                    _x["cross_ref"] = True
+                    _x["cross_ref_to"] = _m.get("id")
+                    _xr_out.append(_x)
+                    _hit_ids.add(_sid)
+            if _xr_out:
+                result = result + [
+                    (m, 0.0, {"cross_ref": True,
+                              "from": m.get("cross_ref_from"),
+                              "to": m.get("cross_ref_to")})
+                    for m in _xr_out[:5]
+                ]
+        except Exception as _e:
+            log_event("memory", f"cross_refs 解引用失败（不影响主召回）：{_e}", level="warn")
 
     # 侧抑制去冗余（lateral inhibition）：近似重复的痕迹只留最强一条。
     # 大脑不会同时点亮两份"同一件事"，弱的那份被压下去。

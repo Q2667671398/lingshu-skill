@@ -4506,6 +4506,8 @@ def _main(argv=None) -> int:
                        help="记忆正文；--batch 模式下可省略")
     p_rem.add_argument("--kind", default="fact", choices=KINDS)
     p_rem.add_argument("--importance", type=float, default=None, help="0-1 或 0-10")
+    p_rem.add_argument("--refs", default="",
+                        help="LS3-155：跨项目引用已有记忆 id（逗号分隔），召回时双向解引用")
     p_rem.add_argument("--emotion", default="", help="同时记下此刻的情绪（杏仁核标记，情绪强的记得更牢）")
     p_rem.add_argument("--tags", default="")
     p_rem.add_argument("--entities", default="")
@@ -5559,7 +5561,8 @@ def _main(argv=None) -> int:
                                   "a": getattr(args, "fras_a", ""),
                                   "s": getattr(args, "fras_s", "")},
                             source_file=(getattr(args, "source_file", "") or "").strip() or None,
-                            avoid=bool(getattr(args, "avoid", False)))
+                            avoid=bool(getattr(args, "avoid", False)),
+                            refs=[x.strip() for x in (getattr(args, "refs", "") or "").replace("，", ",").split(",") if x.strip()])
         # 超长正文会被 remember_max_chars 截断：显式告知，别让用户以为原样存下了
         _src_text = " ".join(args.text).strip()
         _stored_text = rec.get("text") or ""
