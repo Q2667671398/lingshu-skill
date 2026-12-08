@@ -57,13 +57,22 @@ def main() -> int:
             print(f"[autotag] 警告：本地 HEAD {head_sha.strip()[:10]} 与远端 main "
                   f"{_remote_head[:10]} 不一致——先推送 main 再打 tag，避免 Release 指向旧提交",
                   file=sys.stderr)
-            # 尝试先补推 main（一次），失败则中止打 tag
-            rc_p, out_p = run(["git", "push", "origin", "main"], timeout=90)
-            if rc_p != 0:
-                print(f"[autotag] main 补推失败（{out_p.strip()[-100:]}），"
-                      f"中止打 tag 以免 Release 指向旧提交。网络恢复后手推："
-                      f"git push origin main && git push origin {tag}", file=sys.stderr)
-                return 1
+            # 先补推 main：走退避重试。原来只试一次 —— GitHub 一抖动就放弃，
+            # 结果 npm 发了 / Gitee 推了 / GitHub 却没 tag，Release 缺失只能手工补。
+            _pushed_main = False
+            for _att, _wait in enumerate((0, 15, 30, 45, 60, 90)):
+                if _wait:
+                    time.sleep(_wait)
+                rc_p, out_p = run(["git", "push", "origin", "main"], timeout=120)
+                if rc_p == 0:
+                    _pushed_main = True
+                    print("[autotag] main 已补推成功（第 %d 次）" % (_att + 1))
+                    break
+                print("[autotag] main 补推第 %d 次失败：%s" % (_att + 1, out_p.strip()[-70:]))
+            if not _pushed_main:
+                # 补推彻底失败：warn 但**不中止**——tag 建在本地，恢复后一条命令补推。
+                # 原来直接 return，连本地 tag 都没有，后续只能凭记忆手工重建。
+                print("[autotag] main 补推全部失败，tag 仍建在本地", file=sys.stderr)
         rc, out = run(["git", "tag", "-a", tag,
                        "-m", f"lingshu {tag}: auto-tagged by npm postpublish"])
         if rc != 0:
