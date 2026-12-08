@@ -297,6 +297,17 @@ DEFAULT_CONFIG = {
     # P4 A/B 采样记账（scripts/context_ab.py）：enabled=false 时完全不计算、不落盘；
     # sample = 采样率（0-1，默认 0.1）；log=false 时只算对比、不写 metrics.jsonl。
     "context_ab": {"enabled": False, "sample": 0.1, "log": True},
+    # LS3-156（v6.20.1）：相似度阈值集中管理——原来散落在 memory.py/cli.py 里
+    # 各写各的 0.86/0.55/0.40/0.25/0.92，想统一调一次得改五处。现在集中在这里，
+    # 默认值 = 各调用点原先的硬编码值，所以不配也不改变任何行为。
+    "sim_thresholds": {
+        "dup_exact": 0.92,      # 判定"同一条记忆"（entity 去重）
+        "dup_strong": 0.86,     # 强重复 → 合并
+        "dup_merge": 0.55,      # 中重复 → 判定相似并合并
+        "dup_weak": 0.40,       # 弱相似 → 仅提示
+        "term_overlap": 0.25,   # 词集重合度阈值（召回/联想）
+        "doc_cluster": 0.45,    # 文档聚类（growth 复盘）
+    },
     # remember 写入时的正文截断上限（字符）：单条记忆原文最长保留多少。
     "remember_max_chars": 1200,
     # 上下文水位三级防线（比例，0-1）：
@@ -517,6 +528,51 @@ def invalidate_config_cache() -> None:
     虽然 mtime 变化会自动失效，但同一秒内改写+同尺寸可能撞上，显式清理更稳。"""
     _CFG_CACHE["ver"] = None
     _CFG_CACHE["data"] = None
+
+
+def parse_time_bound(spec: str, *, now: float | None = None) -> float | None:
+    """LS3-149：把时间窗写法解析成 epoch 秒。解析不了返回 None。
+
+    支持：
+      "7d" / "24h" / "30m" / "90s"     -> 相对 now 往前推（用于 --since）
+      "2026-12-01"                      -> 当天 00:00
+      "2026-12-01 15:30"                -> 具体时刻
+      "2026-12-01T15:30:00"             -> ISO 格式
+    相对写法一律理解为"往前推"，--until 也会用绝对时间。
+    """
+    import datetime as _dt
+    raw = str(spec or "").strip()
+    if not raw:
+        return None
+    base = now if now is not None else time.time()
+    # 相对：12d / 3h / 45m / 30s
+    m = re.fullmatch(r"^(\d+)\s*([dhms])$", raw, re.I)
+    if m:
+        n = int(m.group(1))
+        unit = m.group(2).lower()
+        mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+        return base - n * mult
+    # 绝对：日期 / 日期时间
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+                "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            dt = _dt.datetime.strptime(raw, fmt)
+            return dt.timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def sim_threshold(name: str, fallback: float) -> float:
+    """LS3-156：读 sim_thresholds.<name>，缺失/非法时回退到调用点原值。"""
+    try:
+        th = (load_config() or {}).get("sim_thresholds") or {}
+        v = th.get(name)
+        if isinstance(v, (int, float)) and 0.0 < float(v) <= 1.0:
+            return float(v)
+    except Exception:
+        pass
+    return fallback
 
 
 def _load_config_uncached() -> dict:

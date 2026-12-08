@@ -69,6 +69,9 @@ def _recompute_home() -> None:
     UPDATE_CACHE_FILE = HOME / "update_check.json"
 
 
+
+# LS3-156（v6.20.1）：文档聚类阈值走 config.sim_thresholds.doc_cluster
+_SIM_DOC = brain.sim_threshold("doc_cluster", 0.45)
 def _panel_root() -> Path:
     """面板/当前进程实际运行所在的技能根目录（growth.py 所在目录的上一级）。
 
@@ -556,7 +559,7 @@ def tidy_knowledge() -> dict:
     ids = list(docs)
     for i, a in enumerate(ids):
         for b in ids[i + 1:]:
-            if brain.jaccard(docs[a], docs[b]) >= 0.45:
+            if brain.jaccard(docs[a], docs[b]) >= _SIM_DOC:
                 union(a, b)
 
     groups = {}

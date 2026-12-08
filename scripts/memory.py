@@ -23,6 +23,14 @@ from datetime import datetime
 from pathlib import Path
 
 from core import *
+
+# LS3-156（v6.20.1）：相似度阈值集中到 config.sim_thresholds。
+# 模块级读一次即可——阈值属于配置，不需要每次调用重读。
+_SIM_EXACT = sim_threshold("dup_exact", 0.92)
+_SIM_TERM = sim_threshold("term_overlap", 0.25)
+_SIM_STRONG = sim_threshold("dup_strong", 0.86)
+_SIM_MERGE = sim_threshold("dup_merge", 0.55)
+_SIM_WEAK = sim_threshold("dup_weak", 0.40)
 import core  # noqa: E402
 # LS4-FIX（6.7.1）：recall 打分用 actr_base_level（定义在 mem_score）、教训命中用
 # bump_lesson_hit（定义在 mem_lesson）——此前只在函数体内裸调用，NameError 被
@@ -2595,7 +2603,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
            user: str | None = None,
            target_user: str | None = None, asker: str | None = None,
            project: str | None = None, agent_id: str | None = None,
-           mode: str = "auto", with_evidence: bool = False, _archive_pass: int = 0) -> list:
+           mode: str = "auto", with_evidence: bool = False, _archive_pass: int = 0,
+           since: float | None = None, until: float | None = None) -> list:
     """模糊回忆：相关度 + 近期性 + 重要性 + 联想扩散。返回 [(record, score, parts), ...]
 
     with_evidence=True（#46 Memex 解引用）：命中带 evidence_ids 指针的记忆（做梦合并/
@@ -2642,6 +2651,19 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     records = [m for m in records if not m.get("superseded_by")]
     # #28 冻结的记忆不参与召回（面板/CLI 解冻后立即恢复），show 仍可单条查
     records = [m for m in records if not m.get("frozen")]
+    # LS3-149（v6.20.1）：时间窗过滤——--since/--until 精确范围检索。
+    # 用 created 优先，缺失时退回 ts/last_access，都没有就不参与窗口内（保守）。
+    if since is not None or until is not None:
+        def _in_window(m):
+            ts = _num(m.get("created"), 0) or _num(m.get("ts"), 0) or _num(m.get("last_access"), 0)
+            if not ts:
+                return False
+            if since is not None and ts < since:
+                return False
+            if until is not None and ts > until:
+                return False
+            return True
+        records = [m for m in records if _in_window(m)]
     # 通道上下文的群间隔离：先物理过滤，其他群的记忆根本不进打分
     if channel is not None or group_id is not None or user is not None:
         records = [m for m in records if _channel_visible(m, channel, group_id, user)]
@@ -3723,7 +3745,7 @@ def revive(memory_id: str, layer: str = "cortex") -> dict:
                     if other.get("id") == memory_id or other.get("layer") in ("dust", ARCHIVE_LAYER):
                         continue
                     _ot = terms(_hay(other))
-                    if _ot and jaccard(_my_terms, _ot) >= 0.25:
+                    if _ot and jaccard(_my_terms, _ot) >= _SIM_TERM:
                         _neighbors.append(other["id"])
                     if len(_neighbors) >= 5:
                         break
@@ -4458,7 +4480,7 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
         saved, skipped = [], 0
         for seg in _split_segments(payload):
             t = terms(seg)
-            if any(jaccard(t, e) >= 0.92 for e in existing):
+            if any(jaccard(t, e) >= _SIM_EXACT for e in existing):
                 skipped += 1
                 continue
             rec = make_record(seg, kind=kind, importance=importance, tags=tags,
@@ -4559,7 +4581,7 @@ def injectable_lessons(query: str = "", k: int = 5) -> list:
         hit, other = [], []
         for l in cand:
             l_terms = terms(l.get("text", ""))
-            if q_terms & l_terms or jaccard(q_terms, l_terms) >= 0.25:
+            if q_terms & l_terms or jaccard(q_terms, l_terms) >= _SIM_TERM:
                 l["_hit"] = True
                 hit.append(l)
             else:
