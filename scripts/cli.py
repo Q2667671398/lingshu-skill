@@ -4533,6 +4533,10 @@ def _main(argv=None) -> int:
     p_rec.add_argument("--agent-id", default="",
                        help="只召回该 agent 的记忆 + 全局记忆（agentId 维度隔离）")
 
+    p_rec.add_argument("--since", default=None,
+                            help="LS3-149：时间窗起点（7d/24h/2026-12-01），只召回此后的记忆")
+    p_rec.add_argument("--until", default=None,
+                            help="LS3-149：时间窗终点（同上写法）")
     p_prior = sub.add_parser("prior", help="开工前先查：这件事以前做过/调研过吗（P9 #61）")
     p_prior.add_argument("task", nargs="*", help="当前任务/问题的描述")
     p_prior.add_argument("--task-file", default="",
@@ -5681,8 +5685,28 @@ def _main(argv=None) -> int:
             for m in recent(args.k):
                 _print_mem(m)
             return 0
+        # LS3-149（v6.20.1）：时间窗解析——支持 7d/24h/2026-12-01 三种写法
+        _since = _until = None
+        _bad = []
+        if getattr(args, "since", None):
+            _since = parse_time_bound(args.since)
+            if _since is None:
+                _bad.append("--since " + str(args.since))
+        if getattr(args, "until", None):
+            _until = parse_time_bound(args.until)
+            if _until is None:
+                _bad.append("--until " + str(args.until))
+        if _bad:
+            print("[错误] 时间写法解析不了：" + "、".join(_bad)
+                  + "（可用：7d / 24h / 30m / 2026-12-01 / 2026-12-01 15:30）",
+                  file=sys.stderr)
+            return 1
+        if _since is not None and _until is not None and _since > _until:
+            print("[错误] --since 晚于 --until，区间为空", file=sys.stderr)
+            return 1
         results = recall(query, args.k, include_archive=args.include_archive,
                          mode=args.mode, with_evidence=args.evidence,
+                         since=_since, until=_until,
                          project=(getattr(args, "project", "") or "").strip() or None, agent_id=(getattr(args, "agent_id", "") or "").strip() or None)
         record_retrieval(query, results, channel="recall")
         # 知识条目命中提示：recall 原本只查记忆层，顺带在 knowledge.jsonl 里做
