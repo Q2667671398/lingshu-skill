@@ -120,3 +120,38 @@ jobs:
           python scripts/brain.py doctor --json
           python scripts/brain.py doctor --json >/dev/null; rc=$?
           if [ "$rc" -eq 2 ]; then exit 1; else exit 0; fi
+
+  # LS3-197（v6.29.0）：性能回归门禁。
+  #
+  # 为什么是"同一 runner 跑两轮"而不是直接比仓库里的 tests/bench-baseline.json：
+  # 那个基线是在开发者本机（Windows）生成的，和 CI 的 ubuntu-latest 绝对耗时
+  # 根本不是一回事——拿它比只会得到一堆无意义的误报。同一 runner 上连跑两轮
+  # （先 --save 到临时路径建基线，再 --check 对照），两次同机同环境下 P95 可比，
+  # 才能抓出"这个 PR 让 recall 慢了 30%"这种真回归。
+  #
+  # 只跑 ubuntu 单平台：windows runner 时长翻倍且波动更大，收益不抵成本。
+  # 只跑 --quick（n=300，约 1 分钟一轮），两轮合计 2~3 分钟。
+  bench:
+    runs-on: ubuntu-latest
+    env:
+      # 基线落 runner 临时目录，绝不污染仓库里的正式基线
+      BRAIN_BENCH_BASELINE: ${{ runner.temp }}/bench-ci-baseline.json
+      # 允许 20% 抖动（吸收冷启动/page cache/runner 噪声），超了才算回归
+      BRAIN_BENCH_RATIO: "1.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # engine 副本不是 bench 的运行依赖，但 brain.py 的部分检查会用到；
+      # 先同步，避免 doctor 类基准因副本缺失而行为不一致。
+      - name: 生成 engine 副本
+        run: python scripts/sync_engine.py
+
+      - name: 第一轮 · 建立本轮基线（同机临时）
+        run: python scripts/bench.py --quick --save
+
+      - name: 第二轮 · 与刚建的基线比对 P95
+        run: python scripts/bench.py --quick --check
