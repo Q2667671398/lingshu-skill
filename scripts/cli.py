@@ -3942,6 +3942,28 @@ def _cmd_memory(args) -> int:
             if r["frozen"]:
                 print("  冻结后不参与召回/启动注入/做梦合并，用 show 仍可查看；解冻立即恢复。")
         return 0
+    # LS3-170（v6.28.1）：置顶 = 永久记忆。
+    # 底层 pinned 早已受保护（不归档/不丢弃/不合并/不计可回收），这里补 CLI 出口。
+    if mem_cmd in ("pin", "unpin"):
+        import memory as _mem_pin
+        try:
+            r = _mem_pin.bulk_memory_action([args.id], mem_cmd)
+        except (LookupError, PermissionError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not r.get("updated"):
+            print(f"{args.id} 没有改动（可能 id 不存在，或本来就是"
+                  f"{'置顶' if mem_cmd == 'pin' else '未置顶'}状态）。", file=sys.stderr)
+            return 1
+        if mem_cmd == "pin":
+            print(f"已置顶为永久记忆：{args.id}")
+            print("  永久记忆：不随时间衰减、不被归档、不被淡忘、不被合并、不被回收。")
+            print("  适合：约定、重大决定、用户明确要求长记的事、核心偏好。")
+            print("  取消用 `memory unpin " + str(args.id) + "`；普通教训建议记进知识库。")
+        else:
+            print(f"已取消永久置顶：{args.id}")
+            print("  之后会按重要度/访问频率随时间自然衰减（仍可用 boost 拉回）。")
+        return 0
     # 按 id 取整条记忆（索引法注入后取正文的正路；支持唯一前缀）
     if mem_cmd == "show":
         import memory as _mem
@@ -5368,6 +5390,14 @@ def _main(argv=None) -> int:
     p_mem_freeze.add_argument("id", help="记忆 id（如 m_xxx）")
     p_mem_unfreeze = mem_sub.add_parser("unfreeze", help="解冻记忆（#28）：恢复参与召回/注入")
     p_mem_unfreeze.add_argument("id", help="记忆 id（如 m_xxx）")
+    # LS3-170（v6.28.1）：置顶 = 永久记忆。pinned 记忆不随时间衰减、不被归档、
+    # 不被淡忘、不被合并、不被回收。适合约定、重大决定、用户明确要求长记的事。
+    p_mem_pin = mem_sub.add_parser(
+        "pin", help="置顶为永久记忆：不衰减/不归档/不淡忘/不合并/不回收（约定、重大决定用）")
+    p_mem_pin.add_argument("id", help="记忆 id（如 m_xxx）")
+    p_mem_unpin = mem_sub.add_parser(
+        "unpin", help="取消永久置顶：恢复随时间自然衰减（教训类仍建议留在知识库）")
+    p_mem_unpin.add_argument("id", help="记忆 id（如 m_xxx）")
     # #34 物理删除：双重确认（dust 冷静期 7 天 + --confirm <id 前 8 位>）
     p_mem_purge = mem_sub.add_parser("purge", help="物理删除记忆（#34）：需先转 dust 满 7 天 + --confirm <id前8位>（删前自动留台账）")
     # IDEA-08 记忆交换：标准格式导出/导入（兼容 mem0 风格 JSON）
