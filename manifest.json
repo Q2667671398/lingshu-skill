@@ -1,24 +1,24 @@
 {
-  "version": "6.24.1",
+  "version": "6.25.1",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "fdc08e2766cfca371f97ec98cd73b3359ccd67ee551f07849bd9202bb4f8e037",
-      "size": 527617
+      "sha256": "1ff1bca85009e4bd384443e931a07267591c0fd9424c122896f432757cd77952",
+      "size": 530864
     },
     "README.md": {
       "sha256": "f585ecfbd7456e5ed47850c7e89ad74d938109a4f4650f43c08e0ae81fd40d33",
       "size": 114527
     },
     "SKILL-lite.md": {
-      "sha256": "93e8c1b005b0808803c1047d1fab1a1703ac6d0f539e3c68cf2097b3924de7b0",
+      "sha256": "9b3f2118a69563c5e55c4b73ff80451b0d8aed7ccf2305f6045004f0666cecc1",
       "size": 4534
     },
     "SKILL-tiny.md": {
-      "sha256": "c683082df9bf962cf19afac1d04426f5290e9a8f3beb793d52e8148874633838",
+      "sha256": "bf837e180b1723494438e7cf9ffe7fd3ed31559a10f75e9e9162bf61dfd2330c",
       "size": 2007
     },
     "SKILL.md": {
-      "sha256": "0d37fba494922d1e459f5aac90ef16b304c76feb77229f573c3b687e6e240c3c",
+      "sha256": "dc580292b5442b5383962233c44a3b7372dabe8d6090c54a38743e8843134a83",
       "size": 27079
     },
     "assets/lingshu-icon-preview.png": {
@@ -130,7 +130,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "e3ca057e68f634cb5159f3713f633c18e6f7e6a4f54c52f0a050142e2ae968bd",
+      "sha256": "1e9076f08ae65c92ef40d9bf185bd390da1be450a1545ed1900af580dd7930a8",
       "size": 1551
     },
     "scripts/anchor_retention.py": {
@@ -186,8 +186,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "18c5236ca659444f0a73cb026a9e8c1008a658d46a5656f7d7758d950b2f5041",
-      "size": 411132
+      "sha256": "ce43d1d957ce85e72a604889e1189f041fdac6b6bc1d15c1787653a0e9971dc4",
+      "size": 424486
     },
     "scripts/context_ab.py": {
       "sha256": "d960cec713761870740f3ff3eb093b6f70b20e5d9b406bb29896351a3254d64e",
@@ -294,8 +294,8 @@
       "size": 8519
     },
     "scripts/memory.py": {
-      "sha256": "90f32fe95600b13a3f692a68e6aef5b71527130a7c9c74b54d538f47d6fc2883",
-      "size": 398209
+      "sha256": "5fc3f8d7c5428898edb657871c89238fbefbaaa2371f28a7e76fd82cfaea161e",
+      "size": 399680
     },
     "scripts/memory_extras.py": {
       "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",
