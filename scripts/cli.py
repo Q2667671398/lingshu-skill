@@ -2278,6 +2278,2158 @@ def _require_privileged(user, channel, cmd, action="") -> bool:
     return False
 
 
+def _cmd_doctor(args) -> int:
+    """六合一体检（从 _main 抽出，LS3 巨石拆分 v6.19.1）。
+
+    行为与原 if args.cmd == "doctor" 分支完全一致：
+    返回 0=PASS / 1=仅 WARN / 2=有 FAIL。
+    """
+    # 六合一体检：已有实现直接复用，不重写逻辑；单项失败不影响其他项
+    checks = []
+
+    def _doctor_app_pin() -> tuple:
+        """APP profile 里 lingshu 依赖声明 vs 实际安装 vs 当前源码（台账 #77）。"""
+        import json as _json
+        import os as _os
+        import re as _re
+
+        home = Path(_os.path.expanduser("~"))
+        prof = None
+        # 用 listdir 拿真实名字：这些目录名可能含"长得像 ASCII"的 Unicode 字符，
+        # 直接拼字面路径会找不到（实测踩过 D:\APP / .app 这类坑）。
+        try:
+            for name in _os.listdir(home):
+                cand = home / name / "profiles" / "desktop"
+                try:
+                    if (cand / "package.json").is_file():
+                        prof = cand
+                        break
+                except OSError:
+                    continue
+        except OSError:
+            prof = None
+        if prof is None:
+            return ("app-pin", "PASS", "没发现 APP profile（跳过）")
+
+        try:
+            data = _json.loads((prof / "package.json").read_text(encoding="utf-8-sig"))
+        except Exception as exc:  # noqa: BLE001
+            return ("app-pin", "WARN", f"读不了 APP package.json：{exc}")
+        spec = str(((data.get("dependencies") or {}).get("lingshu-skill")) or "")
+
+        installed = ""
+        try:
+            inst = prof / "node_modules" / "lingshu-skill" / "package.json"
+            if inst.is_file():
+                installed = str(_json.loads(
+                    inst.read_text(encoding="utf-8-sig")).get("version") or "")
+        except Exception:
+            installed = ""
+
+        src = ""
+        try:
+            root = Path(__file__).resolve().parent.parent
+            m = _re.search(r"^version:\s*([\d.]+)",
+                           (root / "SKILL.md").read_text(encoding="utf-8-sig"), _re.M)
+            src = m.group(1) if m else ""
+        except Exception:
+            src = ""
+
+        pinned = bool(_re.search(r"^github:.*#[0-9a-f]{7,}", spec))
+        behind = bool(installed and src and installed != src)
+        # 声明里的 X.Y（`^5.18` / `^5.18.0` / `~5.18` / `5.18.x` 都认）。
+        # semver 范围在语义上"兼容"新版，但**商店/依赖视图读的是这个字符串**，
+        # 声明停在 5.18 就一直显示 5.18.0（实测漂了 6 个版本没人发现）。
+        m_decl = _re.search(r"(\d+)\.(\d+)", spec or "")
+        decl_xy = f"{m_decl.group(1)}.{m_decl.group(2)}" if m_decl else ""
+        src_xy = ""
+        m_src = _re.match(r"(\d+)\.(\d+)", src or "")
+        if m_src:
+            src_xy = f"{m_src.group(1)}.{m_src.group(2)}"
+        if decl_xy and src_xy and decl_xy != src_xy:
+            return ("app-pin", "WARN",
+                    f"APP 依赖声明是 \"{spec}\"（显示 v{decl_xy}），源码已 v{src_xy}——"
+                    f"商店/依赖视图会一直显示旧版本。"
+                    f"修：把 profile 的 package.json 改成 \"^{src}.0\"，"
+                    f"再在该目录跑 pnpm install --no-frozen-lockfile")
+        if pinned and behind:
+            sha = spec.rsplit("#", 1)[-1][:8]
+            return ("app-pin", "WARN",
+                    f"APP 声明钉在旧 commit {sha}，实际装 v{installed}、源码 v{src}；"
+                    f"商店会显示旧版、点重装还会降级。"
+                    f"修：把 profile 的 package.json 改成 \"^{src}.0\" 后，"
+                    f"在 profile 目录跑 pnpm install --no-frozen-lockfile（需你本人执行）")
+        if pinned:
+            sha = spec.rsplit("#", 1)[-1][:8]
+            return ("app-pin", "PASS",
+                    f"声明为 git pin（{sha}），实际 v{installed} = 源码 v{src}")
+        return ("app-pin", "PASS", f"声明 {spec[:44] or '（无）'}，实际 v{installed}")
+
+    def _doctor_runtime_liveness() -> tuple:
+        """v3.56：插件"装着但不动"自检（v3.53：自动通道全停 6 小时，doctor 还全绿）。
+
+        只读运行时证据，缺证据一律 PASS——防的是"装了 cron 插件却不干活"，
+        不是要求每个人都装插件。路径可用 BRAIN_CRON_STATE / APP_DSH 覆盖，便于测试。
+        """
+        import datetime as _dt
+        base = Path(os.environ.get("APP_DSH") or (Path.home() / ".dsh"))
+        state_p = Path(os.environ.get("BRAIN_CRON_STATE")
+                       or (base / "lingshu-cron-state.json"))
+        diag_p = base / "lingshu-diag.json"
+        if not state_p.is_file():
+            return ("runtime-liveness", "PASS", "无 cron 状态文件（未装天级插件或从未触发）")
+        try:
+            st = json.loads(state_p.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as e:
+            return ("runtime-liveness", "WARN", f"状态文件读不了（{e}）：{state_p}")
+        days = st.get("days") if isinstance(st, dict) else None
+        if not isinstance(days, dict) or not days:
+            return ("runtime-liveness", "WARN", f"状态文件里没有 days：{state_p}")
+
+        # 按**小时**驱动的任务（如 backup）有独立的 hours 标记，不能拿 days 判落后：
+        # days 里那条是改造前的旧残留，会让自检每天报一次假警（实测 backup 停在
+        # 11-23，而 hours 标记一直是最新的）。
+        hours_markers = st.get("hours") if isinstance(st, dict) else None
+        hour_driven = set(hours_markers) if isinstance(hours_markers, dict) else set()
+
+        today = _dt.date.today()
+        lag: dict[str, int] = {}
+        for task, last in days.items():
+            if str(task) in hour_driven:
+                continue      # 小时驱动：交给 hours 判定，跳过 days
+            try:
+                lag[str(task)] = max(0, (today - _dt.date.fromisoformat(str(last)[:10])).days)
+            except ValueError:
+                continue      # 脏日期不参与判定，不影响其他任务
+        worst = max(lag.values(), default=0)
+        worst_task = max(lag, key=lag.get) if lag else "?"
+
+        # 注意：cron 插件在"今天补跑过一次仍失败"时也会把 days 标成今天
+        # （plugin.js 的 fire()），所以还要看 retries，否则失败会被当成成功。
+        retry_bad = []
+        retries = st.get("retries") if isinstance(st, dict) else None
+        if isinstance(retries, dict):
+            for task, r in retries.items():
+                try:
+                    if str(r.get("date")) == today.isoformat() and int(r.get("count") or 0) >= 1:
+                        retry_bad.append(str(task))
+                except (AttributeError, TypeError, ValueError):
+                    continue
+
+        # 海马体停更：库非空且超过 24 小时没有新增
+        hip_hours = None
+        try:
+            hip = Path(HOME) / "hippocampus.jsonl"
+            if hip.is_file() and hip.stat().st_size > 0:
+                hip_hours = (time.time() - hip.stat().st_mtime) / 3600.0
+        except OSError:
+            hip_hours = None
+        try:
+            seen = _dt.datetime.fromtimestamp(state_p.stat().st_mtime).strftime("%m-%d %H:%M")
+        except OSError:
+            seen = "?"
+
+        parts = [f"天级任务最落后 {worst} 天（{worst_task}；状态 {seen} 更新）"]
+        parts.append(f"记忆 {hip_hours:.0f} 小时无新增" if hip_hours is not None
+                     else "记忆库暂无海马体数据")
+        bad = worst > 2 or bool(retry_bad) or (hip_hours is not None and hip_hours > 24)
+        if retry_bad:
+            parts.append(f"今日补跑仍失败：{'、'.join(retry_bad[:4])}")
+        if diag_p.is_file():
+            try:
+                diag_recent = (time.time() - diag_p.stat().st_mtime) < 7 * 86400
+            except OSError:
+                diag_recent = False
+            if diag_recent:
+                bad = True
+                parts.append(f"diag 有新报错：{diag_p}")
+        if bad:
+            parts.append("排查：看 `logs` 与 `status`，必要时重跑 update_dsh_copy.ps1 后重启插件")
+            return ("runtime-liveness", "WARN", "；".join(parts))
+        return ("runtime-liveness", "PASS", "；".join(parts))
+
+    def _doctor_swallowed() -> tuple:
+        """近 7 天被吞掉的异常（写盘/摄取/回滚等关键路径）。"""
+        try:
+            import core as _c
+            r = _c.swallow_report(7)
+        except Exception as exc:  # noqa: BLE001
+            return ("swallowed", "PASS", f"计数器不可用（跳过）：{exc}")
+        total = int(r.get("total") or 0)
+        by = r.get("by_kind") or {}
+        if not total:
+            return ("swallowed", "PASS", "近 7 天没有关键路径吞异常")
+        top = "、".join(f"{k}×{v}" for k, v in
+                        sorted(by.items(), key=lambda kv: -kv[1])[:3])
+        # 阈值：单类 >10 或总量 >30 才算"有东西长期在静默失败"
+        worst = max(by.values()) if by else 0
+        level = "WARN" if (worst > 10 or total > 30) else "PASS"
+        return ("swallowed", level, f"近 7 天吞了 {total} 次（{top}）")
+
+    def _doctor_skill_evolve() -> tuple:
+        """P2-2：技能贴士文件是否存在（有经验被回灌过）。只读，无贴士不算错误。"""
+        try:
+            import growth as _g_se
+            dirs = []
+            try:
+                for d in _g_se.SKILLS_DIR.iterdir():
+                    if (d / _g_se.TIPS_FILENAME).is_file():
+                        dirs.append(d.name)
+            except OSError:
+                return ("skill-evolve", "PASS", "技能库不可读（跳过）")
+            if dirs:
+                return ("skill-evolve", "PASS",
+                        f"{len(dirs)} 个技能已有贴士：{('、'.join(dirs[:3]))}")
+            return ("skill-evolve", "PASS",
+                    "暂无贴士（记忆里还没有 ≥2 条同一 `skill:` 标签的经历）")
+        except Exception as exc:  # noqa: BLE001
+            return ("skill-evolve", "WARN", f"检查失败：{exc}")
+
+    def _doctor_desktop_shortcut() -> tuple:
+        """桌面「灵枢面板」快捷方式还在不在。
+
+        用户可能不小心删了/改名了/换了桌面目录。丢了不是错误，但**必须能被发现**——
+        否则用户只会觉得"面板打不开了"，而 AI 也不知道从哪修。
+        """
+        try:
+            import desktop_shortcut as _ds
+        except Exception as exc:  # noqa: BLE001
+            return ("desktop-shortcut", "WARN", f"检查失败：{exc}")
+        try:
+            exists = _ds.shortcut_exists()
+        except Exception as exc:  # noqa: BLE001
+            return ("desktop-shortcut", "WARN", f"检查失败：{exc}")
+        if exists:
+            return ("desktop-shortcut", "PASS", "桌面「灵枢面板」快捷方式在位")
+        try:
+            enabled = bool(core.load_config().get("desktop_shortcut", True))
+        except Exception:
+            enabled = True
+        if not enabled:
+            return ("desktop-shortcut", "PASS",
+                    "快捷方式不在，但配置已关闭自动创建（desktop_shortcut=false）")
+        return ("desktop-shortcut", "WARN",
+                "桌面「灵枢面板」快捷方式不见了（被删/改名/换了桌面目录）。"
+                "恢复：python scripts/brain.py shortcut --ensure")
+
+    def _doctor_failures() -> tuple:
+        """v3.56：被吞异常的可数账（failures.jsonl → 按类聚合，近七天）。
+
+        fail-open 是设计，但从来看不见"吞了多少、吞了什么"就没法判断哪条路径坏了。
+        关键路径（恢复/备份/元数据/锁/写盘）出现即 WARN；其余只在总量异常时提示。
+        """
+        import failures as _failures
+        s = _failures.summarize(days=7, top=3)
+        total = int(s.get("total") or 0)
+        if total == 0:
+            return ("failures", "PASS", "最近七天没有被吞异常的记录")
+        kinds = s.get("by_kind") or {}
+        brief = "、".join(f"{k}×{v}" for k, v in
+                          sorted(kinds.items(), key=lambda kv: -kv[1])[:4])
+        critical = sum(v for k, v in kinds.items()
+                       if k.split(".")[0] in ("restore", "backup", "meta", "lock", "write", "save"))
+        bad = critical > 0 or total >= 10
+        tip = "；`failures` 看明细"
+        if critical:
+            tip += "；关键路径有失败"
+        return ("failures", "WARN" if bad else "PASS",
+                f"最近七天 {total} 条（{brief}）{tip}")
+
+    def _doctor_auth_quota(days: int = 7) -> tuple:
+        """B1（借鉴 QQ「大肥鱼」部署指南）：额度/认证失败的显式体检。
+
+        为什么单独一项：401/402/403/quota/insufficient 这类失败，在界面上往往
+        只表现为"突然不回复"。`swallowed`/`failures` 只统计"吞了几个"，
+        不看"是不是被上游拒了"——于是用户不知道该充钱、换 key，还是修代码。
+        这里把它们单独捞出来报。
+        """
+        import re as _re
+        import time as _time
+        pat = _re.compile(
+            r"\b(401|402|403)\b|quota|insufficient|unauthorized"
+            r"|invalid[ _-]?api[ _-]?key|余额|额度|认证失败|鉴权", _re.I)
+        cutoff = _time.time() - days * 86400
+        hits: list = []
+
+        def _scan(p) -> None:
+            try:
+                if not p.is_file():
+                    return
+                for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    # 尽量按 ts 过滤；没有 ts 的行（如 crash 摘要）也扫，但只取有命中的
+                    ts = 0.0
+                    try:
+                        o = json.loads(ln)
+                        ts = float(o.get("ts") or o.get("time") or 0)
+                        blob = json.dumps(o, ensure_ascii=False)
+                    except Exception:
+                        blob = ln
+                    if ts and ts < cutoff:
+                        continue
+                    m = pat.search(blob)
+                    if m:
+                        hits.append((m.group(0), blob[:140]))
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                pass
+
+        for _n in ("lingshu.log", "failures.jsonl"):
+            _scan(HOME / _n)
+        try:
+            for _c in sorted(HOME.glob("crash-*.log"))[-5:]:
+                _scan(_c)
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            pass
+
+        if not hits:
+            return ("auth-quota", "PASS", f"最近 {days} 天没有额度/认证类失败")
+        uniq = []
+        for k, _b in hits:
+            if k.lower() not in [u.lower() for u in uniq]:
+                uniq.append(k)
+        sample = hits[0][1][:80]
+        return ("auth-quota", "WARN",
+                f"最近 {days} 天 {len(hits)} 条额度/认证类失败（{ '、'.join(uniq[:4]) }）；"
+                f"先确认是余额、key 还是 provider 配置。例：{sample}")
+
+    # 1. audit 自查
+    try:
+        a = audit()
+        c = a.get("counts", {})
+        bad = sum(int(c.get(k, 0) or 0) for k in ("memories", "knowledge", "persona"))
+        checks.append(("audit", "PASS" if bad == 0 else "WARN",
+                       f"待审记忆 {c.get('memories', 0)} · 待审知识 {c.get('knowledge', 0)} · "
+                       f"AI 改人格 {c.get('persona', 0)} · 疑似冲突 {c.get('conflicts', 0)}"))
+    except Exception as e:
+        checks.append(("audit", "FAIL", str(e)))
+    # 2. persona check
+    try:
+        import persona as _persona
+        pr = _persona.persona_check()
+        # ⚠ 必须按 persona_check() 真实返回的键读（它返回 fails/warns/info）：
+        # 原来读 issues/problems，这两个键从不出现 → issues 恒空 → 无论
+        # NaN traits、evidence 非数组、数值越界，永远输出"人格完整"。
+        # 这条检查的意义就是让故障暴露，结果自己静默失效。
+        issues = list(pr.get("fails") or [])
+        warns = list(pr.get("warns") or [])
+        st = "FAIL" if issues else ("WARN" if warns else "PASS")
+        detail = ("; ".join(map(str, issues)) or "; ".join(map(str, warns))
+                  or "人格完整")
+        if issues:
+            detail += f"（{len(issues)} 处必须修）"
+        checks.append(("persona", st, detail))
+    except Exception as e:
+        checks.append(("persona", "FAIL", str(e)))
+    # 3. memory diagnose
+    try:
+        d = diagnose()
+        warns = [f"{k}: {v}" for k, v in d.items()
+                 if isinstance(v, (list, str)) and (v if isinstance(v, list) else [v])]
+        checks.append(("diagnose", "PASS" if not warns else "WARN",
+                       "; ".join(warns[:3]) or "记忆库结构正常"))
+    except Exception as e:
+        checks.append(("diagnose", "FAIL", str(e)))
+    # 4. 数据目录写权限
+    try:
+        ok = _home_writable()
+        checks.append(("writable", "PASS" if ok else "FAIL",
+                       "可写" if ok else "只读降级中（检查磁盘/权限）"))
+    except Exception as e:
+        checks.append(("writable", "FAIL", str(e)))
+    # 5. 备份副本 sha 对比（P7 #51：新旧两种备份机制都要认）
+    #    旧：<记忆库>/backups/*.jsonl 与库内同名文件比 sha；
+    #    新（当前）：跨卷目录 *.zip + 同名 *.sha256（"<hex>  <文件名>"）。
+    #    原来只认旧格式，导致"手动备份 118 文件、sha 完全吻合"仍显示
+    #    「无备份可对账」——口径过时的误报。
+    try:
+        import hashlib
+        mismatch, notes = 0, []
+        legacy = HOME / "backups"
+        if legacy.exists():
+            for bf in legacy.glob("*.jsonl"):
+                src = HOME / bf.name
+                if src.exists() and hashlib.sha256(bf.read_bytes()).hexdigest() != \
+                        hashlib.sha256(src.read_bytes()).hexdigest():
+                    mismatch += 1
+        # 跨卷 zip 备份：以 sha256 记录为准核对 zip 本身是否完整
+        try:
+            zdir = _default_backup_dir()
+        except Exception:
+            zdir = None
+        if zdir is not None and zdir.is_dir():
+            zseen = 0
+            for sf in sorted(zdir.glob("*.zip.sha256")):
+                zseen += 1
+                zf = zdir / sf.name[:-7]      # 去掉 ".sha256"
+                try:
+                    expected = sf.read_text(encoding="utf-8").split()[0].strip().lower()
+                except Exception:
+                    expected = ""
+                if not zf.exists():
+                    notes.append(f"{zf.name} 缺失")
+                    mismatch += 1
+                elif expected and hashlib.sha256(zf.read_bytes()).hexdigest() != expected:
+                    notes.append(f"{zf.name} sha 不符")
+                    mismatch += 1
+                elif zf.stat().st_size < 100:
+                    # 22 字节的空 zip（PK\x05\x06）——记录里没有对应 sha 的失败残壳
+                    notes.append(f"{zf.name} 仅 {zf.stat().st_size} 字节（疑似失败残壳）")
+                    mismatch += 1
+            if zseen:
+                notes.append(f"跨卷 {zdir} 核对 {zseen} 份 zip")
+        if mismatch:
+            checks.append(("backup-sha", "WARN", "；".join(notes[:3]) or f"{mismatch} 份备份不一致"))
+        elif notes:
+            checks.append(("backup-sha", "PASS", "；".join(notes[:3])))
+        elif legacy.exists() or (zdir is not None and zdir.is_dir()):
+            checks.append(("backup-sha", "PASS", "备份目录无可对账文件（python scripts/brain.py backup 生成）"))
+        else:
+            checks.append(("backup-sha", "PASS", "无备份可对账（python scripts/brain.py backup 生成）"))
+    except Exception as e:
+        checks.append(("backup-sha", "FAIL", str(e)))
+    # 6. lingshu.log **近 7 天** warn/error 计数
+    #    原先统计的是"累计"，于是修好的旧错误会一直把它顶成 WARN（实测攒到 31 warn /
+    #    7 error 还在报）。现在只看窗口内，累计值仅作附注。
+    try:
+        import time as _t
+        _cut = _t.time() - 7 * 86400
+        # 「确认历史噪声」：logs ack 记下时刻后，只统计它之后的条目。
+        # 为什么需要：修好的旧错误会在 7 天窗口里持续把这项顶成 WARN，
+        # 而它既不代表现状、又没法"修好"，只能显式确认一次。
+        try:
+            _ack = float((load_config() or {}).get("log_ack_ts") or 0)
+            if _ack > 0:
+                _cut = max(_cut, _ack)
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            pass
+        wcnt = ecnt = wcnt_all = ecnt_all = 0
+        if LOG_FILE.exists():
+            for ln in LOG_FILE.read_text(encoding="utf-8-sig").splitlines():
+                try:
+                    _o = json.loads(ln)
+                except Exception as _e:
+                    log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                    continue
+                lv = str(_o.get("level", "")).lower()
+                if lv not in ("warn", "warning", "error"):
+                    continue
+                # `inject` 是账单/预算类观测（指针替换导致的小差额、按预算整段丢弃等），
+                # 属于"记账"而不是"异常"：预算该不该缩有 `context-stats` 专门看，
+                # 不该靠日志条数间接表达。整类排除，否则历史条目会把 log-anomalies 长期顶红。
+                if _o.get("kind") == "inject":
+                    continue
+                try:
+                    _ts = float(_o.get("ts") or 0)
+                except Exception:
+                    _ts = 0.0
+                _in = (not _ts) or _ts >= _cut   # 没有 ts 的行算窗口内（保守）
+                if lv == "error":
+                    ecnt_all += 1
+                    if _in:
+                        ecnt += 1
+                else:
+                    wcnt_all += 1
+                    if _in:
+                        wcnt += 1
+        checks.append(("log-anomalies", "PASS" if (wcnt + ecnt) < 10 else "WARN",
+                       f"近 7 天 warn {wcnt} 条 / error {ecnt} 条"
+                       f"（累计 {wcnt_all}/{ecnt_all}）"))
+    except Exception as e:
+        checks.append(("log-anomalies", "FAIL", str(e)))
+    # 7. v3.02 #14：三副本版本矩阵——SKILL.md / 根 package.json / 插件 metadata.yaml
+    #    三处版本互相对账，谁落后一眼看出（engine 副本无版本文件，靠 sync --check 对内容）。
+    try:
+        import re as _re
+        root = Path(__file__).resolve().parent.parent
+
+        def _ver_of(p: Path, pat: str) -> str:
+            try:
+                m = _re.search(pat, p.read_text(encoding="utf-8-sig"))
+                return m.group(1) if m else "?"
+            except OSError:
+                return "缺失"
+
+        v_skill = _ver_of(root / "SKILL.md", r'version["\']?\s*[:=]\s*["\']?([0-9][0-9a-zA-Z.\-]*)')
+        v_pkg = _ver_of(root / "package.json", r'"version"\s*:\s*"([^"]+)"')
+        v_meta = _ver_of(root / "scripts/astrbot_plugin_lingshu/metadata.yaml", r'version:\s*([0-9][0-9a-zA-Z.\-]*)')
+        vers = {"SKILL.md": v_skill, "package.json": v_pkg, "metadata.yaml": v_meta}
+
+        def _norm_v(v: str) -> str:
+            # 3.13 与 3.13.0 是同一版本；metadata.yaml 属 AstrBot 独立版本线，不参与相等比较
+            parts = [p for p in v.split(".") if p != ""]
+            while len(parts) > 2 and parts[-1] == "0":
+                parts.pop()
+            return ".".join(parts)
+
+        body = [v for v in (v_skill, v_pkg) if v not in ("?", "缺失")]
+        drift = len({_norm_v(v) for v in body}) > 1
+        missing = [k for k, v in vers.items() if v in ("?", "缺失")]
+        detail = " · ".join(f"{k}={v}" for k, v in vers.items())
+        if drift:
+            detail += "（本体版本漂移：SKILL.md 与 package.json 主.次版本不一致）"
+        elif missing:
+            detail += f"（缺版本文件：{', '.join(missing)}）"
+        else:
+            detail += "（metadata.yaml 独立版本线，不参与比较）"
+        status = "WARN" if (drift or missing) else "PASS"
+        checks.append(("version-matrix", status, detail))
+    except Exception as e:
+        checks.append(("version-matrix", "FAIL", str(e)))
+
+    # 8. #21 自动清理被中断的更新留下的 staging 临时目录（>1 小时没动才清）
+    try:
+        import growth as _growth
+        cl = _growth.cleanup_stale_staging()
+        checks.append(("staging", "PASS",
+                       f"清理遗留临时目录 {cl['count']} 个" if cl["count"] else "无遗留临时目录"))
+    except Exception as e:
+        checks.append(("staging", "WARN", str(e)))
+    # 9. #24 当前写入者：锁文件里记的 pid/主机（多机共享记忆库时能看见另一台）
+    try:
+        writers = lock_writers()
+        if writers:
+            checks.append(("writers", "PASS", " · ".join(
+                f"{w['file']}@{w['host'] or '?'}:{w['pid']}{'' if w['alive'] else '(已退出)'}"
+                for w in writers[:4])))
+        else:
+            checks.append(("writers", "PASS", "当前没有进行中的写入"))
+    except Exception as e:
+        checks.append(("writers", "WARN", str(e)))
+
+    # 10. 第四轮#2：engine 副本一致性——scripts/ vs engine/（换行归一化后逐文件比对）
+    #     AstrBot 宿主跑的是 engine 副本，漂了就是"同一记忆库、两个宿主行为不一致"。
+    try:
+        import subprocess as _sp
+        root = Path(__file__).resolve().parent.parent
+        r = _sp.run([sys.executable, str(root / "scripts" / "sync_engine.py"), "--check"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        if r.returncode == 0:
+            detail = (r.stdout or "").strip().splitlines()[-1:] or ["一致"]
+            checks.append(("engine-sync", "PASS", detail[0].replace("[sync] ", "")))
+        else:
+            first = next((l for l in (r.stdout or "").splitlines() if "不一致" in l), "副本漂移")
+            checks.append(("engine-sync", "FAIL", f"{first}（跑 python scripts/sync_engine.py 修平）"))
+    except Exception as e:
+        checks.append(("engine-sync", "WARN", str(e)))
+
+    # 11. 发布漂移：**本机已安装副本**的版本 vs 当前源码版本。
+    #     这一项是补历史的洞：v3.45 的护栏/熔断写好了、本机跑的却还是 v3.44，
+    #     而 doctor 只查包内三处版本互相对账，从不问"运行时用的是哪一版"。
+    try:
+        import growth as _growth
+        rd = _growth.release_drift()
+        detail = rd["message"]
+        if rd["drift"]:
+            detail += f"（共 {len(rd['copies'])} 个副本）"
+        checks.append(("release-drift", "WARN" if rd["drift"] else "PASS", detail))
+    except Exception as e:
+        checks.append(("release-drift", "WARN", f"发布漂移自检失败：{e}"))
+
+    # 11b. APP 里的依赖声明是否已陈旧（台账 #77）
+    try:
+        checks.append(_doctor_app_pin())
+    except Exception as e:
+        checks.append(("app-pin", "WARN", f"自检失败：{e}"))
+
+    # 12. v3.56：被吞异常的可数账（failures.jsonl，近七天按类聚合）
+    try:
+        checks.append(_doctor_failures())
+    except Exception as e:
+        checks.append(("failures", "WARN", f"自检失败：{e}"))
+
+    def _doctor_plugin_loaded() -> tuple:
+        """B2：副本**真的被加载**了吗（不只是"版本号相同"）。
+
+        背景：`scripts/update_app_copy.ps1` 只负责复制，末尾让人"关一次再开一次"；
+        `release-drift` 只比版本号。于是"复制成功但没重载"完全看不见——
+        2026-11-29 就因此让一个备份修复在副本里迟迟没生效。
+
+        能离线验的三步（进程号/journal 需要宿主接口，本项不假装能验）：
+          ① 副本与源码**逐字一致**（不一致 = 改了没同步）；
+          ② 副本更新之后有过「会话开始，注入完成」（没有 = 还没重载）；
+          ③ 面板 `/api/ping` 有响应（有 = 宿主/面板在跑）。
+        """
+        try:
+            import growth as _g
+            copies = _g.installed_copies()
+        except Exception as e:  # noqa: BLE001
+            return ("plugin-loaded", "WARN", f"无法枚举已安装副本：{e}")
+        if not copies:
+            return ("plugin-loaded", "PASS", "这台机器只跑源码，没有副本需要核对")
+
+        src = Path(__file__).resolve().parent.parent
+        verify_files = _plugin_verify_files()
+        diffs, newest = [], 0.0
+        for c in copies:
+            d = Path(c.get("path") or "")
+            if not d.is_dir():
+                continue
+            for rel in verify_files:
+                s, cp = src / rel, d / rel
+                if not (s.is_file() and cp.is_file()):
+                    continue
+                if _file_sig(s) != _file_sig(cp):
+                    diffs.append(f"{c.get('label')}:{rel}")
+                try:
+                    newest = max(newest, cp.stat().st_mtime)
+                except OSError:
+                    pass
+
+        startup_ts = float(_newest_startup_ts(HOME) or 0)
+        parts, status = [], "PASS"
+        if diffs:
+            status = "WARN"
+            parts.append(f"副本与源码不一致 {len(diffs)} 处（改了没同步）："
+                         f"{'、'.join(diffs[:3])}"
+                         + ("…" if len(diffs) > 3 else ""))
+        if newest and startup_ts and newest > startup_ts:
+            status = "WARN"
+            parts.append("副本比最近一次「会话开始」新——插件还没重载，重载插件或重启 APP 后再验")
+        elif newest and not startup_ts:
+            parts.append("⚠ 没有任何启动记录可对照（插件可能从未跑起来）")
+        port = _ping_panel()
+        parts.append(f"面板{'在跑(:%d)' % port if port else '未响应 /api/ping（可能没开）'}")
+        return ("plugin-loaded", status, "；".join(parts))
+
+    # 12b. B1：额度/认证失败显式体检（"突然不回复"的常见真因）
+    try:
+        checks.append(_doctor_auth_quota())
+    except Exception as e:
+        checks.append(("auth-quota", "WARN", f"自检失败：{e}"))
+
+    def _doctor_style() -> tuple:
+        """B3：回复风格体检——"我说话的方式有没有跑偏"。
+
+        `persona check` 只验结构、`persona drift` 只算特征幅度，都答不了这个问题。
+        这里拿会话里真实的 assistant 文本算句长/标点/列表占比，与基线比对。
+        """
+        try:
+            import style_check
+            d = style_check.check()
+        except Exception as e:  # noqa: BLE001
+            return ("style", "WARN", f"自检失败：{e}")
+        m = d.get("metrics") or {}
+        st = d.get("state")
+        if st == "no_samples":
+            return ("style", "PASS", d.get("note") or "无回复样本")
+        if st == "no_baseline":
+            return ("style", "PASS",
+                    f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}；"
+                    "还没有基线（`brain.py style --save` 建立）")
+        devs = d.get("deviations") or {}
+        if devs:
+            brief = "、".join(f"{k}{v[2]:+.0f}%" for k, v in list(devs.items())[:3])
+            return ("style", "WARN",
+                    f"{m.get('n', 0)} 条回复；与基线偏离：{brief}（`style` 看明细）")
+        return ("style", "PASS",
+                f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}，风格与基线一致")
+
+    def _doctor_heartbeat() -> tuple:
+        """B5：宿主心跳是否新鲜。
+
+        只在**心跳文件存在但过期**时 WARN——"从未收到心跳"多半是插件还没升级到
+        带心跳的版本，交给 `plugin-loaded`/`runtime-liveness` 报，不在这里重复喊。
+        """
+        try:
+            import watchdog
+            d = watchdog.check()
+        except Exception as e:  # noqa: BLE001
+            return ("host-heartbeat", "WARN", f"自检失败：{e}")
+        st = d.get("state")
+        if st == "missing":
+            return ("host-heartbeat", "PASS", "还没有心跳文件（插件未升级到带心跳的版本）")
+        mins = round((d.get("age_sec") or 0) / 60, 1)
+        if st == "fresh":
+            return ("host-heartbeat", "PASS", f"心跳 {mins} 分钟前（pid {d.get('pid')}）")
+        return ("host-heartbeat", "WARN",
+                f"心跳已 {mins} 分钟未更新（阈值 {d.get('max_age_min')} 分钟）——"
+                "宿主可能掉线；重启 APP/插件后恢复。`watchdog` 看明细")
+
+    def _doctor_disk_usage() -> tuple:
+        """§7 #35：回滚快照/归档区只增不减，得有个容量视野。
+
+        用户规矩是「只移不删」，所以这里**只告警不清理**——报出占了多少、
+        超没超阈值、该用什么命令自己清。
+        """
+        try:
+            n1, s1 = _du(HOME / ".safety")
+            n2, s2 = _du(HOME / ".safety" / ".pruned")
+            n3, s3 = _du(_default_backup_dir() / ".pruned")
+        except Exception as e:  # noqa: BLE001
+            return ("disk-usage", "WARN", f"自检失败：{e}")
+        mb = lambda b: b / 1024 / 1024
+        detail = (f"快照 {mb(s1):.1f}MB/{n1} 文件（其中 .pruned {mb(s2):.1f}MB/{n2}）、"
+                  f"备份 .pruned {mb(s3):.1f}MB/{n3}")
+        over = []
+        if mb(s1) > 50:
+            over.append("快照 >50MB")
+        if mb(s2) > 30:
+            over.append("快照 .pruned >30MB")
+        if mb(s3) > 100:
+            over.append("备份 .pruned >100MB")
+        if over:
+            return ("disk-usage", "WARN",
+                    f"{detail}；{ '、'.join(over) }。按「只移不删」规矩不会自动清，"
+                    "确认没用后可手动清空 `.safety/.pruned` 与备份目录的 `.pruned`")
+        return ("disk-usage", "PASS", detail)
+
+    def _doctor_inject_budget() -> tuple:
+        """§7 #37：注入包是否还在预算内。
+
+        为什么单列：`log-anomalies` 排除了 `kind=inject` 之后，"注入超预算"就没人
+        盯着了（`context-stats` 只是命令，doctor 不跑）。这一项补回来：真跑一次
+        装配，用**账单口径**的 token 与预算比。
+
+        同时看两个预算：插件 startup 默认传 1400（实际运行时最常见的值），
+        以及 config 的 `budget_tokens`（CLI/其他入口的默认）。
+        """
+        try:
+            from memory import build_injection, load_config
+            budgets = [1400]
+            try:
+                cfg_b = int((load_config() or {}).get("budget_tokens") or 0)
+                if cfg_b > 0 and cfg_b != 1400:
+                    budgets.append(cfg_b)
+            except Exception as _e:
+                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                pass
+            worst = None
+            for b in budgets:
+                rep: dict = {}
+                out = build_injection("", b, rep)
+                tok = int(rep.get("total_tokens") or 0) or int(len(out) / 2)
+                over = tok - b
+                if worst is None or over > worst[1]:
+                    worst = (b, over, tok, len(out))
+            b, over, tok, chars = worst
+            if over > 0:
+                return ("inject-budget", "WARN",
+                        f"注入包 {tok} token / 预算 {b}，超 {over}（{chars} 字符）；"
+                        "`context-stats` 看分段，`brain.py inject` 看正文")
+            return ("inject-budget", "PASS", f"注入包 {tok} token / 预算 {b}（{chars} 字符）")
+        except Exception as e:  # noqa: BLE001
+            return ("inject-budget", "WARN", f"自检失败：{e}")
+
+    # 12c. B2：副本是否真的被加载（改完没重载 = 改了没生效）
+    try:
+        checks.append(_doctor_plugin_loaded())
+    except Exception as e:
+        checks.append(("plugin-loaded", "WARN", f"自检失败：{e}"))
+
+    # 12d. B3：回复风格体检（句长/标点/列表占比 vs 基线）
+    try:
+        checks.append(_doctor_style())
+    except Exception as e:
+        checks.append(("style", "WARN", f"自检失败：{e}"))
+
+    # 12e. B5：宿主心跳（掉线告警）
+    try:
+        checks.append(_doctor_heartbeat())
+    except Exception as e:
+        checks.append(("host-heartbeat", "WARN", f"自检失败：{e}"))
+
+    # 12f. §7 #35：磁盘占用视野（只告警不清理）
+    try:
+        checks.append(_doctor_disk_usage())
+    except Exception as e:
+        checks.append(("disk-usage", "WARN", f"自检失败：{e}"))
+
+    # 12g. §7 #37：注入包预算（补回被 log-anomalies 排除掉的盲区）
+    try:
+        checks.append(_doctor_inject_budget())
+    except Exception as e:
+        checks.append(("inject-budget", "WARN", f"自检失败：{e}"))
+
+    # 13. v3.56：运行时活跃度——插件"装着但不动"（v3.53 事故：全停 6 小时仍全绿）
+    try:
+        checks.append(_doctor_runtime_liveness())
+    except Exception as e:
+        checks.append(("runtime-liveness", "WARN", f"自检失败：{e}"))
+
+    # 13c. 关键路径被吞异常计数（让"最近七天吞了多少次"可见）
+    try:
+        checks.append(_doctor_swallowed())
+    except Exception as e:
+        checks.append(("swallowed", "WARN", f"自检失败：{e}"))
+
+    # 13b. P2-2：技能贴士（自我进化的落点）
+    try:
+        checks.append(_doctor_skill_evolve())
+    except Exception as e:
+        checks.append(("skill-evolve", "WARN", f"自检失败：{e}"))
+
+    # 14. 桌面快捷方式是否还在（用户可能不小心删了）
+    try:
+        checks.append(_doctor_desktop_shortcut())
+    except Exception as e:
+        checks.append(("desktop-shortcut", "WARN", f"自检失败：{e}"))
+
+    # v5.12：把本次体检结果追加到 doctor-history.jsonl——灵枢自己的成长账本，
+    # 面板"体检历史"页签和未来的健康度分数用它。append-only，单条 try/except 吞掉。
+    # ⚠ 字段名必须与 growth.record_doctor_run() 一致（{kind,pass,warn,fail}）：
+    # 原来这里写成 {fails,warns,passes}，同一个文件里两套字段名 → 面板按
+    # passes/fails 求和时，由 record_doctor_run 写的那一半永远贡献 0，
+    # 折线图恒平、成长阶段按双倍计数晋级。
+    try:
+        _dr = {
+            "ts": int(time.time()),
+            "kind": "doctor",
+            "pass": sum(1 for _, s, _ in checks if s == "PASS"),
+            "warn": sum(1 for _, s, _ in checks if s == "WARN"),
+            "fail": sum(1 for _, s, _ in checks if s == "FAIL"),
+            "checks": {n: s for n, s, _ in checks},
+        }
+        _brain = globals().get("brain") or sys.modules.get("brain")
+        if _brain is not None:
+            _dh_path = _brain.HOME / "doctor-history.jsonl"
+            with open(_dh_path, "a", encoding="utf-8") as _fh:
+                _fh.write(json.dumps(_dr, ensure_ascii=False) + "\n")
+    except Exception as _e:
+        # 写入失败绝不能反噬体检本身：先拿到模块句柄，取不到就静默。
+        # （v5.34：原先这里裸用 brain.log_event，cli 作用域没有 brain 名字，
+        # 写入失败时抛 NameError，整个 doctor 直接崩。）
+        try:
+            _b = globals().get("brain") or sys.modules.get("brain")
+            if _b is not None:
+                _b.log_event("doctor", f"doctor-history 追加失败：{_e}", level="warn")
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            pass
+
+    fails = sum(1 for _, s, _ in checks if s == "FAIL")
+    warns = sum(1 for _, s, _ in checks if s == "WARN")
+    # P2-4：每次体检追加一条历史（成长阶段的"doctor 次数"就来自这里）
+    try:
+        import growth as _g_stage
+        _g_stage.record_doctor_run(len(checks) - fails - warns, warns, fails,
+                                   kind="doctor")
+    except Exception:  # noqa: BLE001
+        pass
+    if args.json:
+        print(json.dumps({"checks": [{"name": n, "status": s, "detail": dt} for n, s, dt in checks],
+                          "summary": {"pass": len(checks) - fails - warns,
+                                      "warn": warns, "fail": fails}},
+                         ensure_ascii=False, indent=2))
+    else:
+        print("六合一体检：")
+        for n, s, dt in checks:
+            print(f"  [{s:^4}] {n}：{dt}")
+        print(f"汇总：{len(checks) - fails - warns} PASS / {warns} WARN / {fails} FAIL")
+    return 0 if fails == 0 else (1 if warns == 0 else 2)
+
+
+
+def _cmd_persona(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+    if args.action == "sync":
+        p = compile_persona()
+        print("人格档案已整理（保留原有设定）。")
+        print(persona_brief(p))
+        return 0
+    if args.action == "self-model":
+        import persona as _persona
+        if args.add:
+            # --add 是选项，内容落在第一个位置参数 pair 上（tail 是给 suggest 的）
+            text = ((args.tail or args.pair) or "").strip()
+            if not text:
+                print("用法：persona self-model --add limitation \"内容\"", file=sys.stderr)
+                return 1
+            if args.pair and args.tail:
+                print("内容只要一段：persona self-model --add limitation \"内容\"", file=sys.stderr)
+                return 1
+            r = _persona.self_model_add(args.add, text)
+            if r.get("ok"):
+                print(f"已记入「{r['bucket']}」（现存 {r['count']} 条）：{r['text']}")
+            else:
+                print(f"没记成：{r.get('error')}", file=sys.stderr)
+                return 1
+            return 0
+        sm = _persona.self_model_get()
+        for label, key in (("擅长", "strengths"), ("短板", "limitations"), ("还没弄清", "uncertainties")):
+            items = sm.get(key) or []
+            print(f"{label}：" + ("；".join(items) if items else "（还没有）"))
+        ab = sm.get("autobiography") or []
+        print("自传片段（最近 5 条）：")
+        if ab:
+            for e in ab[:5]:
+                ts = int(e.get("ts") or 0)
+                print(f"  - [{fmt_time(ts) if ts else '未知时间'}] {e.get('text', '')}")
+        else:
+            print("  （还没有。做梦遇到成形时刻后会自动沉淀）")
+        return 0
+    if args.action == "path":
+        print(HOME / "persona.json")
+        return 0
+    if args.action == "set":
+        if not args.pair or "=" not in args.pair:
+            print("用法：persona set traits.幽默=70", file=sys.stderr)
+            return 1
+        key, val = args.pair.split("=", 1)
+        try:
+            p = set_persona_field(key.strip(), val.strip())
+        except PermissionError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已设置 {key}，已写入演化历史。")
+        print(persona_brief(p))
+        return 0
+    if args.action in ("lock", "unlock"):
+        item = (args.pair or "").strip()
+        if not item:
+            print("用法：persona lock 名字", file=sys.stderr)
+            return 1
+        with _locked(HOME / "persona.json"):
+            p = load_persona()
+            locks = p.setdefault("locked", [])
+            if args.action == "lock" and item not in locks:
+                locks.append(item)
+            if args.action == "unlock" and item in locks:
+                locks.remove(item)
+            p.setdefault("history", []).append({
+                "ts": now_ts(), "field": "locked",
+                "from": None, "to": item, "why": "用户要求" if args.action == "lock" else "解除锁定",
+            })
+            save_persona(p)
+        print(f"{'已锁定' if args.action == 'lock' else '已解锁'}：{item}")
+        return 0
+    if args.action == "history":
+        h = persona_history(getattr(args, "limit", 30) or 30)
+        if args.json:
+            print(json.dumps(h, ensure_ascii=False, indent=2))
+        elif not h:
+            print("还没有人格改动历史。")
+        else:
+            print(f"人格改动历史（最新在前，共 {len(h)} 条）：")
+            print("  序号 = 从 1 起往前数；想撤销哪条就 persona rollback <序号>")
+            for i, e in enumerate(h, 1):
+                print(f"  {i}. {fmt_time(e.get('ts', 0))}  {e.get('field')}  "
+                      f"{e.get('from') if e.get('from') is not None else '∅'} → "
+                      f"{e.get('to') if e.get('to') is not None else '∅'}"
+                      f"（{e.get('why', '')}）")
+        return 0
+    if args.action == "rollback":
+        idx = None
+        if args.pair:
+            try:
+                idx = int(args.pair.strip())
+            except ValueError:
+                print("序号得是数字：persona rollback <序号>", file=sys.stderr)
+                return 1
+        try:
+            r = persona_rollback(idx)
+        except (ValueError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已回滚 {r['field']}：{r['from'] if r['from'] is not None else '∅'} → "
+              f"{r['to'] if r['to'] is not None else '∅'}（原来是「{r['why']}」）")
+        if r.get("overwrote_later"):
+            print("  注意：这个字段之后又被改过，本次回滚已把后来的改动一并覆盖。")
+        print(persona_brief(load_persona()))
+        return 0
+    if args.action == "snapshot":
+        r = persona_snapshot(args.label)
+        print(f"已给当前人格拍快照：{r['label']}（{fmt_time(r['ts'])}）")
+        print(f"  文件：{r['path']}")
+        print("以后人格跑偏，用 persona snapshots 找回来、persona restore <名字> 还原。")
+        return 0
+    if args.action == "snapshots":
+        rows = persona_snapshots(getattr(args, "limit", 30) or 30)
+        if not rows:
+            print("还没有人格快照。先拍一张：persona snapshot --label \"调参前基准\"")
+            return 0
+        print(f"人格快照（最新在前，共 {len(rows)} 张）：")
+        for i, r in enumerate(rows, 1):
+            print(f"  {i}. {fmt_time(r['ts'])}  {r['label']}  [{r['name']}]")
+        print("还原：persona restore <名字>")
+        return 0
+    if args.action == "auto-snapshots":
+        # 自动快照（persona_snapshots.jsonl，P0-3a 体系）：每次改人格前自动落一份，
+        # 与 persona snapshot（手动命名快照）并存。列表 + 按 version 回滚。
+        rows = list_persona_snapshots(getattr(args, "limit", 50) or 50)
+        if not rows:
+            print("还没有自动快照。任何一次人格修改（面板/CLI/做梦）都会自动拍一张。")
+            return 0
+        print(f"自动快照（最新在前，共 {len(rows)} 张，存 persona_snapshots.jsonl）：")
+        for r in rows:
+            print(f"  v{r['version']}  {fmt_time(r['ts'])}  [{r['action']}]"
+                  f"  {r.get('why') or r.get('source') or ''}")
+        print("回滚：persona auto-rollback <版本号>")
+        return 0
+    if args.action == "auto-rollback":
+        try:
+            ver = int(args.pair or 0)
+        except ValueError:
+            print("用法：persona auto-rollback <版本号>（用 persona auto-snapshots 看版本）", file=sys.stderr)
+            return 1
+        p = rollback_persona_snapshot(ver)
+        if p is None:
+            print(f"没找到版本 v{ver} 的快照，或当前只读。", file=sys.stderr)
+            return 1
+        print(f"已按自动快照 v{ver} 回滚人格（回滚前的状态也已另存快照）。")
+        print(persona_brief(load_persona()))
+        return 0
+    if args.action == "restore":
+        if not args.pair:
+            print("用法：persona restore <快照名字>（用 persona snapshots 看名字）", file=sys.stderr)
+            return 1
+        try:
+            r = persona_restore(args.pair)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已从快照恢复人格：{r['label']}（{fmt_time(r['ts'])}）")
+        print(persona_brief(load_persona()))
+        return 0
+    if args.action == "check":
+        import persona as _persona
+        r = _persona.persona_check()
+        if args.json:
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+        else:
+            for item in r["fails"]:
+                print(f"  [FAIL] {item}")
+            for item in r["warns"]:
+                print(f"  [WARN] {item}")
+            for item in r["info"]:
+                print(f"  [INFO] {item}")
+            if not (r["fails"] or r["warns"] or r["info"]):
+                print("  一切正常。")
+            verdict = "FAIL" if r["fails"] else ("WARN" if r["warns"] else "PASS")
+            print(f"persona check：{verdict}（FAIL {len(r['fails'])} / WARN {len(r['warns'])}）")
+        return 1 if r["fails"] else 0
+    if args.action == "drift":
+        d = persona_drift(getattr(args, "days", 7) or 7)
+        if args.json:
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+            return 0
+        if not d["baseline"]:
+            print("还没有快照做基准。先拍一张：persona snapshot --label \"基准\"")
+        else:
+            print(f"对比基准快照：{d['baseline']}（{fmt_time(d['baseline_ts'])}）")
+        if not d["changes"] and not d["ai_changes"]:
+            print("没有检测到人格漂移。")
+        print(f"稳定度分：{d.get('stability', 100)}/100（100=纹丝未动；AI 改动与稳定特征变化都会扣分）")
+        if not d["changes"] and not d["ai_changes"]:
+            return 0
+        if d["changes"]:
+            print(f"结构变化 {len(d['changes'])} 处：")
+            for c in d["changes"]:
+                print(f"  · {c['section']}.{c['key']}：{c['from']} → {c['to']}")
+        if d["ai_changes"]:
+            print(f"最近 {getattr(args, 'days', 7) or 7} 天 AI 改人格 {len(d['ai_changes'])} 次：")
+            for h in d["ai_changes"]:
+                src = f"（来源 {h['source']}）" if h.get("source") else ""
+                print(f"  · {fmt_time(h['ts'])}  {h['field']}：{h['from']} → {h['to']}"
+                      f"（{h['why']}{src}）")
+        if d["alert"]:
+            print(" ⚠ 漂移偏大：确认这些变化是不是你想要的；不是就 persona rollback 或 persona restore 快照。")
+        return 0
+    if args.action == "suggest":
+        # 画像候选：list / adopt <序号> / discard <序号>
+        sub_action = (args.pair or "list").strip().lower()
+        import persona as _persona
+        if sub_action == "list":
+            rows = _persona.persona_suggest_list()
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return 0
+            if not rows:
+                print("没有待确认的画像候选。手动归纳一轮：persona suggest scan")
+                return 0
+            print(f"待确认画像候选 {len(rows)} 条（采纳：persona suggest adopt <序号>；忽略：discard <序号>）：")
+            for i, r in enumerate(rows, 1):
+                src = "、".join(r.get("source_ids") or []) or "无来源"
+                print(f"  {i}. [{r.get('field')}] {r.get('text', '')}"
+                      f"（来自 {src}）")
+            return 0
+        if sub_action in ("scan",):
+            added = _persona.persona_suggest_scan(getattr(args, "days", 3) or 3)
+            print(f"本轮归纳出 {len(added)} 条新候选（已带证据链，进待确认池）。"
+                  "用 persona suggest list 查看。")
+            return 0
+        if sub_action in ("adopt", "discard"):
+            idx = getattr(args, "index", None) or getattr(args, "tail", None) or 0
+            try:
+                idx = int(idx)
+            except (TypeError, ValueError):
+                idx = 0
+            if not idx:
+                print("用法：persona suggest adopt <序号> / persona suggest discard <序号>（先 list 看序号）",
+                      file=sys.stderr)
+                return 1
+            try:
+                r = (_persona.persona_suggest_adopt(idx) if sub_action == "adopt"
+                     else _persona.persona_suggest_discard(idx))
+            except (ValueError, PermissionError) as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+            print(f"已{'采纳' if sub_action == 'adopt' else '忽略'}：[{r.get('field')}] {r.get('text', '')}"
+                  + ("（已写进人格，带来源证据）" if sub_action == "adopt" else "（不写人格，留痕可追溯）"))
+            return 0
+        print("用法：persona suggest [list|scan|adopt <序号>|discard <序号>]", file=sys.stderr)
+        return 1
+    if args.action == "audit":
+        import persona as _persona
+        r = _persona.persona_audit(getattr(args, "days", 30) or 30)
+        if args.json:
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+            return 0
+        print(f"人格变更审计链（最近 {r['days']} 天，共 {r['total']} 条）：")
+        for h in r["timeline"][:30]:
+            ev = "、".join(str(x) for x in (h.get("evidence") or [])[:3]) or "无证据记录"
+            print(f"  · {fmt_time(h.get('ts'))} [{h.get('source') or '?'}] {h.get('field')}: "
+                  f"{h.get('from')} → {h.get('to')}  触发：{h.get('why') or '-'}  证据：{ev}")
+        if not r["timeline"]:
+            print("  该时段内没有人格变更。")
+        return 0
+    if args.action == "viewed":
+        import memory as _memory
+        _memory.mark_persona_changes_viewed()
+        print("人格变动提示已标记为已读（概览「人格有变动」卡关闭）。")
+        return 0
+    if args.action == "interview":
+        # P3-16 首次体验：--quick 走"最小画像"直达路径。
+        # 原来初识要两条命令（interview → self）+ 一串可选问题，新用户容易卡在半路，
+        # 而 onboarding.completed=false 时注入包会一直催"初识还没完成"。
+        # quick 只收名字 + 最多 3 个 traits，其余全部跳过，一条命令标完成。
+        if getattr(args, "quick", False):
+            _traits = (args.traits or "").strip()
+            _pairs = [x for x in re.split(r"[、,，;；]+", _traits) if x.strip()]
+            if len(_pairs) > 3:
+                print(f"[提示] --quick 只取前 3 个 traits（收到 {len(_pairs)} 个，其余请稍后 "
+                      f"`persona set traits.xxx=70` 补）", file=sys.stderr)
+                _traits = "、".join(_pairs[:3])
+            _name = (args.name or "").strip()
+            if not _name:
+                # 不逼用户起名：先给一个可改的占位名，注入不再被"未完成"卡住
+                _name = "灵枢"
+                print(f"[提示] 没给名字，先用占位名「{_name}」；想改："
+                      f"`python scripts/brain.py persona set identity.名字=<你的名字>`")
+            persona_interview(_name, _traits, "", "", args.callme, "", False)
+            p = persona_self_author("", "", "", "", "", "", "", "", "", "")
+            st = onboarding_state()
+            print("初识完成（最小画像）：")
+            print(f"  名字：{_name}")
+            print(f"  性格：{_traits or '（未填，之后可用 persona set traits.xxx=70 补）'}")
+            print(f"  阶段：{st.get('stage')}（completed={st.get('completed')}）")
+            print("\n其余都可跳过，想补再补：")
+            print("  说话方式  python scripts/brain.py persona set style=简洁")
+            print("  喜好讨厌  python scripts/brain.py persona self --likes \"...\" --dislikes \"...\"")
+            print("  称呼      python scripts/brain.py persona set identity.称呼你=小明")
+            return 0
+        p = persona_interview(args.name, args.traits, args.style, args.values,
+                              args.callme, args.self_name, args.unsure)
+        if args.unsure or not (args.name or "").strip():
+            print("已记下：用户不知道自己想要什么名字/性格，这部分由你自己决定。")
+        else:
+            print("已记下用户给你的名字与性格。")
+        print(persona_brief(p))
+        print("\n现在轮到你自己：名字/性格没定的自己定，再写喜欢、讨厌、想养成的习惯。")
+        print('  python scripts/brain.py persona self --name "..." --traits "..." --likes "..." --dislikes "..." --habits "..."')
+        return 0
+    if args.action == "self":
+        p = persona_self_author(args.name, args.traits, args.likes, args.dislikes,
+                                args.habits, args.insights, args.style, args.values,
+                                args.callme, args.self_name)
+        print("初识完成：名字、性格与喜好都是你自己定下的，已进入演化历史。")
+        print(persona_brief(p))
+        return 0
+    if args.action == "onboarding":
+        st = onboarding_state()
+        if args.json:
+            print(json.dumps(st, ensure_ascii=False, indent=2))
+        else:
+            stage = st["stage"]
+            print(f"初识阶段：{stage}")
+            if stage == "done":
+                print(f"已完成。名字：{st['name'] or '（未命名）'}")
+            elif stage == "awaiting_self":
+                print("用户已回答（或说了不知道）。下一步：名字/性格没定的自己定，再写喜欢/讨厌/习惯。")
+            else:
+                print("还没问用户。要问两件事：希望你叫什么名字？性格是什么样的？用户不知道就自己定。")
+        return 0
+    p = load_persona()
+    if args.json:
+        print(json.dumps(p, ensure_ascii=False, indent=2))
+    else:
+        print(persona_brief(p))
+        print(f"\n人格档案：{HOME / 'persona.json'}")
+    return 0
+
+
+
+def _cmd_emotion(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+    if args.action == "evaluate":
+        if not args.emotion:
+            print("用法：emotion evaluate \"用户骂我了\" --polarity auto --intensity 0.8", file=sys.stderr)
+            return 1
+        r = emotion_evaluate(args.emotion, args.polarity,
+                             args.intensity if args.intensity is not None else 0.6,
+                             why=args.why, about=args.about)
+        ra = r["rationality"]
+        print(f"事件：{r['event']}")
+        print(f"评价：{r['polarity']} · 分量 {r['importance']:.0%} → 情绪「{r['emotion']}」"
+              f"（{r['record']['intensity']:.0%}）")
+        print(f"理智：{ra['base']} → {ra['effective']}（被情绪压住 {ra['suppress']}% · {r['suppressed_state']}）")
+        if r["decision"] == "user":
+            print(f"【重大】{r['advice'] or '这件事的分量够重：取舍留给用户决定，我只如实表达感受。'}")
+        else:
+            print("（分量尚轻，我可以自己把握语气与分寸。）")
+        if r["record"].get("suppressed_by"):
+            print(f"（这条情绪被情感设置抑制过：{r['record']['suppressed_by']}）")
+        return 0
+    if args.action == "mirror":
+        if not args.emotion:
+            print("用法：emotion mirror \"用户很难过\" [--intensity 0.6]", file=sys.stderr)
+            return 1
+        r = emotion_mirror(args.emotion,
+                           args.intensity if args.intensity is not None else 0.5)
+        print(r["note"])
+        if r.get("mirrored"):
+            print(f"  记进情绪流：{r['mirrored']['emotion']}（{r['mirrored']['intensity']:.0%}）")
+        print(f"  此刻心情：{r['mood']['label']}（valence {r['mood']['valence']:+.2f}）")
+        return 0
+    if args.action == "config":
+        updates = {}
+        if args.empathy:
+            updates["empathy"] = {"level": args.empathy}
+        if args.gain is not None:
+            updates["empathy"] = dict(updates.get("empathy", {}), gain=max(0.0, min(1.0, args.gain)))
+        if args.max_intensity is not None:
+            updates["empathy"] = dict(updates.get("empathy", {}), max_intensity=max(0.0, min(1.0, args.max_intensity)))
+        if args.suppress:
+            updates["suppressed"] = [s for s in args.suppress.split(",") if s.strip()]
+        if args.notes:
+            updates["notes"] = args.notes
+        if not updates:
+            cfg = emotion_cfg()
+            emp = cfg.get("empathy", {})
+            print("情感设置：")
+            print(f"  共情：{emp.get('level', 'mirror')}（跟进比例 {emp.get('gain', 0.5)}，上限 {emp.get('max_intensity', 0.8)}）")
+            print(f"  抑制的情绪：{'、'.join(cfg.get('suppressed', [])) or '无'}")
+            print(f"  备注：{cfg.get('notes') or '无'}")
+            print("  改：emotion config --empathy mild --gain 0.3 --suppress 嫉妒,愤怒 --notes \"别太夸张\"")
+            return 0
+        cfg = save_emotion_cfg(updates)
+        emp = cfg.get("empathy", {})
+        print("已更新情感设置：")
+        print(f"  共情：{emp.get('level', 'mirror')}（跟进比例 {emp.get('gain', 0.5)}，上限 {emp.get('max_intensity', 0.8)}）")
+        print(f"  抑制的情绪：{'、'.join(cfg.get('suppressed', [])) or '无'}")
+        print(f"  备注：{cfg.get('notes') or '无'}")
+        return 0
+    if args.action == "feel":
+        if not args.emotion:
+            print("用法：emotion feel 开心 --intensity 0.7 --why \"用户夸我了\"", file=sys.stderr)
+            return 1
+        ev = feel(args.emotion,
+                  args.intensity if args.intensity is not None else 0.6,
+                  why=args.why, about=args.about,
+                  decay_hours=args.decay_hours)
+        m = mood_now()
+        print(f"记下：{ev['emotion']}（强度 {ev['intensity']:.0%}）"
+              + (f"，因为{ev['why']}" if ev["why"] else ""))
+        if ev.get("resonance") == "amplified":
+            print("  情绪传染：和此刻的心情同向，被共振放大了一点")
+        elif ev.get("resonance") == "damped":
+            print("  心情惯性：跟此刻的心情拧着劲，被往回拽了一点")
+        if ev.get("habituation"):
+            print(f"  习惯化：同一件事在最近 12 小时已是第 {ev['habituation'] + 1} 次出现，反应淡了一点")
+        print(f"此刻心情：{m['label']}，valence {m['valence']:+.2f} / arousal {m['arousal']:.2f}，"
+              f"强度 {m['intensity']:.0%}")
+        if m["active"]:
+            print("  还在起作用：" + "、".join(f"{x['emotion']}({x['weight']:.0%})" for x in m["active"]))
+        return 0
+    if args.action == "arc":
+        a = emotion_arc(args.days)
+        if a["count"] == 0:
+            print(a["summary"])
+            return 0
+        print(f"最近 {a['days']} 天 · {a['count']} 次情绪波动 · {a['tone']}")
+        print("  出现最多：" + "、".join(f"{x['emotion']}×{x['times']}" for x in a["top"]))
+        print(f"  平均 valence {a['avg_valence']:+.2f}")
+        pk, en = a.get("peak") or {}, a.get("end") or {}
+        if pk.get("emotion"):
+            print(f"  印象最深（峰）：{pk['emotion']}，强度 {float(pk.get('intensity', 0)):.0%}"
+                  + (f"，因为{pk['why']}" if pk.get("why") else ""))
+        if en.get("emotion"):
+            print(f"  最近一次（终）：{en['emotion']}"
+                  + (f"，因为{en['why']}" if en.get("why") else ""))
+        print(f"  （{a['first']} ~ {a['last']}）")
+        return 0
+    if args.action == "list":
+        # v3.61：`emotion list` 只打词表，不吃 --days。原来静默忽略，排障时容易
+        # 误以为"最近没有情绪事件"（台账已知问题 #15）。这里给一句明确提示，
+        # 并把用户真正想看的事件按 events 的同一口径打出来。
+        if "--days" in sys.argv:
+            print("[提示] `emotion list` 是七情六欲词表，不接受 --days；"
+                  "查询最近事件请用 `emotion events --days N`。下面按 events 输出：\n")
+            rows = emotion_events()
+            if not rows:
+                print("还没有情绪事件。")
+                return 0
+            print(f"情绪事件流（最新在前，共 {len(rows)} 条；id 用于 adjust / del，防并发错位）：")
+            for i, ev in enumerate(rows[:30], 1):
+                why = f"，因为{ev['why']}" if ev.get("why") else ""
+                about = f"（关于{ev['about']}）" if ev.get("about") else ""
+                mark = " ·已微调" if ev.get("adjusted") else (" ·已冷却" if ev.get("cooled_at") else "")
+                eid = f" [id={ev['id']}]" if ev.get("id") else ""
+                print(f"  {i}. {fmt_time(ev.get('ts', 0))}  {ev.get('emotion')}"
+                      f"（强度 {float(ev.get('intensity', 0)):.0%}）{why}{about}{mark}{eid}")
+            return 0
+        print("七情六欲 · 可选情绪（归类如下）：")
+        for g, names in EMOTION_GROUPS.items():
+            print(f"  【{g}】{'、'.join(names)}")
+        print("\n六欲（底层需要，会随时间变淡，被满足才回升）：")
+        for name, hint in DESIRES.items():
+            print(f"  · {name}：{hint}")
+        print("\n用法：emotion feel 难过 --why \"...\"  /  emotion desire 连接欲 --amount 20")
+        return 0
+    if args.action == "desire":
+        ds = desire_state()
+        if not args.emotion:
+            for name, lvl in ds.items():
+                mark = "↓" if lvl < 35 else ("↑" if lvl >= 75 else "·")
+                print(f"  {mark} {name}：{lvl:.0f}  {DESIRES[name]}")
+            low = desire_low()
+            if low:
+                low_names = "、".join(f"{x['desire']}({x['level']:.0f})" for x in low)
+                print(f"\n  长期没被满足：{low_names}")
+            print("  满足一笔：python scripts/brain.py emotion desire 连接欲 --amount 20")
+            return 0
+        try:
+            r = desire_satisfy(args.emotion, args.amount)
+        except PermissionError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        print(f"满足 {r['satisfied']} +{r['amount']}：现在是 {r['desires'][r['satisfied']]:.0f}/100")
+        return 0
+    if args.action == "events":
+        rows = emotion_events()
+        if not rows:
+            print("还没有情绪事件。")
+            return 0
+        print(f"情绪事件流（最新在前，共 {len(rows)} 条；id 用于 adjust / del，防并发错位）：")
+        for i, ev in enumerate(rows[:30], 1):
+            why = f"，因为{ev['why']}" if ev.get("why") else ""
+            about = f"（关于{ev['about']}）" if ev.get("about") else ""
+            mark = " ·已微调" if ev.get("adjusted") else (" ·已冷却" if ev.get("cooled_at") else "")
+            eid = f" [id={ev['id']}]" if ev.get("id") else ""
+            print(f"  {i}. {fmt_time(ev.get('ts', 0))}  {ev.get('emotion')}"
+                  f"（强度 {float(ev.get('intensity', 0)):.0%}）{why}{about}{mark}{eid}")
+        print("\n判错了不用整条删：emotion adjust e1730… --intensity 0.3 --emotion-name 委屈 --why \"其实还好\"（id 稳定，推荐；序号仍兼容）")
+        return 0
+    if args.action == "adjust":
+        if not args.emotion:
+            print("用法：emotion adjust <事件id或序号> [--intensity 0.3] [--emotion-name 委屈] [--why \"其实还好\"]", file=sys.stderr)
+            return 1
+        ref = args.emotion.strip()
+        if not (ref.startswith("e") and len(ref) > 1):
+            try:
+                ref = int(ref)
+            except ValueError:
+                print("事件定位得是 id（e 开头）或序号（数字）：emotion adjust <id|序号>", file=sys.stderr)
+                return 1
+        if (args.intensity is None and not args.emotion_name and not args.why
+                and not args.about and args.decay_hours is None):
+            print("至少要改一项：--intensity / --emotion-name / --why / --about / --decay-hours", file=sys.stderr)
+            return 1
+        try:
+            r = emotion_modify(ref, emotion=args.emotion_name,
+                               intensity=args.intensity,
+                               why=args.why or None, about=args.about or None,
+                               decay_hours=args.decay_hours)
+        except (ValueError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        ev = r["event"]
+        label = ev.get("id") or f"第 {ref} 条"
+        print(f"已微调 {label}：{ev.get('emotion')}（强度 {float(ev.get('intensity', 0)):.0%}）")
+        if r["changed"]:
+            print("  改了：" + "、".join(r["changed"].keys()))
+        return 0
+    if args.action == "del":
+        if not args.emotion:
+            print("用法：emotion del <事件id或序号>（先 emotion events 看事件 id）", file=sys.stderr)
+            return 1
+        ref = args.emotion.strip()
+        if not (ref.startswith("e") and len(ref) > 1):
+            try:
+                ref = int(ref)
+            except ValueError:
+                print("事件定位得是 id（e 开头）或序号（数字）：emotion del <id|序号>", file=sys.stderr)
+                return 1
+        try:
+            r = emotion_delete(ref)
+        except (ValueError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        label = r["deleted"].get("id") or "该条"
+        print(f"已删除 {label}：{r['deleted'].get('emotion')}；还剩 {r['remaining']} 条。")
+        return 0
+    if args.action == "cool":
+        try:
+            r = emotion_cool()
+        except PermissionError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已冷却 {r['cooled']} 条情绪余波。此刻心情：{r['mood']}（强度 {r['intensity']:.0%}）。")
+        print("刚聊完情绪化话题要写代码 / 做正事前，先来这一步，旧情绪就不再干扰工作会话。")
+        return 0
+    if args.action == "check":
+        if not args.emotion:
+            print("用法：emotion check \"<你刚发的回复>\" —— 把内部情绪状态和回复语气做一致性核对",
+                  file=sys.stderr)
+            return 1
+        r = emotion_consistency_check(args.emotion)
+        print(f"此刻内部情绪：{r['mood_label']}（valence {r['mood_valence']:+.2f}，强度 {r['mood_intensity']:.0%}）")
+        print(f"回复语气极性：{r['reply_valence']:+.2f}")
+        if r["alert"]:
+            print(f"[一致性告警] {r['reason']}")
+            print("建议：要么先处理内部情绪（emotion cool / feel 说清楚），要么把回复语气拉回与情绪一致，别让字面与状态拧着。")
+        else:
+            print("未见明显背离：内部情绪与回复语气基本一致。")
+        return 0
+    m = mood_now()
+    grp = f" · 七情[{m['category']}]" if m.get("groups") else ""
+    print(f"此刻心情：{m['label']}（valence {m['valence']:+.2f}，arousal {m['arousal']:.2f}，"
+          f"强度 {m['intensity']:.0%}{grp}）"
+          + (" · 情绪上头" if m.get("storm") else "")
+          + (" · 悲喜交加" if m.get("complex") else ""))
+    if not m["active"]:
+        print("  情绪已散去，现在是中性状态。")
+    else:
+        print("  还在起作用：")
+        for x in m["active"]:
+            why = f"，因为{x['why']}" if x.get("why") else ""
+            print(f"    · [{x['group']}] {x['emotion']}（{x['weight']:.0%}）{why}")
+    ra = rationality()
+    if ra["storm"] or ra["suppress"] >= 10:
+        print(f"  理智：{ra['base']} → {ra['effective']}（被情绪压住 {ra['suppress']}%）。"
+              "涉及大事时把决定权留给用户。")
+    low = desire_low()
+    if low:
+        print("  欲望在喊："
+              + "、".join(f"{x['desire']}({x['level']:.0f})" for x in low))
+    print("  记一笔：python scripts/brain.py emotion feel 开心 --why \"...\"")
+    print("  自动评价：python scripts/brain.py emotion evaluate \"事件\" --polarity auto")
+    print("  共情：python scripts/brain.py emotion mirror \"用户的情绪\"")
+    print("  情感设置：python scripts/brain.py emotion config --empathy mild")
+    print("  看全表：python scripts/brain.py emotion list")
+    return 0
+
+
+
+def _cmd_memory(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+
+    # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
+    if getattr(args, "memory_action", None) == "scan-degenerate":
+        import memory as _mem7
+        _r = _mem7.scan_degenerate()
+        print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
+            _r["scanned"], _r["count"]))
+        for _h in _r["hits"][:20]:
+            print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
+            print("     原因：{}".format(_h["reason"]))
+            print("     预览：{}".format(_h["preview"]))
+        if _r["count"] > 20:
+            print("  …共 {} 条，只显示前 20".format(_r["count"]))
+        if _r["count"]:
+            print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
+        return 0
+    mem_cmd = getattr(args, "mem_cmd", None)
+    if mem_cmd == "export":
+        # IDEA-08 记忆交换导出
+        import mem_exchange
+        r = mem_exchange.export_exchange(out_path=args.out, include_dust=not args.no_dust)
+        print(f"已导出 {r['counts']['memories']} 条记忆 / {r['counts']['edges']} 条关联边 → {r['out']}")
+        return 0
+    if mem_cmd == "import":
+        # IDEA-08 记忆交换导入（兼容 mem0 风格）
+        import mem_exchange
+        r = mem_exchange.import_exchange(args.file, dry_run=args.dry_run,
+                                         skip_duplicates=not args.allow_dup)
+        tag = "（dry-run 预览，未写盘）" if r["dry_run"] else ""
+        print(f"格式识别：{r['format']}  共 {r['total_in_file']} 条{tag}")
+        print(f"新增 {r['added']} 条 / 跳过 {r['skipped']} 条（重复或空文本）")
+        return 0
+    if mem_cmd == "dust":
+        fn = {"fold": fold, "unfold": unfold, "revive": revive}[args.action]
+        try:
+            m = fn(args.id, args.layer) if args.action == "revive" else fn(args.id)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        verb = {"fold": "已折叠（原文收进 folded_text，只留 gist；unfold 可还原）",
+                "unfold": "已展开还原（原文回到正文，记忆仍在淡忘区；revive 可复活）",
+                "revive": f"已复活 → {m.get('layer')} 层"}[args.action]
+        print(f"{m['id']} {verb}")
+        print(f"  [{m.get('layer')}] {display_text(m)[:80]}")
+        return 0
+    if mem_cmd == "diagnose":
+        d = diagnose()
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        return 0
+    if mem_cmd == "fix-links":
+        r = fix_dead_links()
+        if r["fixed_records"]:
+            print(f"已清理 {r['fixed_records']} 条记忆里的 {r['removed_refs']} 个断链引用"
+                  f"（只清链不删记忆，可用 restore 回滚）")
+        else:
+            print("没有死链，库里干干净净。")
+        return 0
+    # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
+    if mem_cmd == "scan-degenerate":
+        import memory as _mem7
+        _r = _mem7.scan_degenerate()
+        print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
+            _r["scanned"], _r["count"]))
+        for _h in _r["hits"][:20]:
+            print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
+            print("     原因：{}".format(_h["reason"]))
+            print("     预览：{}".format(_h["preview"]))
+        if _r["count"] > 20:
+            print("  …共 {} 条，只显示前 20".format(_r["count"]))
+        if _r["count"]:
+            print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
+        return 0
+
+    if mem_cmd == "boost":
+        try:
+            r = boost(args.id)
+        except (LookupError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"遗忘纠正完成：{r['id']}（{r.get('layer') or '?'} 层）")
+        print(f"  last_access→现在（R 回 1），稳定度 {r['old_stability']:.0f}s→{r['stability']:.0f}s")
+        if (r.get("layer") or "") == "dust":
+            print("  提示：这条在淡忘区，想整条复活回活跃层用 `memory dust revive <id>`。")
+        return 0
+    # #28 记忆冻结：保留但不主动出现（召回/注入/做梦都跳过），可随时解冻
+    if mem_cmd in ("freeze", "unfreeze"):
+        try:
+            r = set_frozen(args.id, frozen=(mem_cmd == "freeze"))
+        except (LookupError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not r.get("changed"):
+            print(f"{r['id']} 已经是{'冻结' if r['frozen'] else '解冻'}状态，没有改动。")
+        else:
+            print(f"{'已冻结' if r['frozen'] else '已解冻'}：{r['id']}")
+            if r["frozen"]:
+                print("  冻结后不参与召回/启动注入/做梦合并，用 show 仍可查看；解冻立即恢复。")
+        return 0
+    # 按 id 取整条记忆（索引法注入后取正文的正路；支持唯一前缀）
+    if mem_cmd == "show":
+        import memory as _mem
+        r = _mem.fetch(args.id)
+        if not r.get("ok"):
+            print(f"[错误] {r.get('reason')}", file=sys.stderr)
+            return 1
+        m = r["memory"]
+        if args.json:
+            print(json.dumps(m, ensure_ascii=False, indent=2))
+            return 0
+        print(f"{m.get('id')}  [{m.get('layer')}] {m.get('kind')} "
+              f"★{_num(m.get('importance'), 0.5) * 5:.0f}")
+        if m.get("index"):
+            print(f"  索引：{m['index']}")
+        print(f"  {display_text(m)}")
+        if m.get("tags"):
+            print(f"  标签：{'、'.join(m['tags'])}")
+        return 0
+
+    # 六爻位体检（只读）：把六元特征映射到 64 格，用当位/得中/有应判结构
+    if mem_cmd == "shape-audit":
+        import shape_audit as _sa
+        rep = _sa.audit(limit=args.limit)
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+            return 0 if not rep.get("error") else 1
+        print(_sa.render(rep))
+        return 0
+
+    # 软删除台账：purge 删掉的东西还能捞回来
+    if mem_cmd == "trash-list":
+        rows = trash_list(50)
+        if not rows:
+            print("软删除台账是空的（purge 时才会往里留底）。")
+            return 0
+        print(f"{len(rows)} 条留底（最近优先）：")
+        for r in rows:
+            layer = r.get("deleted_layer") or "?"
+            print(f"- {r.get('id')} · {fmt_date(r.get('deleted_at'))} · [{layer}] "
+                  f"{display_text(r)[:70]}")
+        print("\n恢复：memory trash-restore <id>（回热层，可立即 recall）")
+        return 0
+    if mem_cmd == "trash-restore":
+        try:
+            r = trash_restore(args.id)
+        except (ValueError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已恢复：{r['id']} → {r['layer']} 层（台账里这条已移除）")
+        return 0
+    # #34 物理删除：双重确认（dust 冷静期 7 天 + --confirm <id前8位>）
+    if mem_cmd == "purge":
+        # v3.52：同样先打影响面（令牌已由 --confirm 提供，视为已确认）
+        safety.confirm_destructive(
+            "物理删除记忆",
+            [f"从 {HOME} 的归档层删除 {args.id} 的正文与索引",
+             "关联边会被切断，操作不可恢复",
+             "冷静期未满 7 天的归档会被拒绝（该判断在 memory.purge 内）"],
+            assume_yes=True,
+        )
+        try:
+            r = purge(args.id, args.confirm)
+        except (ValueError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已物理删除：{args.id}（原在 {r['layer']} 层，关联边已切断）")
+        print("  此操作不可恢复。")
+        return 0
+    # v3.02 #10：事实保质期复核——到期列出 / 用户确认后静音
+    if mem_cmd == "review-list":
+        due = due_for_review(50)
+        if not due:
+            print("没有到期待复核的记忆。")
+            return 0
+        print(f"{len(due)} 条到期待复核（最早优先）：")
+        for m in due:
+            print(f"- {m['id']} · {fmt_date(m.get('review_by'))} 到期 · "
+                  f"[{m.get('layer')}] {display_text(m)[:80]}")
+        print("用户确认仍有效：memory review-confirm <id>；已过时就重新 remember 覆盖。")
+        return 0
+    if mem_cmd == "review-confirm":
+        try:
+            m = mark_reviewed(args.id)
+        except (LookupError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"已确认复核：{m['id']}（下次到期前不再提醒「待复核」）")
+        print(f"  [{m.get('layer')}] {display_text(m)[:80]}")
+        return 0
+    # v3.02 #25：记忆哈希链完整性校验——只报告，不自动修复
+    if mem_cmd == "integrity":
+        import memory as _mem_mod
+        r = _mem_mod.verify_integrity()
+        if getattr(args, "json", False):
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+        elif r["ok"]:
+            print(f"完整性校验通过：{r['count']} 条记忆（热层+归档），哈希链完好。")
+        else:
+            print(f"完整性校验失败：第 {r['broken_pos']} 条（id={r['broken_at']}）处链断裂，"
+                  f"共扫描 {r['count']} 条。可能被手工改动或中间条目被增删；只报告不修复，"
+                  "请核对后从备份恢复或重建。", file=sys.stderr)
+        return 0 if r["ok"] else 1
+    print("用法：memory dust fold|unfold|revive <id> [--layer cortex|hippo] / "
+          "memory boost <id> / memory diagnose / memory fix-links / memory integrity",
+          file=sys.stderr)
+    return 1
+
+
+
+def _cmd_channel(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+    if not args.channel_cmd:
+        print("用法：channel remember|recall|user|owner …（channel --help 查看）", file=sys.stderr)
+        return 1
+
+    if args.channel_cmd == "remember":
+        text = " ".join(args.text).strip()
+        if not text:
+            print("记忆内容为空", file=sys.stderr)
+            return 1
+        rec, how = remember(text, args.kind, args.importance,
+                            [t for t in args.tags.split(",") if t], [],
+                            args.source, args.layer,
+                            channel=args.channel,
+                            group_id=args.group or None,
+                            user=args.user or None)
+        print(f"{'已合并' if how == 'merged' else '已写入'}：{rec['id']} ({rec['layer']}, 重要性 {rec['importance']})")
+        print(f"  通道 {args.channel} / 群 {args.group or '私聊'} / 用户 {args.user or '未指定'}")
+        print(f"  {rec['gist']}")
+        return 0
+
+    if args.channel_cmd == "recall":
+        query = " ".join(args.query)
+        target = (getattr(args, "target", "") or "").strip()
+        asker = (getattr(args, "asker", "") or "").strip()
+        try:
+            results = recall(query, args.k,
+                             channel=args.channel,
+                             group_id=args.group or None,
+                             user=args.user or None,
+                             target_user=target or None,
+                             asker=asker or None)
+        except PrivacyDenied as exc:
+            print(str(exc), file=sys.stderr)
+            return 4
+        record_retrieval(query, results, channel="channel_recall")
+        if args.json:
+            print(json.dumps([{"memory": m, "score": s, "parts": p}
+                              for m, s, p in results], ensure_ascii=False, indent=2))
+        else:
+            print(f"回忆「{query}」（{args.channel} 群 {args.group or '私聊'}）→ {len(results)} 条\n")
+            for m, s, parts in results:
+                _print_mem(m, s, parts)
+        return 0
+
+    if args.channel_cmd == "user":
+        # 隐私门控：带 --asker 即视为群内第三人查询场景。
+        # owner/admin 对隐私查询刻意不豁免（与 forget/dream 等系统级命令不同）——
+        # 主人可以管理记忆库，但不能替群友决定「关于我的记忆给谁看」。
+        asker = (getattr(args, "asker", "") or "").strip()
+        if asker and str(asker) != str(args.user).strip():
+            # v3.75 安全修复：原来 _consented(args.user) 不带 group —— 只要目标
+            # 在任何一个群 grant 过，就能读出他在所有群+私聊的聚合画像（跨群越权）。
+            # 现在按 --group 做作用域校验；无群上下文从严，只认 "*" 全域授权。
+            grant_group = (getattr(args, "group", "") or "").strip() or "*"
+            if not _consented(args.user, grant_group):
+                where = f"本群 {grant_group}" if getattr(args, "group", "") else "全域"
+                print(f"[隐私保护] 关于 {args.user} 的记忆需要 {args.user} 本人在{where}同意"
+                      f"或由其本人查询（对方可用 `lingshu 同意` 授权）。", file=sys.stderr)
+                return 4
+        # 跨群用户画像：user 标识匹配的所有记忆聚合（含归档），按时间倒序
+        # LS-003（v5.58）：第三人查询时，即使目标已对某个群授权（或全域 * 授权），
+        # 也绝不能越权读出目标在其他未授权群或私聊里的秘密记忆。
+        # 若本人查询（asker == user 或本机无 asker 查询），可查看本人全部跨群画像；
+        # 第三人查询：仅当目标在 grant_group 授权时，且只展示该群范围内的记忆！
+        # 目标在 G1 授权，不能让 G1 的第三人窥见其在 G2、G3 或私聊中的记录。
+        all_hits = [m for m in load_all() + load_archive()
+                    if str(m.get("user") or "") == str(args.user)]
+        if asker and str(asker) != str(args.user).strip():
+            req_group = (getattr(args, "group", "") or "").strip()
+            if req_group and req_group != "*":
+                hits = [m for m in all_hits if str(m.get("group_id") or "") == req_group]
+            else:
+                # 全域查询第三人：要求目标授予全域 '*' 授权；此时仍严格排除私聊记录（群聊环境不可外泄私聊）
+                hits = [m for m in all_hits if m.get("group_id") and str(m.get("group_id")) != "私聊"]
+        else:
+            hits = all_hits
+        hits.sort(key=lambda m: _num(m.get("created"), 0), reverse=True)
+        groups = sorted({str(m.get("group_id") or "私聊") for m in hits})
+        print(f"用户 {args.user}：共 {len(hits)} 条记忆，出现在 {len(groups)} 个群（{'、'.join(groups)}）")
+        if not hits:
+            return 0
+        print()
+        for m in hits[: max(1, args.k)]:
+            print(f"  [{fmt_time(m.get('created', 0))}] 群 {m.get('group_id') or '私聊'}"
+                  f" · {m.get('kind')} · {display_text(m)[:80]}")
+        if len(hits) > args.k:
+            print(f"  …（其余 {len(hits) - args.k} 条省略）")
+        return 0
+
+    if args.channel_cmd == "privacy":
+        # 只能操作「调用者自己」的授权。带 --user 即以该身份操作（宿主从消息事件
+        # 提取 sender 填进来）；纯本机查 status 可以不带（本机默认信任）。
+        u = (args.user or "").strip()
+        if args.action in ("grant", "revoke", "capture-on", "capture-off") and not u:
+            print(f"用法：channel privacy {args.action} --user <user>。"
+                  "授权只能由本人执行，不能替别人操作。", file=sys.stderr)
+            return 1
+        if args.action == "grant":
+            g = (getattr(args, "group", "") or "").strip()
+            rec = consent_grant(u, getattr(args, "channel", "") or "", g,
+                                getattr(args, "expires_days", 0) or 0)
+            scope = f"仅群 {g}" if g else "全部群/私聊（全域）"
+            exp = rec.get("expires")
+            when = f"，有效期至 ts={exp}" if exp else "，永久有效"
+            print(f"已授权对外分享关于 {u} 的记忆（范围：{scope}{when}，ts={rec['ts']}）。")
+            print("第三人现在可以在授权范围内查询关于你的记忆；用 `channel privacy revoke` 可随时撤回。")
+            return 0
+        if args.action == "revoke":
+            rec = consent_revoke(u)
+            if rec is None:
+                print(f"{u} 本来就没有授权记录。")
+            else:
+                print(f"已撤回 {u} 的授权（分享与自动写回一并撤回）：第三人再查关于你的记忆会被拒绝。")
+            return 0
+        if args.action in ("capture-on", "capture-off"):
+            on = args.action == "capture-on"
+            consent_capture_set(u, on)
+            if on:
+                print(f"已允许宿主自动记录 {u} 的发言（聊天原话将写入长期记忆，随时可用 capture-off 关闭）。")
+            else:
+                print(f"已禁止自动记录 {u} 的发言：已开启的自动写回不再写入你的消息。")
+            return 0
+        # status：带 --user 查自己的；纯本机不带 --user 则列出整张授权表
+        if u:
+            rec = load_consent().get(u) or {}
+            groups = rec.get("groups")
+            if rec.get("granted"):
+                scope = ("、".join(sorted(str(k) for k in groups))
+                         if isinstance(groups, dict) and groups else "全域")
+                share = f"已授权（范围：{scope}）"
+            else:
+                share = "未授权"
+            cap_st = "允许" if rec.get("capture") else "未允许（默认不记录）"
+            print(f"{u}：分享授权={share}；自动写回={cap_st}")
+        else:
+            data = load_consent()
+            granted = [k for k, v in data.items() if v.get("granted")]
+            capturing = [k for k, v in data.items() if v.get("capture")]
+            print(f"已授权对外分享记忆的用户：{'、'.join(granted) if granted else '（无）'}")
+            print(f"已允许自动写回的用户：{'、'.join(capturing) if capturing else '（无）'}")
+        return 0
+
+    if args.channel_cmd == "owner":
+        if args.action == "list":
+            cfg = load_config()
+            owners, admins = cfg.get("owners") or [], cfg.get("admins") or []
+            print(f"owners（主人）：{'、'.join(str(x) for x in owners) if owners else '（空）'}")
+            print(f"admins（管理员）：{'、'.join(str(x) for x in admins) if admins else '（空）'}")
+            return 0
+        if not args.user:
+            print(f"用法：channel owner {args.action} <user>，如 qq:10001", file=sys.stderr)
+            return 1
+        # 门控：owner 管理只能本机（无 --caller）执行，或由已有 owner 在通道上下文执行；
+        # admin 不行（防通道内自封 owner）。--caller 是调用者身份，位置参数 user 是操作目标。
+        _ou = (getattr(args, "caller", "") or "").strip()
+        _oc = (getattr(args, "caller_channel", "") or "").strip()
+        if _ou and not is_owner(_ou):
+            # owner 管理是 owner 专属（admin 也不行，防通道内自封 owner），
+            # 不能走 _require_privileged 的 owner/admin 等权口径。
+            print(f"[拒绝] owner 管理仅限本机或已有 owner 执行"
+                  f"（当前身份 {_oc}:{_ou} 不是 owner）。", file=sys.stderr)
+            return 3
+        u = args.user.strip()
+        with _locked(HOME / "config.json"):
+            cfg = load_config()
+            lst = [str(x) for x in (cfg.get("owners") or [])]
+            if args.action == "add":
+                if u not in lst:
+                    lst.append(u)
+                cfg["owners"] = lst
+                atomic_json(HOME / "config.json", cfg)
+                print(f"已加入 owner 白名单：{u}（当前：{'、'.join(lst)}）")
+            else:
+                if u in lst:
+                    lst.remove(u)
+                    cfg["owners"] = lst
+                    atomic_json(HOME / "config.json", cfg)
+                    print(f"已从 owner 白名单移除：{u}（当前：{'、'.join(lst) or '（空）'}）")
+                else:
+                    print(f"{u} 本来就不在 owner 白名单里。")
+        return 0
+
+
+
+def _cmd_mind(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+
+    # LS4（6.10.1）：心理学账本查询子命令
+    _act = getattr(args, "action", None) or ""
+    if _act == "debt":
+        import emotion as _emo
+        _st = _emo.emotion_debt_update()
+        print("情绪债等级: {}（连续负向 {} 天，均值 {}）".format(
+            _st.get("debt_level"), _st.get("days_negative"), _st.get("valence_avg")))
+        if _st.get("items"):
+            print("未填的欲: " + "、".join(_st["items"]))
+        _ln = _emo.emotion_debt_line()
+        print(("注入文案: " + _ln) if _ln else "当前没有欠债。")
+        return 0
+    if _act == "curiosity":
+        import persona as _p3
+        _s = _p3.curiosity_score()
+        _hr = _s["hit_rate"] if _s["hit_rate"] is not None else "—"
+        print("好奇心账本（近 14 天）：共 {} 次，已结算 {}，命中率 {}".format(
+            _s["total"], _s["settled"], _hr))
+        print("  有收获 {} / 白追 {} / 帮倒忙 {}".format(
+            _s["positive"], _s["zero"], _s["negative"]))
+        _br = _p3.curiosity_brake()
+        if int(_br.get("level") or 0):
+            import time as _t
+            _h = max(0, int((_br["until"] - _t.time()) / 3600))
+            print("  当前熔断 level={}（{}），{}h 后解除".format(
+                _br["level"], _br.get("why") or "", _h))
+        else:
+            print("  好奇心未熔断。")
+        return 0
+    if _act == "paralysis":
+        import persona as _p4
+        _topic = " ".join(getattr(args, "text", []) or []).strip()
+        _r = _p4.paralysis_check(_topic)
+        print(_r.get("line") or "近 24h 权衡 {} 次（未达 3 次阈值，正常）".format(_r["count"]))
+        return 0
+    if _act == "cxmark":
+        import persona as _p5
+        _ctx = " ".join(getattr(args, "text", []) or []).strip() or "（未记录上下文）"
+        _row = _p5.curiosity_mark(_ctx, "ask")
+        print("已记一次好奇：{}（结算：mind cxsettle {} <收益>）".format(_row["rid"], _row["rid"]))
+        return 0
+    if _act == "cxsettle":
+        import persona as _p6
+        _args = list(getattr(args, "text", []) or [])
+        if len(_args) < 2:
+            print("用法：mind cxsettle <rid> <收益整数>（>0 有收获 / 0 白追 / <0 添乱）",
+                  file=sys.stderr)
+            return 1
+        try:
+            _g = int(_args[1])
+        except ValueError:
+            print("收益要是整数", file=sys.stderr)
+            return 1
+        _r = _p6.curiosity_settle(_args[0], _g)
+        print("结算{}：{} = {}".format("成功" if _r["ok"] else "失败", _args[0], _g))
+        return 0
+    if _act == "cooldown":
+        import emotion as _em
+        _r = _em.hijack_cooldown()
+        print(_r.get("line") or "当前不在情绪冷却窗里。")
+        return 0
+    if _act == "compound":
+        import emotion as _em2
+        _c = _em2.compound_mood()
+        print("当前心情：" + (_c.get("compound") or "—"))
+        return 0
+    if _act == "quality":
+        import emotion as _em3
+        _q = _em3.desire_quality()
+        if _q.get("note"):
+            print(_q["note"])
+        else:
+            print("深度记忆 {} / 浅层 {}，占比 {}".format(
+                _q.get("deep", 0), _q.get("shallow", 0), _q.get("deep_ratio", "—")))
+        return 0
+    if _act == "overload":
+        import persona as _po
+        _o = _po.overload_check()
+        print(_o.get("line") or "当前 {} 件未收敛（未达阈值）".format(_o["count"]))
+        return 0
+    if _act == "gap":
+        import persona as _pg
+        _args = list(getattr(args, "text", []) or [])
+        if _args and _args[0] == "report":
+            _r = _pg.knowledge_gap_report()
+            print("有效缺口 {} / 盲区 {} / 共 {}".format(
+                _r["valid_gap"], _r["known_miss"], _r["total"]))
+            if _r.get("hint"):
+                print("  " + _r["hint"])
+            return 0
+        if not _args:
+            print("用法：mind gap <主题> [--known]  或  mind gap report", file=sys.stderr)
+            return 1
+        _known = "--known" in _args
+        _topic = " ".join(a for a in _args if not a.startswith("--"))
+        _pg.knowledge_gap_mark(_topic, known=_known)
+        print("已记录{}：{}".format("盲区" if _known else "有效缺口", _topic))
+        return 0
+    if _act == "intuition":
+        import persona as _pi
+        _args = list(getattr(args, "text", []) or [])
+        if len(_args) < 3:
+            print("用法：mind intuition <主题> <做过次数> <成功率0-1>", file=sys.stderr)
+            return 1
+        try:
+            _h = int(_args[1]); _sr = float(_args[2])
+        except ValueError:
+            print("次数要整数、成功率要小数（如 0.85）", file=sys.stderr)
+            return 1
+        _r = _pi.intuition_gate(_args[0], _h, _sr)
+        print(_r.get("line") or "未达直觉通道门槛（需 ≥5 次且成功率 ≥80%）。")
+        return 0
+    if _act == "brake":
+        import persona as _p7
+        _args = list(getattr(args, "text", []) or [])
+        if _args and _args[0] == "clear":
+            _p7.curiosity_brake_clear()
+            print("好奇心熔断已解除")
+            return 0
+        _lv = 1
+        try:
+            if _args:
+                _lv = max(1, min(2, int(_args[0])))
+        except ValueError:
+            pass
+        _st = _p7.curiosity_brake_set(_lv, 4.0, "命令行手动设置")
+        print("好奇心熔断已设为 level={}（4h 自动解除）".format(_st["level"]))
+        return 0
+    if args.action == "set":
+        dr = mind_set(args.curiosity, args.reason, why="手动设定")
+        print("已设定：" + " / ".join(
+            f"{'好奇心' if k == 'curiosity' else '理智'} {dr.get(k, '未成形')}" for k in DRIVE_KEYS))
+        return 0
+    if args.action == "tune":
+        if args.curiosity is None and args.reason is None:
+            print("用法：mind tune --curiosity +5 --reason -3 --why \"用户嫌我啰嗦\"", file=sys.stderr)
+            return 1
+        dr = mind_tune(args.curiosity or 0, args.reason or 0, why=args.why)
+        print("已按用户态度调整：" + " / ".join(
+            f"{'好奇心' if k == 'curiosity' else '理智'} {dr.get(k, '未成形')}" for k in DRIVE_KEYS))
+        print(f"  原因：{args.why}")
+        return 0
+    if args.action == "weigh":
+        if not args.topic:
+            print("用法：mind weigh \"这件事\" --benefit 7 --cost 3 --confidence 0.6", file=sys.stderr)
+            return 1
+        r = mind_weigh(args.topic, args.benefit, args.cost, args.confidence, args.urgency)
+        print(f"事项：{r['topic']}")
+        print(f"  好处 {r['benefit']:g} × 把握 {r['confidence']:.0%}，坏处/代价 {r['cost']:g}")
+        print(f"  净收益 {r['net']:+.1f}，收益代价比 {r['ratio']:.1f}")
+        cur = r["curiosity"] if r["curiosity"] is not None else "未成形"
+        rea = r["reason"] if r["reason"] is not None else "未成形"
+        print(f"  理智 {rea} / 好奇心 {cur} → 深度：{r['depth']}")
+        print(f"  结论：{r['verdict']}")
+        for line in r["reasoning"]:
+            print(f"  - {line}")
+        return 0
+    dr = mind_state()
+    if dr["formed"]:
+        print("好奇心 {} / 理智 {}".format(
+            dr["curiosity"] if dr["curiosity"] is not None else "未成形",
+            dr["reason"] if dr["reason"] is not None else "未成形"))
+    else:
+        print("好奇心和理智还没有数值——它们由用户的态度长出来，不是出厂设定。")
+    print("理智先算收益与代价，决定值不值得深想；好奇心只在值得时点火。")
+    print("  python scripts/brain.py mind weigh \"这件事\" --benefit 7 --cost 3")
+    print("  python scripts/brain.py mind tune --curiosity +5 --reason -3 --why \"用户嫌我啰嗦\"")
+    return 0
+
+
+
+def _cmd_check_context(args) -> int:
+    """从 _main 抽出的命令分支（LS3 巨石拆分 v6.19.1，行为与原地分支一致）。"""
+    # 交接笔记（借鉴 dsh-auto-memory 的 handoff note）：水位上来时，把"状态/目标/
+    # 死路及原因/下一步"四段写成结构化笔记存进 notes（kind=log），下个会话 startup
+    # 就能注入——比把压缩前的原始上下文硬塞给下一轮省得多、也更有用。
+    if getattr(args, "handoff", False):
+        import growth
+        sections = {}
+        # 非交互优先：--section "键=值"（可多次），避免宿主环境 input() EOF 拿不到内容
+        spec_sections = getattr(args, "section", None) or []
+        for item in spec_sections:
+            s = str(item).strip()
+            if not s:
+                continue
+            key, sep, val = s.partition("=")
+            if not sep:
+                print(f"[错误] --section 需为 \"键=值\" 形式（键：状态/目标/死路及原因/下一步），收到：{item}",
+                      file=sys.stderr)
+                return 1
+            if val:
+                sections[key.strip()] = val.strip()
+        if not sections:
+            print("交接笔记 · 逐段输入（直接回车跳过该段；四段填完自动落盘）")
+            for key, tip in (("状态", "现在做到哪了"),
+                             ("目标", "这轮在干什么、要交付什么"),
+                             ("死路及原因", "试过什么不行、为什么不行（最有价值的一段）"),
+                             ("下一步", "下个会话第一件事做什么")):
+                try:
+                    val = input(f"  {key}（{tip}）：").strip()
+                except (EOFError, KeyboardInterrupt):
+                    val = ""
+                if val:
+                    sections[key] = val
+        if not sections:
+            print("（没输入任何内容，未写交接笔记）")
+            return 0
+        body = "\n".join(f"【{k}】{v}" for k, v in sections.items())
+        rec, _ = growth.write_note("log", "交接笔记 · " + time.strftime("%m-%d %H:%M"), body,
+                                   tags=["交接", "handoff"])
+        print(f"交接笔记已落盘：{rec.get('id', '')}（notes 里 kind=log）")
+        # ★ 同时落 handoffs/（v5.32 打通）：startup 注入读的是 dream.latest_handoff()，
+        #   只写 notes 的话这份手工交接**永远进不了注入**——AI 在水位高时辛苦写的
+        #   「状态/死路/下一步」下个会话看不到，而注入的是 dream 那套自动摘要（可能过时）。
+        try:
+            import dream as _dm
+            _pts = [v for k, v in sections.items() if k in ("目标", "死路及原因")]
+            _dm.save_handoff({
+                "at": _dm.now_ts(),
+                "mode": "manual",
+                "replayed": 0,
+                "状态": sections.get("状态") or f"手工交接（{len(sections)} 段）",
+                "要点": _pts[:6],
+                "未决": [sections["下一步"]] if sections.get("下一步") else [],
+                "下一步": sections.get("下一步") or "先读 notes 里这条交接笔记，再从「状态」继续",
+            })
+            print("          同时写入 handoffs/：下次 startup 的注入包里会带出这份交接。")
+        except Exception as _e:  # noqa: BLE001
+            print(f"[警告] 写 handoffs/ 失败（notes 已存，不影响）：{_e}", file=sys.stderr)
+        return 0
+    cfg = load_config()
+    # v3.86：--used 缺省时按优先级取真实水位——
+    #   1) DSH tokenMeter 采集的 .context-pressure.json（准确、每轮更新）；
+    #   2) 最近一次 check-context 手工记下的 last_session_pct；
+    #   3) 都没有才报错要求显式给 --used（不再瞎猜）。
+    _tp = memory.token_context_pressure()
+    if args.used is not None:
+        used = float(args.used)
+    elif _tp:
+        used = _tp["pct"]
+        print(f"[水位] 来源：DSH tokenMeter（{_tp['pressure_tokens']}/{_tp['context_window']} tokens）")
+    elif _cfg_num(cfg, "last_session_pct", -1) >= 0:
+        used = _cfg_num(cfg, "last_session_pct")
+        print("[水位] 来源：最近一次手工 check-context（DSH tokenMeter 未采集到）")
+    else:
+        print("[错误] 拿不到上下文水位：请先让 DSH 跑一轮（tokenMeter 会采集），"
+              "或显式传 --used <百分比>", file=sys.stderr)
+        return 1
+    # 记下本次水位：status --json / startup 水位提醒块的"最近一次 session 结束水位"
+    if not READONLY:
+        try:
+            with _locked(HOME / "config.json"):
+                cfg = load_config()
+                cfg["last_session_pct"] = round(used, 1)
+                cfg["last_session_pct_at"] = now_ts()   # v3.23：给 status 判 stale 用
+                atomic_json(HOME / "config.json", cfg)
+        except Exception as _e:
+            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            pass
+    review = _cfg_num(cfg, "review_threshold", 0.60) * 100
+    dream_pct = _cfg_num(cfg, "dream_threshold", 0.75) * 100
+    escape = _cfg_num(cfg, "escape_threshold", 0.90) * 100
+    # v3.57 硬档（与 core.PRESSURE_DEFAULTS / 插件 pressureThresholds 同一口径）
+    th = pressure_thresholds(cfg)
+    hard_pct, force_pct = th["hard_at"], th["force_at"]
+
+    print(f"上下文 {used:.0f}%（清点 {review:.0f}% / 做梦 {dream_pct:.0f}% / 封存 {escape:.0f}%"
+          f" / 硬线 {hard_pct:.0f}% / 自救 {force_pct:.0f}%）")
+
+    # 水位落盘：注入侧据此降档（budget×0.7 / ×0.45 + 省略可选块）
+    write_pressure(used, "check-context")
+
+    if args.unsaved and args.unsaved > 0:
+        print(f"  还有约 {args.unsaved:.0f} 字没落盘——滚出窗口就找不回来了，先补记/封存。")
+
+    if used >= force_pct:
+        print(f"  [自救] 已过 {force_pct:.0f}% 强制线：现在只做下面三件事之一，不要再开新话题。")
+        print("    1) python scripts/brain.py auto-archive          # 无破坏性：给可转正的记忆打标记")
+        print("    2) python scripts/brain.py memory diagnose       # 只报告，不修复")
+        print("    3) 让用户确认后封存：python scripts/brain.py capture \"<原文>\" --tag 逃生 --kind episode")
+        print("  （注入已自动降到 minimal 档：省略技能库/人格自检等可选块，预算缩到 45%）")
+    elif used >= hard_pct:
+        print(f"  [硬线] 已过 {hard_pct:.0f}%：先压缩再继续，否则后面的内容很可能被截断。")
+        print("    python scripts/brain.py dream --auto            # 机器自愈：重放→启发式合并→沉淀")
+        print("    python scripts/brain.py auto-archive             # 顺手把可转正的记忆打归档标记")
+    elif used >= escape:
+        print("  [封存] 快满了，先原样保存再说压缩：")
+        print("    python scripts/brain.py capture \"<把这一段上下文粘进来>\" --tag 逃生 --kind episode")
+        print("  （capture 原文落盘 + 归档，100% 不丢；做完再考虑做梦压缩）")
+    elif used >= dream_pct:
+        print("  [做梦] 该压缩了：")
+        print("    1) python scripts/brain.py dream --auto            # 机器自愈：重放→启发式合并→沉淀")
+        print("    2) 或人工三步：dream --trigger context → 填 apply.json → dream --apply apply.json")
+    elif used >= review:
+        print("  [清点] 先补记，别急着压缩——清点本轮哪些该记没记：")
+        print("    · 约定 / 稳定偏好 / 身份事实   → remember --kind preference|fact --importance 8")
+        print("    · 情绪高点 / 关系推进           → remember --kind emotion --importance 6")
+        print("    · 你自己想明白的道理           → remember --kind insight --importance 7")
+        print("    · 一次性过程细节，怕丢          → capture \"<原样粘贴>\" --tag 会话")
+    else:
+        print("  还早。但即记即存：约定、情绪高点、里程碑当时就 remember，不攒到做梦。")
+    return 0
+
+# ---- 聊天平台通道子命令 ----
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     argv = _override_home(argv)          # 支持 --home 全局换数据目录
@@ -4476,771 +6628,11 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "persona":
-        if args.action == "sync":
-            p = compile_persona()
-            print("人格档案已整理（保留原有设定）。")
-            print(persona_brief(p))
-            return 0
-        if args.action == "self-model":
-            import persona as _persona
-            if args.add:
-                # --add 是选项，内容落在第一个位置参数 pair 上（tail 是给 suggest 的）
-                text = ((args.tail or args.pair) or "").strip()
-                if not text:
-                    print("用法：persona self-model --add limitation \"内容\"", file=sys.stderr)
-                    return 1
-                if args.pair and args.tail:
-                    print("内容只要一段：persona self-model --add limitation \"内容\"", file=sys.stderr)
-                    return 1
-                r = _persona.self_model_add(args.add, text)
-                if r.get("ok"):
-                    print(f"已记入「{r['bucket']}」（现存 {r['count']} 条）：{r['text']}")
-                else:
-                    print(f"没记成：{r.get('error')}", file=sys.stderr)
-                    return 1
-                return 0
-            sm = _persona.self_model_get()
-            for label, key in (("擅长", "strengths"), ("短板", "limitations"), ("还没弄清", "uncertainties")):
-                items = sm.get(key) or []
-                print(f"{label}：" + ("；".join(items) if items else "（还没有）"))
-            ab = sm.get("autobiography") or []
-            print("自传片段（最近 5 条）：")
-            if ab:
-                for e in ab[:5]:
-                    ts = int(e.get("ts") or 0)
-                    print(f"  - [{fmt_time(ts) if ts else '未知时间'}] {e.get('text', '')}")
-            else:
-                print("  （还没有。做梦遇到成形时刻后会自动沉淀）")
-            return 0
-        if args.action == "path":
-            print(HOME / "persona.json")
-            return 0
-        if args.action == "set":
-            if not args.pair or "=" not in args.pair:
-                print("用法：persona set traits.幽默=70", file=sys.stderr)
-                return 1
-            key, val = args.pair.split("=", 1)
-            try:
-                p = set_persona_field(key.strip(), val.strip())
-            except PermissionError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已设置 {key}，已写入演化历史。")
-            print(persona_brief(p))
-            return 0
-        if args.action in ("lock", "unlock"):
-            item = (args.pair or "").strip()
-            if not item:
-                print("用法：persona lock 名字", file=sys.stderr)
-                return 1
-            with _locked(HOME / "persona.json"):
-                p = load_persona()
-                locks = p.setdefault("locked", [])
-                if args.action == "lock" and item not in locks:
-                    locks.append(item)
-                if args.action == "unlock" and item in locks:
-                    locks.remove(item)
-                p.setdefault("history", []).append({
-                    "ts": now_ts(), "field": "locked",
-                    "from": None, "to": item, "why": "用户要求" if args.action == "lock" else "解除锁定",
-                })
-                save_persona(p)
-            print(f"{'已锁定' if args.action == 'lock' else '已解锁'}：{item}")
-            return 0
-        if args.action == "history":
-            h = persona_history(getattr(args, "limit", 30) or 30)
-            if args.json:
-                print(json.dumps(h, ensure_ascii=False, indent=2))
-            elif not h:
-                print("还没有人格改动历史。")
-            else:
-                print(f"人格改动历史（最新在前，共 {len(h)} 条）：")
-                print("  序号 = 从 1 起往前数；想撤销哪条就 persona rollback <序号>")
-                for i, e in enumerate(h, 1):
-                    print(f"  {i}. {fmt_time(e.get('ts', 0))}  {e.get('field')}  "
-                          f"{e.get('from') if e.get('from') is not None else '∅'} → "
-                          f"{e.get('to') if e.get('to') is not None else '∅'}"
-                          f"（{e.get('why', '')}）")
-            return 0
-        if args.action == "rollback":
-            idx = None
-            if args.pair:
-                try:
-                    idx = int(args.pair.strip())
-                except ValueError:
-                    print("序号得是数字：persona rollback <序号>", file=sys.stderr)
-                    return 1
-            try:
-                r = persona_rollback(idx)
-            except (ValueError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已回滚 {r['field']}：{r['from'] if r['from'] is not None else '∅'} → "
-                  f"{r['to'] if r['to'] is not None else '∅'}（原来是「{r['why']}」）")
-            if r.get("overwrote_later"):
-                print("  注意：这个字段之后又被改过，本次回滚已把后来的改动一并覆盖。")
-            print(persona_brief(load_persona()))
-            return 0
-        if args.action == "snapshot":
-            r = persona_snapshot(args.label)
-            print(f"已给当前人格拍快照：{r['label']}（{fmt_time(r['ts'])}）")
-            print(f"  文件：{r['path']}")
-            print("以后人格跑偏，用 persona snapshots 找回来、persona restore <名字> 还原。")
-            return 0
-        if args.action == "snapshots":
-            rows = persona_snapshots(getattr(args, "limit", 30) or 30)
-            if not rows:
-                print("还没有人格快照。先拍一张：persona snapshot --label \"调参前基准\"")
-                return 0
-            print(f"人格快照（最新在前，共 {len(rows)} 张）：")
-            for i, r in enumerate(rows, 1):
-                print(f"  {i}. {fmt_time(r['ts'])}  {r['label']}  [{r['name']}]")
-            print("还原：persona restore <名字>")
-            return 0
-        if args.action == "auto-snapshots":
-            # 自动快照（persona_snapshots.jsonl，P0-3a 体系）：每次改人格前自动落一份，
-            # 与 persona snapshot（手动命名快照）并存。列表 + 按 version 回滚。
-            rows = list_persona_snapshots(getattr(args, "limit", 50) or 50)
-            if not rows:
-                print("还没有自动快照。任何一次人格修改（面板/CLI/做梦）都会自动拍一张。")
-                return 0
-            print(f"自动快照（最新在前，共 {len(rows)} 张，存 persona_snapshots.jsonl）：")
-            for r in rows:
-                print(f"  v{r['version']}  {fmt_time(r['ts'])}  [{r['action']}]"
-                      f"  {r.get('why') or r.get('source') or ''}")
-            print("回滚：persona auto-rollback <版本号>")
-            return 0
-        if args.action == "auto-rollback":
-            try:
-                ver = int(args.pair or 0)
-            except ValueError:
-                print("用法：persona auto-rollback <版本号>（用 persona auto-snapshots 看版本）", file=sys.stderr)
-                return 1
-            p = rollback_persona_snapshot(ver)
-            if p is None:
-                print(f"没找到版本 v{ver} 的快照，或当前只读。", file=sys.stderr)
-                return 1
-            print(f"已按自动快照 v{ver} 回滚人格（回滚前的状态也已另存快照）。")
-            print(persona_brief(load_persona()))
-            return 0
-        if args.action == "restore":
-            if not args.pair:
-                print("用法：persona restore <快照名字>（用 persona snapshots 看名字）", file=sys.stderr)
-                return 1
-            try:
-                r = persona_restore(args.pair)
-            except ValueError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已从快照恢复人格：{r['label']}（{fmt_time(r['ts'])}）")
-            print(persona_brief(load_persona()))
-            return 0
-        if args.action == "check":
-            import persona as _persona
-            r = _persona.persona_check()
-            if args.json:
-                print(json.dumps(r, ensure_ascii=False, indent=2))
-            else:
-                for item in r["fails"]:
-                    print(f"  [FAIL] {item}")
-                for item in r["warns"]:
-                    print(f"  [WARN] {item}")
-                for item in r["info"]:
-                    print(f"  [INFO] {item}")
-                if not (r["fails"] or r["warns"] or r["info"]):
-                    print("  一切正常。")
-                verdict = "FAIL" if r["fails"] else ("WARN" if r["warns"] else "PASS")
-                print(f"persona check：{verdict}（FAIL {len(r['fails'])} / WARN {len(r['warns'])}）")
-            return 1 if r["fails"] else 0
-        if args.action == "drift":
-            d = persona_drift(getattr(args, "days", 7) or 7)
-            if args.json:
-                print(json.dumps(d, ensure_ascii=False, indent=2))
-                return 0
-            if not d["baseline"]:
-                print("还没有快照做基准。先拍一张：persona snapshot --label \"基准\"")
-            else:
-                print(f"对比基准快照：{d['baseline']}（{fmt_time(d['baseline_ts'])}）")
-            if not d["changes"] and not d["ai_changes"]:
-                print("没有检测到人格漂移。")
-            print(f"稳定度分：{d.get('stability', 100)}/100（100=纹丝未动；AI 改动与稳定特征变化都会扣分）")
-            if not d["changes"] and not d["ai_changes"]:
-                return 0
-            if d["changes"]:
-                print(f"结构变化 {len(d['changes'])} 处：")
-                for c in d["changes"]:
-                    print(f"  · {c['section']}.{c['key']}：{c['from']} → {c['to']}")
-            if d["ai_changes"]:
-                print(f"最近 {getattr(args, 'days', 7) or 7} 天 AI 改人格 {len(d['ai_changes'])} 次：")
-                for h in d["ai_changes"]:
-                    src = f"（来源 {h['source']}）" if h.get("source") else ""
-                    print(f"  · {fmt_time(h['ts'])}  {h['field']}：{h['from']} → {h['to']}"
-                          f"（{h['why']}{src}）")
-            if d["alert"]:
-                print(" ⚠ 漂移偏大：确认这些变化是不是你想要的；不是就 persona rollback 或 persona restore 快照。")
-            return 0
-        if args.action == "suggest":
-            # 画像候选：list / adopt <序号> / discard <序号>
-            sub_action = (args.pair or "list").strip().lower()
-            import persona as _persona
-            if sub_action == "list":
-                rows = _persona.persona_suggest_list()
-                if args.json:
-                    print(json.dumps(rows, ensure_ascii=False, indent=2))
-                    return 0
-                if not rows:
-                    print("没有待确认的画像候选。手动归纳一轮：persona suggest scan")
-                    return 0
-                print(f"待确认画像候选 {len(rows)} 条（采纳：persona suggest adopt <序号>；忽略：discard <序号>）：")
-                for i, r in enumerate(rows, 1):
-                    src = "、".join(r.get("source_ids") or []) or "无来源"
-                    print(f"  {i}. [{r.get('field')}] {r.get('text', '')}"
-                          f"（来自 {src}）")
-                return 0
-            if sub_action in ("scan",):
-                added = _persona.persona_suggest_scan(getattr(args, "days", 3) or 3)
-                print(f"本轮归纳出 {len(added)} 条新候选（已带证据链，进待确认池）。"
-                      "用 persona suggest list 查看。")
-                return 0
-            if sub_action in ("adopt", "discard"):
-                idx = getattr(args, "index", None) or getattr(args, "tail", None) or 0
-                try:
-                    idx = int(idx)
-                except (TypeError, ValueError):
-                    idx = 0
-                if not idx:
-                    print("用法：persona suggest adopt <序号> / persona suggest discard <序号>（先 list 看序号）",
-                          file=sys.stderr)
-                    return 1
-                try:
-                    r = (_persona.persona_suggest_adopt(idx) if sub_action == "adopt"
-                         else _persona.persona_suggest_discard(idx))
-                except (ValueError, PermissionError) as exc:
-                    print(str(exc), file=sys.stderr)
-                    return 1
-                print(f"已{'采纳' if sub_action == 'adopt' else '忽略'}：[{r.get('field')}] {r.get('text', '')}"
-                      + ("（已写进人格，带来源证据）" if sub_action == "adopt" else "（不写人格，留痕可追溯）"))
-                return 0
-            print("用法：persona suggest [list|scan|adopt <序号>|discard <序号>]", file=sys.stderr)
-            return 1
-        if args.action == "audit":
-            import persona as _persona
-            r = _persona.persona_audit(getattr(args, "days", 30) or 30)
-            if args.json:
-                print(json.dumps(r, ensure_ascii=False, indent=2))
-                return 0
-            print(f"人格变更审计链（最近 {r['days']} 天，共 {r['total']} 条）：")
-            for h in r["timeline"][:30]:
-                ev = "、".join(str(x) for x in (h.get("evidence") or [])[:3]) or "无证据记录"
-                print(f"  · {fmt_time(h.get('ts'))} [{h.get('source') or '?'}] {h.get('field')}: "
-                      f"{h.get('from')} → {h.get('to')}  触发：{h.get('why') or '-'}  证据：{ev}")
-            if not r["timeline"]:
-                print("  该时段内没有人格变更。")
-            return 0
-        if args.action == "viewed":
-            import memory as _memory
-            _memory.mark_persona_changes_viewed()
-            print("人格变动提示已标记为已读（概览「人格有变动」卡关闭）。")
-            return 0
-        if args.action == "interview":
-            # P3-16 首次体验：--quick 走"最小画像"直达路径。
-            # 原来初识要两条命令（interview → self）+ 一串可选问题，新用户容易卡在半路，
-            # 而 onboarding.completed=false 时注入包会一直催"初识还没完成"。
-            # quick 只收名字 + 最多 3 个 traits，其余全部跳过，一条命令标完成。
-            if getattr(args, "quick", False):
-                _traits = (args.traits or "").strip()
-                _pairs = [x for x in re.split(r"[、,，;；]+", _traits) if x.strip()]
-                if len(_pairs) > 3:
-                    print(f"[提示] --quick 只取前 3 个 traits（收到 {len(_pairs)} 个，其余请稍后 "
-                          f"`persona set traits.xxx=70` 补）", file=sys.stderr)
-                    _traits = "、".join(_pairs[:3])
-                _name = (args.name or "").strip()
-                if not _name:
-                    # 不逼用户起名：先给一个可改的占位名，注入不再被"未完成"卡住
-                    _name = "灵枢"
-                    print(f"[提示] 没给名字，先用占位名「{_name}」；想改："
-                          f"`python scripts/brain.py persona set identity.名字=<你的名字>`")
-                persona_interview(_name, _traits, "", "", args.callme, "", False)
-                p = persona_self_author("", "", "", "", "", "", "", "", "", "")
-                st = onboarding_state()
-                print("初识完成（最小画像）：")
-                print(f"  名字：{_name}")
-                print(f"  性格：{_traits or '（未填，之后可用 persona set traits.xxx=70 补）'}")
-                print(f"  阶段：{st.get('stage')}（completed={st.get('completed')}）")
-                print("\n其余都可跳过，想补再补：")
-                print("  说话方式  python scripts/brain.py persona set style=简洁")
-                print("  喜好讨厌  python scripts/brain.py persona self --likes \"...\" --dislikes \"...\"")
-                print("  称呼      python scripts/brain.py persona set identity.称呼你=小明")
-                return 0
-            p = persona_interview(args.name, args.traits, args.style, args.values,
-                                  args.callme, args.self_name, args.unsure)
-            if args.unsure or not (args.name or "").strip():
-                print("已记下：用户不知道自己想要什么名字/性格，这部分由你自己决定。")
-            else:
-                print("已记下用户给你的名字与性格。")
-            print(persona_brief(p))
-            print("\n现在轮到你自己：名字/性格没定的自己定，再写喜欢、讨厌、想养成的习惯。")
-            print('  python scripts/brain.py persona self --name "..." --traits "..." --likes "..." --dislikes "..." --habits "..."')
-            return 0
-        if args.action == "self":
-            p = persona_self_author(args.name, args.traits, args.likes, args.dislikes,
-                                    args.habits, args.insights, args.style, args.values,
-                                    args.callme, args.self_name)
-            print("初识完成：名字、性格与喜好都是你自己定下的，已进入演化历史。")
-            print(persona_brief(p))
-            return 0
-        if args.action == "onboarding":
-            st = onboarding_state()
-            if args.json:
-                print(json.dumps(st, ensure_ascii=False, indent=2))
-            else:
-                stage = st["stage"]
-                print(f"初识阶段：{stage}")
-                if stage == "done":
-                    print(f"已完成。名字：{st['name'] or '（未命名）'}")
-                elif stage == "awaiting_self":
-                    print("用户已回答（或说了不知道）。下一步：名字/性格没定的自己定，再写喜欢/讨厌/习惯。")
-                else:
-                    print("还没问用户。要问两件事：希望你叫什么名字？性格是什么样的？用户不知道就自己定。")
-            return 0
-        p = load_persona()
-        if args.json:
-            print(json.dumps(p, ensure_ascii=False, indent=2))
-        else:
-            print(persona_brief(p))
-            print(f"\n人格档案：{HOME / 'persona.json'}")
-        return 0
-
+        return _cmd_persona(args)
     if args.cmd == "mind":
-
-        # LS4（6.10.1）：心理学账本查询子命令
-        _act = getattr(args, "action", None) or ""
-        if _act == "debt":
-            import emotion as _emo
-            _st = _emo.emotion_debt_update()
-            print("情绪债等级: {}（连续负向 {} 天，均值 {}）".format(
-                _st.get("debt_level"), _st.get("days_negative"), _st.get("valence_avg")))
-            if _st.get("items"):
-                print("未填的欲: " + "、".join(_st["items"]))
-            _ln = _emo.emotion_debt_line()
-            print(("注入文案: " + _ln) if _ln else "当前没有欠债。")
-            return 0
-        if _act == "curiosity":
-            import persona as _p3
-            _s = _p3.curiosity_score()
-            _hr = _s["hit_rate"] if _s["hit_rate"] is not None else "—"
-            print("好奇心账本（近 14 天）：共 {} 次，已结算 {}，命中率 {}".format(
-                _s["total"], _s["settled"], _hr))
-            print("  有收获 {} / 白追 {} / 帮倒忙 {}".format(
-                _s["positive"], _s["zero"], _s["negative"]))
-            _br = _p3.curiosity_brake()
-            if int(_br.get("level") or 0):
-                import time as _t
-                _h = max(0, int((_br["until"] - _t.time()) / 3600))
-                print("  当前熔断 level={}（{}），{}h 后解除".format(
-                    _br["level"], _br.get("why") or "", _h))
-            else:
-                print("  好奇心未熔断。")
-            return 0
-        if _act == "paralysis":
-            import persona as _p4
-            _topic = " ".join(getattr(args, "text", []) or []).strip()
-            _r = _p4.paralysis_check(_topic)
-            print(_r.get("line") or "近 24h 权衡 {} 次（未达 3 次阈值，正常）".format(_r["count"]))
-            return 0
-        if _act == "cxmark":
-            import persona as _p5
-            _ctx = " ".join(getattr(args, "text", []) or []).strip() or "（未记录上下文）"
-            _row = _p5.curiosity_mark(_ctx, "ask")
-            print("已记一次好奇：{}（结算：mind cxsettle {} <收益>）".format(_row["rid"], _row["rid"]))
-            return 0
-        if _act == "cxsettle":
-            import persona as _p6
-            _args = list(getattr(args, "text", []) or [])
-            if len(_args) < 2:
-                print("用法：mind cxsettle <rid> <收益整数>（>0 有收获 / 0 白追 / <0 添乱）",
-                      file=sys.stderr)
-                return 1
-            try:
-                _g = int(_args[1])
-            except ValueError:
-                print("收益要是整数", file=sys.stderr)
-                return 1
-            _r = _p6.curiosity_settle(_args[0], _g)
-            print("结算{}：{} = {}".format("成功" if _r["ok"] else "失败", _args[0], _g))
-            return 0
-        if _act == "cooldown":
-            import emotion as _em
-            _r = _em.hijack_cooldown()
-            print(_r.get("line") or "当前不在情绪冷却窗里。")
-            return 0
-        if _act == "compound":
-            import emotion as _em2
-            _c = _em2.compound_mood()
-            print("当前心情：" + (_c.get("compound") or "—"))
-            return 0
-        if _act == "quality":
-            import emotion as _em3
-            _q = _em3.desire_quality()
-            if _q.get("note"):
-                print(_q["note"])
-            else:
-                print("深度记忆 {} / 浅层 {}，占比 {}".format(
-                    _q.get("deep", 0), _q.get("shallow", 0), _q.get("deep_ratio", "—")))
-            return 0
-        if _act == "overload":
-            import persona as _po
-            _o = _po.overload_check()
-            print(_o.get("line") or "当前 {} 件未收敛（未达阈值）".format(_o["count"]))
-            return 0
-        if _act == "gap":
-            import persona as _pg
-            _args = list(getattr(args, "text", []) or [])
-            if _args and _args[0] == "report":
-                _r = _pg.knowledge_gap_report()
-                print("有效缺口 {} / 盲区 {} / 共 {}".format(
-                    _r["valid_gap"], _r["known_miss"], _r["total"]))
-                if _r.get("hint"):
-                    print("  " + _r["hint"])
-                return 0
-            if not _args:
-                print("用法：mind gap <主题> [--known]  或  mind gap report", file=sys.stderr)
-                return 1
-            _known = "--known" in _args
-            _topic = " ".join(a for a in _args if not a.startswith("--"))
-            _pg.knowledge_gap_mark(_topic, known=_known)
-            print("已记录{}：{}".format("盲区" if _known else "有效缺口", _topic))
-            return 0
-        if _act == "intuition":
-            import persona as _pi
-            _args = list(getattr(args, "text", []) or [])
-            if len(_args) < 3:
-                print("用法：mind intuition <主题> <做过次数> <成功率0-1>", file=sys.stderr)
-                return 1
-            try:
-                _h = int(_args[1]); _sr = float(_args[2])
-            except ValueError:
-                print("次数要整数、成功率要小数（如 0.85）", file=sys.stderr)
-                return 1
-            _r = _pi.intuition_gate(_args[0], _h, _sr)
-            print(_r.get("line") or "未达直觉通道门槛（需 ≥5 次且成功率 ≥80%）。")
-            return 0
-        if _act == "brake":
-            import persona as _p7
-            _args = list(getattr(args, "text", []) or [])
-            if _args and _args[0] == "clear":
-                _p7.curiosity_brake_clear()
-                print("好奇心熔断已解除")
-                return 0
-            _lv = 1
-            try:
-                if _args:
-                    _lv = max(1, min(2, int(_args[0])))
-            except ValueError:
-                pass
-            _st = _p7.curiosity_brake_set(_lv, 4.0, "命令行手动设置")
-            print("好奇心熔断已设为 level={}（4h 自动解除）".format(_st["level"]))
-            return 0
-        if args.action == "set":
-            dr = mind_set(args.curiosity, args.reason, why="手动设定")
-            print("已设定：" + " / ".join(
-                f"{'好奇心' if k == 'curiosity' else '理智'} {dr.get(k, '未成形')}" for k in DRIVE_KEYS))
-            return 0
-        if args.action == "tune":
-            if args.curiosity is None and args.reason is None:
-                print("用法：mind tune --curiosity +5 --reason -3 --why \"用户嫌我啰嗦\"", file=sys.stderr)
-                return 1
-            dr = mind_tune(args.curiosity or 0, args.reason or 0, why=args.why)
-            print("已按用户态度调整：" + " / ".join(
-                f"{'好奇心' if k == 'curiosity' else '理智'} {dr.get(k, '未成形')}" for k in DRIVE_KEYS))
-            print(f"  原因：{args.why}")
-            return 0
-        if args.action == "weigh":
-            if not args.topic:
-                print("用法：mind weigh \"这件事\" --benefit 7 --cost 3 --confidence 0.6", file=sys.stderr)
-                return 1
-            r = mind_weigh(args.topic, args.benefit, args.cost, args.confidence, args.urgency)
-            print(f"事项：{r['topic']}")
-            print(f"  好处 {r['benefit']:g} × 把握 {r['confidence']:.0%}，坏处/代价 {r['cost']:g}")
-            print(f"  净收益 {r['net']:+.1f}，收益代价比 {r['ratio']:.1f}")
-            cur = r["curiosity"] if r["curiosity"] is not None else "未成形"
-            rea = r["reason"] if r["reason"] is not None else "未成形"
-            print(f"  理智 {rea} / 好奇心 {cur} → 深度：{r['depth']}")
-            print(f"  结论：{r['verdict']}")
-            for line in r["reasoning"]:
-                print(f"  - {line}")
-            return 0
-        dr = mind_state()
-        if dr["formed"]:
-            print("好奇心 {} / 理智 {}".format(
-                dr["curiosity"] if dr["curiosity"] is not None else "未成形",
-                dr["reason"] if dr["reason"] is not None else "未成形"))
-        else:
-            print("好奇心和理智还没有数值——它们由用户的态度长出来，不是出厂设定。")
-        print("理智先算收益与代价，决定值不值得深想；好奇心只在值得时点火。")
-        print("  python scripts/brain.py mind weigh \"这件事\" --benefit 7 --cost 3")
-        print("  python scripts/brain.py mind tune --curiosity +5 --reason -3 --why \"用户嫌我啰嗦\"")
-        return 0
-
+        return _cmd_mind(args)
     if args.cmd == "emotion":
-        if args.action == "evaluate":
-            if not args.emotion:
-                print("用法：emotion evaluate \"用户骂我了\" --polarity auto --intensity 0.8", file=sys.stderr)
-                return 1
-            r = emotion_evaluate(args.emotion, args.polarity,
-                                 args.intensity if args.intensity is not None else 0.6,
-                                 why=args.why, about=args.about)
-            ra = r["rationality"]
-            print(f"事件：{r['event']}")
-            print(f"评价：{r['polarity']} · 分量 {r['importance']:.0%} → 情绪「{r['emotion']}」"
-                  f"（{r['record']['intensity']:.0%}）")
-            print(f"理智：{ra['base']} → {ra['effective']}（被情绪压住 {ra['suppress']}% · {r['suppressed_state']}）")
-            if r["decision"] == "user":
-                print(f"【重大】{r['advice'] or '这件事的分量够重：取舍留给用户决定，我只如实表达感受。'}")
-            else:
-                print("（分量尚轻，我可以自己把握语气与分寸。）")
-            if r["record"].get("suppressed_by"):
-                print(f"（这条情绪被情感设置抑制过：{r['record']['suppressed_by']}）")
-            return 0
-        if args.action == "mirror":
-            if not args.emotion:
-                print("用法：emotion mirror \"用户很难过\" [--intensity 0.6]", file=sys.stderr)
-                return 1
-            r = emotion_mirror(args.emotion,
-                               args.intensity if args.intensity is not None else 0.5)
-            print(r["note"])
-            if r.get("mirrored"):
-                print(f"  记进情绪流：{r['mirrored']['emotion']}（{r['mirrored']['intensity']:.0%}）")
-            print(f"  此刻心情：{r['mood']['label']}（valence {r['mood']['valence']:+.2f}）")
-            return 0
-        if args.action == "config":
-            updates = {}
-            if args.empathy:
-                updates["empathy"] = {"level": args.empathy}
-            if args.gain is not None:
-                updates["empathy"] = dict(updates.get("empathy", {}), gain=max(0.0, min(1.0, args.gain)))
-            if args.max_intensity is not None:
-                updates["empathy"] = dict(updates.get("empathy", {}), max_intensity=max(0.0, min(1.0, args.max_intensity)))
-            if args.suppress:
-                updates["suppressed"] = [s for s in args.suppress.split(",") if s.strip()]
-            if args.notes:
-                updates["notes"] = args.notes
-            if not updates:
-                cfg = emotion_cfg()
-                emp = cfg.get("empathy", {})
-                print("情感设置：")
-                print(f"  共情：{emp.get('level', 'mirror')}（跟进比例 {emp.get('gain', 0.5)}，上限 {emp.get('max_intensity', 0.8)}）")
-                print(f"  抑制的情绪：{'、'.join(cfg.get('suppressed', [])) or '无'}")
-                print(f"  备注：{cfg.get('notes') or '无'}")
-                print("  改：emotion config --empathy mild --gain 0.3 --suppress 嫉妒,愤怒 --notes \"别太夸张\"")
-                return 0
-            cfg = save_emotion_cfg(updates)
-            emp = cfg.get("empathy", {})
-            print("已更新情感设置：")
-            print(f"  共情：{emp.get('level', 'mirror')}（跟进比例 {emp.get('gain', 0.5)}，上限 {emp.get('max_intensity', 0.8)}）")
-            print(f"  抑制的情绪：{'、'.join(cfg.get('suppressed', [])) or '无'}")
-            print(f"  备注：{cfg.get('notes') or '无'}")
-            return 0
-        if args.action == "feel":
-            if not args.emotion:
-                print("用法：emotion feel 开心 --intensity 0.7 --why \"用户夸我了\"", file=sys.stderr)
-                return 1
-            ev = feel(args.emotion,
-                      args.intensity if args.intensity is not None else 0.6,
-                      why=args.why, about=args.about,
-                      decay_hours=args.decay_hours)
-            m = mood_now()
-            print(f"记下：{ev['emotion']}（强度 {ev['intensity']:.0%}）"
-                  + (f"，因为{ev['why']}" if ev["why"] else ""))
-            if ev.get("resonance") == "amplified":
-                print("  情绪传染：和此刻的心情同向，被共振放大了一点")
-            elif ev.get("resonance") == "damped":
-                print("  心情惯性：跟此刻的心情拧着劲，被往回拽了一点")
-            if ev.get("habituation"):
-                print(f"  习惯化：同一件事在最近 12 小时已是第 {ev['habituation'] + 1} 次出现，反应淡了一点")
-            print(f"此刻心情：{m['label']}，valence {m['valence']:+.2f} / arousal {m['arousal']:.2f}，"
-                  f"强度 {m['intensity']:.0%}")
-            if m["active"]:
-                print("  还在起作用：" + "、".join(f"{x['emotion']}({x['weight']:.0%})" for x in m["active"]))
-            return 0
-        if args.action == "arc":
-            a = emotion_arc(args.days)
-            if a["count"] == 0:
-                print(a["summary"])
-                return 0
-            print(f"最近 {a['days']} 天 · {a['count']} 次情绪波动 · {a['tone']}")
-            print("  出现最多：" + "、".join(f"{x['emotion']}×{x['times']}" for x in a["top"]))
-            print(f"  平均 valence {a['avg_valence']:+.2f}")
-            pk, en = a.get("peak") or {}, a.get("end") or {}
-            if pk.get("emotion"):
-                print(f"  印象最深（峰）：{pk['emotion']}，强度 {float(pk.get('intensity', 0)):.0%}"
-                      + (f"，因为{pk['why']}" if pk.get("why") else ""))
-            if en.get("emotion"):
-                print(f"  最近一次（终）：{en['emotion']}"
-                      + (f"，因为{en['why']}" if en.get("why") else ""))
-            print(f"  （{a['first']} ~ {a['last']}）")
-            return 0
-        if args.action == "list":
-            # v3.61：`emotion list` 只打词表，不吃 --days。原来静默忽略，排障时容易
-            # 误以为"最近没有情绪事件"（台账已知问题 #15）。这里给一句明确提示，
-            # 并把用户真正想看的事件按 events 的同一口径打出来。
-            if "--days" in sys.argv:
-                print("[提示] `emotion list` 是七情六欲词表，不接受 --days；"
-                      "查询最近事件请用 `emotion events --days N`。下面按 events 输出：\n")
-                rows = emotion_events()
-                if not rows:
-                    print("还没有情绪事件。")
-                    return 0
-                print(f"情绪事件流（最新在前，共 {len(rows)} 条；id 用于 adjust / del，防并发错位）：")
-                for i, ev in enumerate(rows[:30], 1):
-                    why = f"，因为{ev['why']}" if ev.get("why") else ""
-                    about = f"（关于{ev['about']}）" if ev.get("about") else ""
-                    mark = " ·已微调" if ev.get("adjusted") else (" ·已冷却" if ev.get("cooled_at") else "")
-                    eid = f" [id={ev['id']}]" if ev.get("id") else ""
-                    print(f"  {i}. {fmt_time(ev.get('ts', 0))}  {ev.get('emotion')}"
-                          f"（强度 {float(ev.get('intensity', 0)):.0%}）{why}{about}{mark}{eid}")
-                return 0
-            print("七情六欲 · 可选情绪（归类如下）：")
-            for g, names in EMOTION_GROUPS.items():
-                print(f"  【{g}】{'、'.join(names)}")
-            print("\n六欲（底层需要，会随时间变淡，被满足才回升）：")
-            for name, hint in DESIRES.items():
-                print(f"  · {name}：{hint}")
-            print("\n用法：emotion feel 难过 --why \"...\"  /  emotion desire 连接欲 --amount 20")
-            return 0
-        if args.action == "desire":
-            ds = desire_state()
-            if not args.emotion:
-                for name, lvl in ds.items():
-                    mark = "↓" if lvl < 35 else ("↑" if lvl >= 75 else "·")
-                    print(f"  {mark} {name}：{lvl:.0f}  {DESIRES[name]}")
-                low = desire_low()
-                if low:
-                    low_names = "、".join(f"{x['desire']}({x['level']:.0f})" for x in low)
-                    print(f"\n  长期没被满足：{low_names}")
-                print("  满足一笔：python scripts/brain.py emotion desire 连接欲 --amount 20")
-                return 0
-            try:
-                r = desire_satisfy(args.emotion, args.amount)
-            except PermissionError as e:
-                print(str(e), file=sys.stderr)
-                return 1
-            print(f"满足 {r['satisfied']} +{r['amount']}：现在是 {r['desires'][r['satisfied']]:.0f}/100")
-            return 0
-        if args.action == "events":
-            rows = emotion_events()
-            if not rows:
-                print("还没有情绪事件。")
-                return 0
-            print(f"情绪事件流（最新在前，共 {len(rows)} 条；id 用于 adjust / del，防并发错位）：")
-            for i, ev in enumerate(rows[:30], 1):
-                why = f"，因为{ev['why']}" if ev.get("why") else ""
-                about = f"（关于{ev['about']}）" if ev.get("about") else ""
-                mark = " ·已微调" if ev.get("adjusted") else (" ·已冷却" if ev.get("cooled_at") else "")
-                eid = f" [id={ev['id']}]" if ev.get("id") else ""
-                print(f"  {i}. {fmt_time(ev.get('ts', 0))}  {ev.get('emotion')}"
-                      f"（强度 {float(ev.get('intensity', 0)):.0%}）{why}{about}{mark}{eid}")
-            print("\n判错了不用整条删：emotion adjust e1730… --intensity 0.3 --emotion-name 委屈 --why \"其实还好\"（id 稳定，推荐；序号仍兼容）")
-            return 0
-        if args.action == "adjust":
-            if not args.emotion:
-                print("用法：emotion adjust <事件id或序号> [--intensity 0.3] [--emotion-name 委屈] [--why \"其实还好\"]", file=sys.stderr)
-                return 1
-            ref = args.emotion.strip()
-            if not (ref.startswith("e") and len(ref) > 1):
-                try:
-                    ref = int(ref)
-                except ValueError:
-                    print("事件定位得是 id（e 开头）或序号（数字）：emotion adjust <id|序号>", file=sys.stderr)
-                    return 1
-            if (args.intensity is None and not args.emotion_name and not args.why
-                    and not args.about and args.decay_hours is None):
-                print("至少要改一项：--intensity / --emotion-name / --why / --about / --decay-hours", file=sys.stderr)
-                return 1
-            try:
-                r = emotion_modify(ref, emotion=args.emotion_name,
-                                   intensity=args.intensity,
-                                   why=args.why or None, about=args.about or None,
-                                   decay_hours=args.decay_hours)
-            except (ValueError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            ev = r["event"]
-            label = ev.get("id") or f"第 {ref} 条"
-            print(f"已微调 {label}：{ev.get('emotion')}（强度 {float(ev.get('intensity', 0)):.0%}）")
-            if r["changed"]:
-                print("  改了：" + "、".join(r["changed"].keys()))
-            return 0
-        if args.action == "del":
-            if not args.emotion:
-                print("用法：emotion del <事件id或序号>（先 emotion events 看事件 id）", file=sys.stderr)
-                return 1
-            ref = args.emotion.strip()
-            if not (ref.startswith("e") and len(ref) > 1):
-                try:
-                    ref = int(ref)
-                except ValueError:
-                    print("事件定位得是 id（e 开头）或序号（数字）：emotion del <id|序号>", file=sys.stderr)
-                    return 1
-            try:
-                r = emotion_delete(ref)
-            except (ValueError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            label = r["deleted"].get("id") or "该条"
-            print(f"已删除 {label}：{r['deleted'].get('emotion')}；还剩 {r['remaining']} 条。")
-            return 0
-        if args.action == "cool":
-            try:
-                r = emotion_cool()
-            except PermissionError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已冷却 {r['cooled']} 条情绪余波。此刻心情：{r['mood']}（强度 {r['intensity']:.0%}）。")
-            print("刚聊完情绪化话题要写代码 / 做正事前，先来这一步，旧情绪就不再干扰工作会话。")
-            return 0
-        if args.action == "check":
-            if not args.emotion:
-                print("用法：emotion check \"<你刚发的回复>\" —— 把内部情绪状态和回复语气做一致性核对",
-                      file=sys.stderr)
-                return 1
-            r = emotion_consistency_check(args.emotion)
-            print(f"此刻内部情绪：{r['mood_label']}（valence {r['mood_valence']:+.2f}，强度 {r['mood_intensity']:.0%}）")
-            print(f"回复语气极性：{r['reply_valence']:+.2f}")
-            if r["alert"]:
-                print(f"[一致性告警] {r['reason']}")
-                print("建议：要么先处理内部情绪（emotion cool / feel 说清楚），要么把回复语气拉回与情绪一致，别让字面与状态拧着。")
-            else:
-                print("未见明显背离：内部情绪与回复语气基本一致。")
-            return 0
-        m = mood_now()
-        grp = f" · 七情[{m['category']}]" if m.get("groups") else ""
-        print(f"此刻心情：{m['label']}（valence {m['valence']:+.2f}，arousal {m['arousal']:.2f}，"
-              f"强度 {m['intensity']:.0%}{grp}）"
-              + (" · 情绪上头" if m.get("storm") else "")
-              + (" · 悲喜交加" if m.get("complex") else ""))
-        if not m["active"]:
-            print("  情绪已散去，现在是中性状态。")
-        else:
-            print("  还在起作用：")
-            for x in m["active"]:
-                why = f"，因为{x['why']}" if x.get("why") else ""
-                print(f"    · [{x['group']}] {x['emotion']}（{x['weight']:.0%}）{why}")
-        ra = rationality()
-        if ra["storm"] or ra["suppress"] >= 10:
-            print(f"  理智：{ra['base']} → {ra['effective']}（被情绪压住 {ra['suppress']}%）。"
-                  "涉及大事时把决定权留给用户。")
-        low = desire_low()
-        if low:
-            print("  欲望在喊："
-                  + "、".join(f"{x['desire']}({x['level']:.0f})" for x in low))
-        print("  记一笔：python scripts/brain.py emotion feel 开心 --why \"...\"")
-        print("  自动评价：python scripts/brain.py emotion evaluate \"事件\" --polarity auto")
-        print("  共情：python scripts/brain.py emotion mirror \"用户的情绪\"")
-        print("  情感设置：python scripts/brain.py emotion config --empathy mild")
-        print("  看全表：python scripts/brain.py emotion list")
-        return 0
-
+        return _cmd_emotion(args)
     if args.cmd == "assoc":
         if args.action == "link":
             if len(args.ids) != 2:
@@ -5599,844 +6991,7 @@ def _main(argv=None) -> int:
         return wl["exit_code"] if args.exit_code else 0
 
     if args.cmd == "doctor":
-        # 六合一体检：已有实现直接复用，不重写逻辑；单项失败不影响其他项
-        checks = []
-
-        def _doctor_app_pin() -> tuple:
-            """APP profile 里 lingshu 依赖声明 vs 实际安装 vs 当前源码（台账 #77）。"""
-            import json as _json
-            import os as _os
-            import re as _re
-
-            home = Path(_os.path.expanduser("~"))
-            prof = None
-            # 用 listdir 拿真实名字：这些目录名可能含"长得像 ASCII"的 Unicode 字符，
-            # 直接拼字面路径会找不到（实测踩过 D:\APP / .app 这类坑）。
-            try:
-                for name in _os.listdir(home):
-                    cand = home / name / "profiles" / "desktop"
-                    try:
-                        if (cand / "package.json").is_file():
-                            prof = cand
-                            break
-                    except OSError:
-                        continue
-            except OSError:
-                prof = None
-            if prof is None:
-                return ("app-pin", "PASS", "没发现 APP profile（跳过）")
-
-            try:
-                data = _json.loads((prof / "package.json").read_text(encoding="utf-8-sig"))
-            except Exception as exc:  # noqa: BLE001
-                return ("app-pin", "WARN", f"读不了 APP package.json：{exc}")
-            spec = str(((data.get("dependencies") or {}).get("lingshu-skill")) or "")
-
-            installed = ""
-            try:
-                inst = prof / "node_modules" / "lingshu-skill" / "package.json"
-                if inst.is_file():
-                    installed = str(_json.loads(
-                        inst.read_text(encoding="utf-8-sig")).get("version") or "")
-            except Exception:
-                installed = ""
-
-            src = ""
-            try:
-                root = Path(__file__).resolve().parent.parent
-                m = _re.search(r"^version:\s*([\d.]+)",
-                               (root / "SKILL.md").read_text(encoding="utf-8-sig"), _re.M)
-                src = m.group(1) if m else ""
-            except Exception:
-                src = ""
-
-            pinned = bool(_re.search(r"^github:.*#[0-9a-f]{7,}", spec))
-            behind = bool(installed and src and installed != src)
-            # 声明里的 X.Y（`^5.18` / `^5.18.0` / `~5.18` / `5.18.x` 都认）。
-            # semver 范围在语义上"兼容"新版，但**商店/依赖视图读的是这个字符串**，
-            # 声明停在 5.18 就一直显示 5.18.0（实测漂了 6 个版本没人发现）。
-            m_decl = _re.search(r"(\d+)\.(\d+)", spec or "")
-            decl_xy = f"{m_decl.group(1)}.{m_decl.group(2)}" if m_decl else ""
-            src_xy = ""
-            m_src = _re.match(r"(\d+)\.(\d+)", src or "")
-            if m_src:
-                src_xy = f"{m_src.group(1)}.{m_src.group(2)}"
-            if decl_xy and src_xy and decl_xy != src_xy:
-                return ("app-pin", "WARN",
-                        f"APP 依赖声明是 \"{spec}\"（显示 v{decl_xy}），源码已 v{src_xy}——"
-                        f"商店/依赖视图会一直显示旧版本。"
-                        f"修：把 profile 的 package.json 改成 \"^{src}.0\"，"
-                        f"再在该目录跑 pnpm install --no-frozen-lockfile")
-            if pinned and behind:
-                sha = spec.rsplit("#", 1)[-1][:8]
-                return ("app-pin", "WARN",
-                        f"APP 声明钉在旧 commit {sha}，实际装 v{installed}、源码 v{src}；"
-                        f"商店会显示旧版、点重装还会降级。"
-                        f"修：把 profile 的 package.json 改成 \"^{src}.0\" 后，"
-                        f"在 profile 目录跑 pnpm install --no-frozen-lockfile（需你本人执行）")
-            if pinned:
-                sha = spec.rsplit("#", 1)[-1][:8]
-                return ("app-pin", "PASS",
-                        f"声明为 git pin（{sha}），实际 v{installed} = 源码 v{src}")
-            return ("app-pin", "PASS", f"声明 {spec[:44] or '（无）'}，实际 v{installed}")
-
-        def _doctor_runtime_liveness() -> tuple:
-            """v3.56：插件"装着但不动"自检（v3.53：自动通道全停 6 小时，doctor 还全绿）。
-
-            只读运行时证据，缺证据一律 PASS——防的是"装了 cron 插件却不干活"，
-            不是要求每个人都装插件。路径可用 BRAIN_CRON_STATE / APP_DSH 覆盖，便于测试。
-            """
-            import datetime as _dt
-            base = Path(os.environ.get("APP_DSH") or (Path.home() / ".dsh"))
-            state_p = Path(os.environ.get("BRAIN_CRON_STATE")
-                           or (base / "lingshu-cron-state.json"))
-            diag_p = base / "lingshu-diag.json"
-            if not state_p.is_file():
-                return ("runtime-liveness", "PASS", "无 cron 状态文件（未装天级插件或从未触发）")
-            try:
-                st = json.loads(state_p.read_text(encoding="utf-8-sig"))
-            except (OSError, ValueError) as e:
-                return ("runtime-liveness", "WARN", f"状态文件读不了（{e}）：{state_p}")
-            days = st.get("days") if isinstance(st, dict) else None
-            if not isinstance(days, dict) or not days:
-                return ("runtime-liveness", "WARN", f"状态文件里没有 days：{state_p}")
-
-            # 按**小时**驱动的任务（如 backup）有独立的 hours 标记，不能拿 days 判落后：
-            # days 里那条是改造前的旧残留，会让自检每天报一次假警（实测 backup 停在
-            # 11-23，而 hours 标记一直是最新的）。
-            hours_markers = st.get("hours") if isinstance(st, dict) else None
-            hour_driven = set(hours_markers) if isinstance(hours_markers, dict) else set()
-
-            today = _dt.date.today()
-            lag: dict[str, int] = {}
-            for task, last in days.items():
-                if str(task) in hour_driven:
-                    continue      # 小时驱动：交给 hours 判定，跳过 days
-                try:
-                    lag[str(task)] = max(0, (today - _dt.date.fromisoformat(str(last)[:10])).days)
-                except ValueError:
-                    continue      # 脏日期不参与判定，不影响其他任务
-            worst = max(lag.values(), default=0)
-            worst_task = max(lag, key=lag.get) if lag else "?"
-
-            # 注意：cron 插件在"今天补跑过一次仍失败"时也会把 days 标成今天
-            # （plugin.js 的 fire()），所以还要看 retries，否则失败会被当成成功。
-            retry_bad = []
-            retries = st.get("retries") if isinstance(st, dict) else None
-            if isinstance(retries, dict):
-                for task, r in retries.items():
-                    try:
-                        if str(r.get("date")) == today.isoformat() and int(r.get("count") or 0) >= 1:
-                            retry_bad.append(str(task))
-                    except (AttributeError, TypeError, ValueError):
-                        continue
-
-            # 海马体停更：库非空且超过 24 小时没有新增
-            hip_hours = None
-            try:
-                hip = Path(HOME) / "hippocampus.jsonl"
-                if hip.is_file() and hip.stat().st_size > 0:
-                    hip_hours = (time.time() - hip.stat().st_mtime) / 3600.0
-            except OSError:
-                hip_hours = None
-            try:
-                seen = _dt.datetime.fromtimestamp(state_p.stat().st_mtime).strftime("%m-%d %H:%M")
-            except OSError:
-                seen = "?"
-
-            parts = [f"天级任务最落后 {worst} 天（{worst_task}；状态 {seen} 更新）"]
-            parts.append(f"记忆 {hip_hours:.0f} 小时无新增" if hip_hours is not None
-                         else "记忆库暂无海马体数据")
-            bad = worst > 2 or bool(retry_bad) or (hip_hours is not None and hip_hours > 24)
-            if retry_bad:
-                parts.append(f"今日补跑仍失败：{'、'.join(retry_bad[:4])}")
-            if diag_p.is_file():
-                try:
-                    diag_recent = (time.time() - diag_p.stat().st_mtime) < 7 * 86400
-                except OSError:
-                    diag_recent = False
-                if diag_recent:
-                    bad = True
-                    parts.append(f"diag 有新报错：{diag_p}")
-            if bad:
-                parts.append("排查：看 `logs` 与 `status`，必要时重跑 update_dsh_copy.ps1 后重启插件")
-                return ("runtime-liveness", "WARN", "；".join(parts))
-            return ("runtime-liveness", "PASS", "；".join(parts))
-
-        def _doctor_swallowed() -> tuple:
-            """近 7 天被吞掉的异常（写盘/摄取/回滚等关键路径）。"""
-            try:
-                import core as _c
-                r = _c.swallow_report(7)
-            except Exception as exc:  # noqa: BLE001
-                return ("swallowed", "PASS", f"计数器不可用（跳过）：{exc}")
-            total = int(r.get("total") or 0)
-            by = r.get("by_kind") or {}
-            if not total:
-                return ("swallowed", "PASS", "近 7 天没有关键路径吞异常")
-            top = "、".join(f"{k}×{v}" for k, v in
-                            sorted(by.items(), key=lambda kv: -kv[1])[:3])
-            # 阈值：单类 >10 或总量 >30 才算"有东西长期在静默失败"
-            worst = max(by.values()) if by else 0
-            level = "WARN" if (worst > 10 or total > 30) else "PASS"
-            return ("swallowed", level, f"近 7 天吞了 {total} 次（{top}）")
-
-        def _doctor_skill_evolve() -> tuple:
-            """P2-2：技能贴士文件是否存在（有经验被回灌过）。只读，无贴士不算错误。"""
-            try:
-                import growth as _g_se
-                dirs = []
-                try:
-                    for d in _g_se.SKILLS_DIR.iterdir():
-                        if (d / _g_se.TIPS_FILENAME).is_file():
-                            dirs.append(d.name)
-                except OSError:
-                    return ("skill-evolve", "PASS", "技能库不可读（跳过）")
-                if dirs:
-                    return ("skill-evolve", "PASS",
-                            f"{len(dirs)} 个技能已有贴士：{('、'.join(dirs[:3]))}")
-                return ("skill-evolve", "PASS",
-                        "暂无贴士（记忆里还没有 ≥2 条同一 `skill:` 标签的经历）")
-            except Exception as exc:  # noqa: BLE001
-                return ("skill-evolve", "WARN", f"检查失败：{exc}")
-
-        def _doctor_desktop_shortcut() -> tuple:
-            """桌面「灵枢面板」快捷方式还在不在。
-
-            用户可能不小心删了/改名了/换了桌面目录。丢了不是错误，但**必须能被发现**——
-            否则用户只会觉得"面板打不开了"，而 AI 也不知道从哪修。
-            """
-            try:
-                import desktop_shortcut as _ds
-            except Exception as exc:  # noqa: BLE001
-                return ("desktop-shortcut", "WARN", f"检查失败：{exc}")
-            try:
-                exists = _ds.shortcut_exists()
-            except Exception as exc:  # noqa: BLE001
-                return ("desktop-shortcut", "WARN", f"检查失败：{exc}")
-            if exists:
-                return ("desktop-shortcut", "PASS", "桌面「灵枢面板」快捷方式在位")
-            try:
-                enabled = bool(core.load_config().get("desktop_shortcut", True))
-            except Exception:
-                enabled = True
-            if not enabled:
-                return ("desktop-shortcut", "PASS",
-                        "快捷方式不在，但配置已关闭自动创建（desktop_shortcut=false）")
-            return ("desktop-shortcut", "WARN",
-                    "桌面「灵枢面板」快捷方式不见了（被删/改名/换了桌面目录）。"
-                    "恢复：python scripts/brain.py shortcut --ensure")
-
-        def _doctor_failures() -> tuple:
-            """v3.56：被吞异常的可数账（failures.jsonl → 按类聚合，近七天）。
-
-            fail-open 是设计，但从来看不见"吞了多少、吞了什么"就没法判断哪条路径坏了。
-            关键路径（恢复/备份/元数据/锁/写盘）出现即 WARN；其余只在总量异常时提示。
-            """
-            import failures as _failures
-            s = _failures.summarize(days=7, top=3)
-            total = int(s.get("total") or 0)
-            if total == 0:
-                return ("failures", "PASS", "最近七天没有被吞异常的记录")
-            kinds = s.get("by_kind") or {}
-            brief = "、".join(f"{k}×{v}" for k, v in
-                              sorted(kinds.items(), key=lambda kv: -kv[1])[:4])
-            critical = sum(v for k, v in kinds.items()
-                           if k.split(".")[0] in ("restore", "backup", "meta", "lock", "write", "save"))
-            bad = critical > 0 or total >= 10
-            tip = "；`failures` 看明细"
-            if critical:
-                tip += "；关键路径有失败"
-            return ("failures", "WARN" if bad else "PASS",
-                    f"最近七天 {total} 条（{brief}）{tip}")
-
-        def _doctor_auth_quota(days: int = 7) -> tuple:
-            """B1（借鉴 QQ「大肥鱼」部署指南）：额度/认证失败的显式体检。
-
-            为什么单独一项：401/402/403/quota/insufficient 这类失败，在界面上往往
-            只表现为"突然不回复"。`swallowed`/`failures` 只统计"吞了几个"，
-            不看"是不是被上游拒了"——于是用户不知道该充钱、换 key，还是修代码。
-            这里把它们单独捞出来报。
-            """
-            import re as _re
-            import time as _time
-            pat = _re.compile(
-                r"\b(401|402|403)\b|quota|insufficient|unauthorized"
-                r"|invalid[ _-]?api[ _-]?key|余额|额度|认证失败|鉴权", _re.I)
-            cutoff = _time.time() - days * 86400
-            hits: list = []
-
-            def _scan(p) -> None:
-                try:
-                    if not p.is_file():
-                        return
-                    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
-                        ln = ln.strip()
-                        if not ln:
-                            continue
-                        # 尽量按 ts 过滤；没有 ts 的行（如 crash 摘要）也扫，但只取有命中的
-                        ts = 0.0
-                        try:
-                            o = json.loads(ln)
-                            ts = float(o.get("ts") or o.get("time") or 0)
-                            blob = json.dumps(o, ensure_ascii=False)
-                        except Exception:
-                            blob = ln
-                        if ts and ts < cutoff:
-                            continue
-                        m = pat.search(blob)
-                        if m:
-                            hits.append((m.group(0), blob[:140]))
-                except Exception as _e:
-                    log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                    pass
-
-            for _n in ("lingshu.log", "failures.jsonl"):
-                _scan(HOME / _n)
-            try:
-                for _c in sorted(HOME.glob("crash-*.log"))[-5:]:
-                    _scan(_c)
-            except Exception as _e:
-                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
-
-            if not hits:
-                return ("auth-quota", "PASS", f"最近 {days} 天没有额度/认证类失败")
-            uniq = []
-            for k, _b in hits:
-                if k.lower() not in [u.lower() for u in uniq]:
-                    uniq.append(k)
-            sample = hits[0][1][:80]
-            return ("auth-quota", "WARN",
-                    f"最近 {days} 天 {len(hits)} 条额度/认证类失败（{ '、'.join(uniq[:4]) }）；"
-                    f"先确认是余额、key 还是 provider 配置。例：{sample}")
-
-        # 1. audit 自查
-        try:
-            a = audit()
-            c = a.get("counts", {})
-            bad = sum(int(c.get(k, 0) or 0) for k in ("memories", "knowledge", "persona"))
-            checks.append(("audit", "PASS" if bad == 0 else "WARN",
-                           f"待审记忆 {c.get('memories', 0)} · 待审知识 {c.get('knowledge', 0)} · "
-                           f"AI 改人格 {c.get('persona', 0)} · 疑似冲突 {c.get('conflicts', 0)}"))
-        except Exception as e:
-            checks.append(("audit", "FAIL", str(e)))
-        # 2. persona check
-        try:
-            import persona as _persona
-            pr = _persona.persona_check()
-            # ⚠ 必须按 persona_check() 真实返回的键读（它返回 fails/warns/info）：
-            # 原来读 issues/problems，这两个键从不出现 → issues 恒空 → 无论
-            # NaN traits、evidence 非数组、数值越界，永远输出"人格完整"。
-            # 这条检查的意义就是让故障暴露，结果自己静默失效。
-            issues = list(pr.get("fails") or [])
-            warns = list(pr.get("warns") or [])
-            st = "FAIL" if issues else ("WARN" if warns else "PASS")
-            detail = ("; ".join(map(str, issues)) or "; ".join(map(str, warns))
-                      or "人格完整")
-            if issues:
-                detail += f"（{len(issues)} 处必须修）"
-            checks.append(("persona", st, detail))
-        except Exception as e:
-            checks.append(("persona", "FAIL", str(e)))
-        # 3. memory diagnose
-        try:
-            d = diagnose()
-            warns = [f"{k}: {v}" for k, v in d.items()
-                     if isinstance(v, (list, str)) and (v if isinstance(v, list) else [v])]
-            checks.append(("diagnose", "PASS" if not warns else "WARN",
-                           "; ".join(warns[:3]) or "记忆库结构正常"))
-        except Exception as e:
-            checks.append(("diagnose", "FAIL", str(e)))
-        # 4. 数据目录写权限
-        try:
-            ok = _home_writable()
-            checks.append(("writable", "PASS" if ok else "FAIL",
-                           "可写" if ok else "只读降级中（检查磁盘/权限）"))
-        except Exception as e:
-            checks.append(("writable", "FAIL", str(e)))
-        # 5. 备份副本 sha 对比（P7 #51：新旧两种备份机制都要认）
-        #    旧：<记忆库>/backups/*.jsonl 与库内同名文件比 sha；
-        #    新（当前）：跨卷目录 *.zip + 同名 *.sha256（"<hex>  <文件名>"）。
-        #    原来只认旧格式，导致"手动备份 118 文件、sha 完全吻合"仍显示
-        #    「无备份可对账」——口径过时的误报。
-        try:
-            import hashlib
-            mismatch, notes = 0, []
-            legacy = HOME / "backups"
-            if legacy.exists():
-                for bf in legacy.glob("*.jsonl"):
-                    src = HOME / bf.name
-                    if src.exists() and hashlib.sha256(bf.read_bytes()).hexdigest() != \
-                            hashlib.sha256(src.read_bytes()).hexdigest():
-                        mismatch += 1
-            # 跨卷 zip 备份：以 sha256 记录为准核对 zip 本身是否完整
-            try:
-                zdir = _default_backup_dir()
-            except Exception:
-                zdir = None
-            if zdir is not None and zdir.is_dir():
-                zseen = 0
-                for sf in sorted(zdir.glob("*.zip.sha256")):
-                    zseen += 1
-                    zf = zdir / sf.name[:-7]      # 去掉 ".sha256"
-                    try:
-                        expected = sf.read_text(encoding="utf-8").split()[0].strip().lower()
-                    except Exception:
-                        expected = ""
-                    if not zf.exists():
-                        notes.append(f"{zf.name} 缺失")
-                        mismatch += 1
-                    elif expected and hashlib.sha256(zf.read_bytes()).hexdigest() != expected:
-                        notes.append(f"{zf.name} sha 不符")
-                        mismatch += 1
-                    elif zf.stat().st_size < 100:
-                        # 22 字节的空 zip（PK\x05\x06）——记录里没有对应 sha 的失败残壳
-                        notes.append(f"{zf.name} 仅 {zf.stat().st_size} 字节（疑似失败残壳）")
-                        mismatch += 1
-                if zseen:
-                    notes.append(f"跨卷 {zdir} 核对 {zseen} 份 zip")
-            if mismatch:
-                checks.append(("backup-sha", "WARN", "；".join(notes[:3]) or f"{mismatch} 份备份不一致"))
-            elif notes:
-                checks.append(("backup-sha", "PASS", "；".join(notes[:3])))
-            elif legacy.exists() or (zdir is not None and zdir.is_dir()):
-                checks.append(("backup-sha", "PASS", "备份目录无可对账文件（python scripts/brain.py backup 生成）"))
-            else:
-                checks.append(("backup-sha", "PASS", "无备份可对账（python scripts/brain.py backup 生成）"))
-        except Exception as e:
-            checks.append(("backup-sha", "FAIL", str(e)))
-        # 6. lingshu.log **近 7 天** warn/error 计数
-        #    原先统计的是"累计"，于是修好的旧错误会一直把它顶成 WARN（实测攒到 31 warn /
-        #    7 error 还在报）。现在只看窗口内，累计值仅作附注。
-        try:
-            import time as _t
-            _cut = _t.time() - 7 * 86400
-            # 「确认历史噪声」：logs ack 记下时刻后，只统计它之后的条目。
-            # 为什么需要：修好的旧错误会在 7 天窗口里持续把这项顶成 WARN，
-            # 而它既不代表现状、又没法"修好"，只能显式确认一次。
-            try:
-                _ack = float((load_config() or {}).get("log_ack_ts") or 0)
-                if _ack > 0:
-                    _cut = max(_cut, _ack)
-            except Exception as _e:
-                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
-            wcnt = ecnt = wcnt_all = ecnt_all = 0
-            if LOG_FILE.exists():
-                for ln in LOG_FILE.read_text(encoding="utf-8-sig").splitlines():
-                    try:
-                        _o = json.loads(ln)
-                    except Exception as _e:
-                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                        continue
-                    lv = str(_o.get("level", "")).lower()
-                    if lv not in ("warn", "warning", "error"):
-                        continue
-                    # `inject` 是账单/预算类观测（指针替换导致的小差额、按预算整段丢弃等），
-                    # 属于"记账"而不是"异常"：预算该不该缩有 `context-stats` 专门看，
-                    # 不该靠日志条数间接表达。整类排除，否则历史条目会把 log-anomalies 长期顶红。
-                    if _o.get("kind") == "inject":
-                        continue
-                    try:
-                        _ts = float(_o.get("ts") or 0)
-                    except Exception:
-                        _ts = 0.0
-                    _in = (not _ts) or _ts >= _cut   # 没有 ts 的行算窗口内（保守）
-                    if lv == "error":
-                        ecnt_all += 1
-                        if _in:
-                            ecnt += 1
-                    else:
-                        wcnt_all += 1
-                        if _in:
-                            wcnt += 1
-            checks.append(("log-anomalies", "PASS" if (wcnt + ecnt) < 10 else "WARN",
-                           f"近 7 天 warn {wcnt} 条 / error {ecnt} 条"
-                           f"（累计 {wcnt_all}/{ecnt_all}）"))
-        except Exception as e:
-            checks.append(("log-anomalies", "FAIL", str(e)))
-        # 7. v3.02 #14：三副本版本矩阵——SKILL.md / 根 package.json / 插件 metadata.yaml
-        #    三处版本互相对账，谁落后一眼看出（engine 副本无版本文件，靠 sync --check 对内容）。
-        try:
-            import re as _re
-            root = Path(__file__).resolve().parent.parent
-
-            def _ver_of(p: Path, pat: str) -> str:
-                try:
-                    m = _re.search(pat, p.read_text(encoding="utf-8-sig"))
-                    return m.group(1) if m else "?"
-                except OSError:
-                    return "缺失"
-
-            v_skill = _ver_of(root / "SKILL.md", r'version["\']?\s*[:=]\s*["\']?([0-9][0-9a-zA-Z.\-]*)')
-            v_pkg = _ver_of(root / "package.json", r'"version"\s*:\s*"([^"]+)"')
-            v_meta = _ver_of(root / "scripts/astrbot_plugin_lingshu/metadata.yaml", r'version:\s*([0-9][0-9a-zA-Z.\-]*)')
-            vers = {"SKILL.md": v_skill, "package.json": v_pkg, "metadata.yaml": v_meta}
-
-            def _norm_v(v: str) -> str:
-                # 3.13 与 3.13.0 是同一版本；metadata.yaml 属 AstrBot 独立版本线，不参与相等比较
-                parts = [p for p in v.split(".") if p != ""]
-                while len(parts) > 2 and parts[-1] == "0":
-                    parts.pop()
-                return ".".join(parts)
-
-            body = [v for v in (v_skill, v_pkg) if v not in ("?", "缺失")]
-            drift = len({_norm_v(v) for v in body}) > 1
-            missing = [k for k, v in vers.items() if v in ("?", "缺失")]
-            detail = " · ".join(f"{k}={v}" for k, v in vers.items())
-            if drift:
-                detail += "（本体版本漂移：SKILL.md 与 package.json 主.次版本不一致）"
-            elif missing:
-                detail += f"（缺版本文件：{', '.join(missing)}）"
-            else:
-                detail += "（metadata.yaml 独立版本线，不参与比较）"
-            status = "WARN" if (drift or missing) else "PASS"
-            checks.append(("version-matrix", status, detail))
-        except Exception as e:
-            checks.append(("version-matrix", "FAIL", str(e)))
-
-        # 8. #21 自动清理被中断的更新留下的 staging 临时目录（>1 小时没动才清）
-        try:
-            import growth as _growth
-            cl = _growth.cleanup_stale_staging()
-            checks.append(("staging", "PASS",
-                           f"清理遗留临时目录 {cl['count']} 个" if cl["count"] else "无遗留临时目录"))
-        except Exception as e:
-            checks.append(("staging", "WARN", str(e)))
-        # 9. #24 当前写入者：锁文件里记的 pid/主机（多机共享记忆库时能看见另一台）
-        try:
-            writers = lock_writers()
-            if writers:
-                checks.append(("writers", "PASS", " · ".join(
-                    f"{w['file']}@{w['host'] or '?'}:{w['pid']}{'' if w['alive'] else '(已退出)'}"
-                    for w in writers[:4])))
-            else:
-                checks.append(("writers", "PASS", "当前没有进行中的写入"))
-        except Exception as e:
-            checks.append(("writers", "WARN", str(e)))
-
-        # 10. 第四轮#2：engine 副本一致性——scripts/ vs engine/（换行归一化后逐文件比对）
-        #     AstrBot 宿主跑的是 engine 副本，漂了就是"同一记忆库、两个宿主行为不一致"。
-        try:
-            import subprocess as _sp
-            root = Path(__file__).resolve().parent.parent
-            r = _sp.run([sys.executable, str(root / "scripts" / "sync_engine.py"), "--check"],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-            if r.returncode == 0:
-                detail = (r.stdout or "").strip().splitlines()[-1:] or ["一致"]
-                checks.append(("engine-sync", "PASS", detail[0].replace("[sync] ", "")))
-            else:
-                first = next((l for l in (r.stdout or "").splitlines() if "不一致" in l), "副本漂移")
-                checks.append(("engine-sync", "FAIL", f"{first}（跑 python scripts/sync_engine.py 修平）"))
-        except Exception as e:
-            checks.append(("engine-sync", "WARN", str(e)))
-
-        # 11. 发布漂移：**本机已安装副本**的版本 vs 当前源码版本。
-        #     这一项是补历史的洞：v3.45 的护栏/熔断写好了、本机跑的却还是 v3.44，
-        #     而 doctor 只查包内三处版本互相对账，从不问"运行时用的是哪一版"。
-        try:
-            import growth as _growth
-            rd = _growth.release_drift()
-            detail = rd["message"]
-            if rd["drift"]:
-                detail += f"（共 {len(rd['copies'])} 个副本）"
-            checks.append(("release-drift", "WARN" if rd["drift"] else "PASS", detail))
-        except Exception as e:
-            checks.append(("release-drift", "WARN", f"发布漂移自检失败：{e}"))
-
-        # 11b. APP 里的依赖声明是否已陈旧（台账 #77）
-        try:
-            checks.append(_doctor_app_pin())
-        except Exception as e:
-            checks.append(("app-pin", "WARN", f"自检失败：{e}"))
-
-        # 12. v3.56：被吞异常的可数账（failures.jsonl，近七天按类聚合）
-        try:
-            checks.append(_doctor_failures())
-        except Exception as e:
-            checks.append(("failures", "WARN", f"自检失败：{e}"))
-
-        def _doctor_plugin_loaded() -> tuple:
-            """B2：副本**真的被加载**了吗（不只是"版本号相同"）。
-
-            背景：`scripts/update_app_copy.ps1` 只负责复制，末尾让人"关一次再开一次"；
-            `release-drift` 只比版本号。于是"复制成功但没重载"完全看不见——
-            2026-11-29 就因此让一个备份修复在副本里迟迟没生效。
-
-            能离线验的三步（进程号/journal 需要宿主接口，本项不假装能验）：
-              ① 副本与源码**逐字一致**（不一致 = 改了没同步）；
-              ② 副本更新之后有过「会话开始，注入完成」（没有 = 还没重载）；
-              ③ 面板 `/api/ping` 有响应（有 = 宿主/面板在跑）。
-            """
-            try:
-                import growth as _g
-                copies = _g.installed_copies()
-            except Exception as e:  # noqa: BLE001
-                return ("plugin-loaded", "WARN", f"无法枚举已安装副本：{e}")
-            if not copies:
-                return ("plugin-loaded", "PASS", "这台机器只跑源码，没有副本需要核对")
-
-            src = Path(__file__).resolve().parent.parent
-            verify_files = _plugin_verify_files()
-            diffs, newest = [], 0.0
-            for c in copies:
-                d = Path(c.get("path") or "")
-                if not d.is_dir():
-                    continue
-                for rel in verify_files:
-                    s, cp = src / rel, d / rel
-                    if not (s.is_file() and cp.is_file()):
-                        continue
-                    if _file_sig(s) != _file_sig(cp):
-                        diffs.append(f"{c.get('label')}:{rel}")
-                    try:
-                        newest = max(newest, cp.stat().st_mtime)
-                    except OSError:
-                        pass
-
-            startup_ts = float(_newest_startup_ts(HOME) or 0)
-            parts, status = [], "PASS"
-            if diffs:
-                status = "WARN"
-                parts.append(f"副本与源码不一致 {len(diffs)} 处（改了没同步）："
-                             f"{'、'.join(diffs[:3])}"
-                             + ("…" if len(diffs) > 3 else ""))
-            if newest and startup_ts and newest > startup_ts:
-                status = "WARN"
-                parts.append("副本比最近一次「会话开始」新——插件还没重载，重载插件或重启 APP 后再验")
-            elif newest and not startup_ts:
-                parts.append("⚠ 没有任何启动记录可对照（插件可能从未跑起来）")
-            port = _ping_panel()
-            parts.append(f"面板{'在跑(:%d)' % port if port else '未响应 /api/ping（可能没开）'}")
-            return ("plugin-loaded", status, "；".join(parts))
-
-        # 12b. B1：额度/认证失败显式体检（"突然不回复"的常见真因）
-        try:
-            checks.append(_doctor_auth_quota())
-        except Exception as e:
-            checks.append(("auth-quota", "WARN", f"自检失败：{e}"))
-
-        def _doctor_style() -> tuple:
-            """B3：回复风格体检——"我说话的方式有没有跑偏"。
-
-            `persona check` 只验结构、`persona drift` 只算特征幅度，都答不了这个问题。
-            这里拿会话里真实的 assistant 文本算句长/标点/列表占比，与基线比对。
-            """
-            try:
-                import style_check
-                d = style_check.check()
-            except Exception as e:  # noqa: BLE001
-                return ("style", "WARN", f"自检失败：{e}")
-            m = d.get("metrics") or {}
-            st = d.get("state")
-            if st == "no_samples":
-                return ("style", "PASS", d.get("note") or "无回复样本")
-            if st == "no_baseline":
-                return ("style", "PASS",
-                        f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}；"
-                        "还没有基线（`brain.py style --save` 建立）")
-            devs = d.get("deviations") or {}
-            if devs:
-                brief = "、".join(f"{k}{v[2]:+.0f}%" for k, v in list(devs.items())[:3])
-                return ("style", "WARN",
-                        f"{m.get('n', 0)} 条回复；与基线偏离：{brief}（`style` 看明细）")
-            return ("style", "PASS",
-                    f"{m.get('n', 0)} 条回复，平均句长 {m.get('avg_sent_len', 0)}，风格与基线一致")
-
-        def _doctor_heartbeat() -> tuple:
-            """B5：宿主心跳是否新鲜。
-
-            只在**心跳文件存在但过期**时 WARN——"从未收到心跳"多半是插件还没升级到
-            带心跳的版本，交给 `plugin-loaded`/`runtime-liveness` 报，不在这里重复喊。
-            """
-            try:
-                import watchdog
-                d = watchdog.check()
-            except Exception as e:  # noqa: BLE001
-                return ("host-heartbeat", "WARN", f"自检失败：{e}")
-            st = d.get("state")
-            if st == "missing":
-                return ("host-heartbeat", "PASS", "还没有心跳文件（插件未升级到带心跳的版本）")
-            mins = round((d.get("age_sec") or 0) / 60, 1)
-            if st == "fresh":
-                return ("host-heartbeat", "PASS", f"心跳 {mins} 分钟前（pid {d.get('pid')}）")
-            return ("host-heartbeat", "WARN",
-                    f"心跳已 {mins} 分钟未更新（阈值 {d.get('max_age_min')} 分钟）——"
-                    "宿主可能掉线；重启 APP/插件后恢复。`watchdog` 看明细")
-
-        def _doctor_disk_usage() -> tuple:
-            """§7 #35：回滚快照/归档区只增不减，得有个容量视野。
-
-            用户规矩是「只移不删」，所以这里**只告警不清理**——报出占了多少、
-            超没超阈值、该用什么命令自己清。
-            """
-            try:
-                n1, s1 = _du(HOME / ".safety")
-                n2, s2 = _du(HOME / ".safety" / ".pruned")
-                n3, s3 = _du(_default_backup_dir() / ".pruned")
-            except Exception as e:  # noqa: BLE001
-                return ("disk-usage", "WARN", f"自检失败：{e}")
-            mb = lambda b: b / 1024 / 1024
-            detail = (f"快照 {mb(s1):.1f}MB/{n1} 文件（其中 .pruned {mb(s2):.1f}MB/{n2}）、"
-                      f"备份 .pruned {mb(s3):.1f}MB/{n3}")
-            over = []
-            if mb(s1) > 50:
-                over.append("快照 >50MB")
-            if mb(s2) > 30:
-                over.append("快照 .pruned >30MB")
-            if mb(s3) > 100:
-                over.append("备份 .pruned >100MB")
-            if over:
-                return ("disk-usage", "WARN",
-                        f"{detail}；{ '、'.join(over) }。按「只移不删」规矩不会自动清，"
-                        "确认没用后可手动清空 `.safety/.pruned` 与备份目录的 `.pruned`")
-            return ("disk-usage", "PASS", detail)
-
-        def _doctor_inject_budget() -> tuple:
-            """§7 #37：注入包是否还在预算内。
-
-            为什么单列：`log-anomalies` 排除了 `kind=inject` 之后，"注入超预算"就没人
-            盯着了（`context-stats` 只是命令，doctor 不跑）。这一项补回来：真跑一次
-            装配，用**账单口径**的 token 与预算比。
-
-            同时看两个预算：插件 startup 默认传 1400（实际运行时最常见的值），
-            以及 config 的 `budget_tokens`（CLI/其他入口的默认）。
-            """
-            try:
-                from memory import build_injection, load_config
-                budgets = [1400]
-                try:
-                    cfg_b = int((load_config() or {}).get("budget_tokens") or 0)
-                    if cfg_b > 0 and cfg_b != 1400:
-                        budgets.append(cfg_b)
-                except Exception as _e:
-                    log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                    pass
-                worst = None
-                for b in budgets:
-                    rep: dict = {}
-                    out = build_injection("", b, rep)
-                    tok = int(rep.get("total_tokens") or 0) or int(len(out) / 2)
-                    over = tok - b
-                    if worst is None or over > worst[1]:
-                        worst = (b, over, tok, len(out))
-                b, over, tok, chars = worst
-                if over > 0:
-                    return ("inject-budget", "WARN",
-                            f"注入包 {tok} token / 预算 {b}，超 {over}（{chars} 字符）；"
-                            "`context-stats` 看分段，`brain.py inject` 看正文")
-                return ("inject-budget", "PASS", f"注入包 {tok} token / 预算 {b}（{chars} 字符）")
-            except Exception as e:  # noqa: BLE001
-                return ("inject-budget", "WARN", f"自检失败：{e}")
-
-        # 12c. B2：副本是否真的被加载（改完没重载 = 改了没生效）
-        try:
-            checks.append(_doctor_plugin_loaded())
-        except Exception as e:
-            checks.append(("plugin-loaded", "WARN", f"自检失败：{e}"))
-
-        # 12d. B3：回复风格体检（句长/标点/列表占比 vs 基线）
-        try:
-            checks.append(_doctor_style())
-        except Exception as e:
-            checks.append(("style", "WARN", f"自检失败：{e}"))
-
-        # 12e. B5：宿主心跳（掉线告警）
-        try:
-            checks.append(_doctor_heartbeat())
-        except Exception as e:
-            checks.append(("host-heartbeat", "WARN", f"自检失败：{e}"))
-
-        # 12f. §7 #35：磁盘占用视野（只告警不清理）
-        try:
-            checks.append(_doctor_disk_usage())
-        except Exception as e:
-            checks.append(("disk-usage", "WARN", f"自检失败：{e}"))
-
-        # 12g. §7 #37：注入包预算（补回被 log-anomalies 排除掉的盲区）
-        try:
-            checks.append(_doctor_inject_budget())
-        except Exception as e:
-            checks.append(("inject-budget", "WARN", f"自检失败：{e}"))
-
-        # 13. v3.56：运行时活跃度——插件"装着但不动"（v3.53 事故：全停 6 小时仍全绿）
-        try:
-            checks.append(_doctor_runtime_liveness())
-        except Exception as e:
-            checks.append(("runtime-liveness", "WARN", f"自检失败：{e}"))
-
-        # 13c. 关键路径被吞异常计数（让"最近七天吞了多少次"可见）
-        try:
-            checks.append(_doctor_swallowed())
-        except Exception as e:
-            checks.append(("swallowed", "WARN", f"自检失败：{e}"))
-
-        # 13b. P2-2：技能贴士（自我进化的落点）
-        try:
-            checks.append(_doctor_skill_evolve())
-        except Exception as e:
-            checks.append(("skill-evolve", "WARN", f"自检失败：{e}"))
-
-        # 14. 桌面快捷方式是否还在（用户可能不小心删了）
-        try:
-            checks.append(_doctor_desktop_shortcut())
-        except Exception as e:
-            checks.append(("desktop-shortcut", "WARN", f"自检失败：{e}"))
-
-        # v5.12：把本次体检结果追加到 doctor-history.jsonl——灵枢自己的成长账本，
-        # 面板"体检历史"页签和未来的健康度分数用它。append-only，单条 try/except 吞掉。
-        # ⚠ 字段名必须与 growth.record_doctor_run() 一致（{kind,pass,warn,fail}）：
-        # 原来这里写成 {fails,warns,passes}，同一个文件里两套字段名 → 面板按
-        # passes/fails 求和时，由 record_doctor_run 写的那一半永远贡献 0，
-        # 折线图恒平、成长阶段按双倍计数晋级。
-        try:
-            _dr = {
-                "ts": int(time.time()),
-                "kind": "doctor",
-                "pass": sum(1 for _, s, _ in checks if s == "PASS"),
-                "warn": sum(1 for _, s, _ in checks if s == "WARN"),
-                "fail": sum(1 for _, s, _ in checks if s == "FAIL"),
-                "checks": {n: s for n, s, _ in checks},
-            }
-            _brain = globals().get("brain") or sys.modules.get("brain")
-            if _brain is not None:
-                _dh_path = _brain.HOME / "doctor-history.jsonl"
-                with open(_dh_path, "a", encoding="utf-8") as _fh:
-                    _fh.write(json.dumps(_dr, ensure_ascii=False) + "\n")
-        except Exception as _e:
-            # 写入失败绝不能反噬体检本身：先拿到模块句柄，取不到就静默。
-            # （v5.34：原先这里裸用 brain.log_event，cli 作用域没有 brain 名字，
-            # 写入失败时抛 NameError，整个 doctor 直接崩。）
-            try:
-                _b = globals().get("brain") or sys.modules.get("brain")
-                if _b is not None:
-                    _b.log_event("doctor", f"doctor-history 追加失败：{_e}", level="warn")
-            except Exception as _e:
-                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
-
-        fails = sum(1 for _, s, _ in checks if s == "FAIL")
-        warns = sum(1 for _, s, _ in checks if s == "WARN")
-        # P2-4：每次体检追加一条历史（成长阶段的"doctor 次数"就来自这里）
-        try:
-            import growth as _g_stage
-            _g_stage.record_doctor_run(len(checks) - fails - warns, warns, fails,
-                                       kind="doctor")
-        except Exception:  # noqa: BLE001
-            pass
-        if args.json:
-            print(json.dumps({"checks": [{"name": n, "status": s, "detail": dt} for n, s, dt in checks],
-                              "summary": {"pass": len(checks) - fails - warns,
-                                          "warn": warns, "fail": fails}},
-                             ensure_ascii=False, indent=2))
-        else:
-            print("六合一体检：")
-            for n, s, dt in checks:
-                print(f"  [{s:^4}] {n}：{dt}")
-            print(f"汇总：{len(checks) - fails - warns} PASS / {warns} WARN / {fails} FAIL")
-        return 0 if fails == 0 else (1 if warns == 0 else 2)
-
+        return _cmd_doctor(args)
     if args.cmd == "lesson":
         # 一条命令三写：memory(kind=mistake) + knowledge(pending, source_ids) + note
         # 只读闸：这条路径**三处都要写盘**，必须先拦。原先只在 `remember` 那条有
@@ -6817,320 +7372,9 @@ def _main(argv=None) -> int:
         return 0 if ok else 1
 
     if args.cmd == "check-context":
-        # 交接笔记（借鉴 dsh-auto-memory 的 handoff note）：水位上来时，把"状态/目标/
-        # 死路及原因/下一步"四段写成结构化笔记存进 notes（kind=log），下个会话 startup
-        # 就能注入——比把压缩前的原始上下文硬塞给下一轮省得多、也更有用。
-        if getattr(args, "handoff", False):
-            import growth
-            sections = {}
-            # 非交互优先：--section "键=值"（可多次），避免宿主环境 input() EOF 拿不到内容
-            spec_sections = getattr(args, "section", None) or []
-            for item in spec_sections:
-                s = str(item).strip()
-                if not s:
-                    continue
-                key, sep, val = s.partition("=")
-                if not sep:
-                    print(f"[错误] --section 需为 \"键=值\" 形式（键：状态/目标/死路及原因/下一步），收到：{item}",
-                          file=sys.stderr)
-                    return 1
-                if val:
-                    sections[key.strip()] = val.strip()
-            if not sections:
-                print("交接笔记 · 逐段输入（直接回车跳过该段；四段填完自动落盘）")
-                for key, tip in (("状态", "现在做到哪了"),
-                                 ("目标", "这轮在干什么、要交付什么"),
-                                 ("死路及原因", "试过什么不行、为什么不行（最有价值的一段）"),
-                                 ("下一步", "下个会话第一件事做什么")):
-                    try:
-                        val = input(f"  {key}（{tip}）：").strip()
-                    except (EOFError, KeyboardInterrupt):
-                        val = ""
-                    if val:
-                        sections[key] = val
-            if not sections:
-                print("（没输入任何内容，未写交接笔记）")
-                return 0
-            body = "\n".join(f"【{k}】{v}" for k, v in sections.items())
-            rec, _ = growth.write_note("log", "交接笔记 · " + time.strftime("%m-%d %H:%M"), body,
-                                       tags=["交接", "handoff"])
-            print(f"交接笔记已落盘：{rec.get('id', '')}（notes 里 kind=log）")
-            # ★ 同时落 handoffs/（v5.32 打通）：startup 注入读的是 dream.latest_handoff()，
-            #   只写 notes 的话这份手工交接**永远进不了注入**——AI 在水位高时辛苦写的
-            #   「状态/死路/下一步」下个会话看不到，而注入的是 dream 那套自动摘要（可能过时）。
-            try:
-                import dream as _dm
-                _pts = [v for k, v in sections.items() if k in ("目标", "死路及原因")]
-                _dm.save_handoff({
-                    "at": _dm.now_ts(),
-                    "mode": "manual",
-                    "replayed": 0,
-                    "状态": sections.get("状态") or f"手工交接（{len(sections)} 段）",
-                    "要点": _pts[:6],
-                    "未决": [sections["下一步"]] if sections.get("下一步") else [],
-                    "下一步": sections.get("下一步") or "先读 notes 里这条交接笔记，再从「状态」继续",
-                })
-                print("          同时写入 handoffs/：下次 startup 的注入包里会带出这份交接。")
-            except Exception as _e:  # noqa: BLE001
-                print(f"[警告] 写 handoffs/ 失败（notes 已存，不影响）：{_e}", file=sys.stderr)
-            return 0
-        cfg = load_config()
-        # v3.86：--used 缺省时按优先级取真实水位——
-        #   1) DSH tokenMeter 采集的 .context-pressure.json（准确、每轮更新）；
-        #   2) 最近一次 check-context 手工记下的 last_session_pct；
-        #   3) 都没有才报错要求显式给 --used（不再瞎猜）。
-        _tp = memory.token_context_pressure()
-        if args.used is not None:
-            used = float(args.used)
-        elif _tp:
-            used = _tp["pct"]
-            print(f"[水位] 来源：DSH tokenMeter（{_tp['pressure_tokens']}/{_tp['context_window']} tokens）")
-        elif _cfg_num(cfg, "last_session_pct", -1) >= 0:
-            used = _cfg_num(cfg, "last_session_pct")
-            print("[水位] 来源：最近一次手工 check-context（DSH tokenMeter 未采集到）")
-        else:
-            print("[错误] 拿不到上下文水位：请先让 DSH 跑一轮（tokenMeter 会采集），"
-                  "或显式传 --used <百分比>", file=sys.stderr)
-            return 1
-        # 记下本次水位：status --json / startup 水位提醒块的"最近一次 session 结束水位"
-        if not READONLY:
-            try:
-                with _locked(HOME / "config.json"):
-                    cfg = load_config()
-                    cfg["last_session_pct"] = round(used, 1)
-                    cfg["last_session_pct_at"] = now_ts()   # v3.23：给 status 判 stale 用
-                    atomic_json(HOME / "config.json", cfg)
-            except Exception as _e:
-                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
-        review = _cfg_num(cfg, "review_threshold", 0.60) * 100
-        dream_pct = _cfg_num(cfg, "dream_threshold", 0.75) * 100
-        escape = _cfg_num(cfg, "escape_threshold", 0.90) * 100
-        # v3.57 硬档（与 core.PRESSURE_DEFAULTS / 插件 pressureThresholds 同一口径）
-        th = pressure_thresholds(cfg)
-        hard_pct, force_pct = th["hard_at"], th["force_at"]
-
-        print(f"上下文 {used:.0f}%（清点 {review:.0f}% / 做梦 {dream_pct:.0f}% / 封存 {escape:.0f}%"
-              f" / 硬线 {hard_pct:.0f}% / 自救 {force_pct:.0f}%）")
-
-        # 水位落盘：注入侧据此降档（budget×0.7 / ×0.45 + 省略可选块）
-        write_pressure(used, "check-context")
-
-        if args.unsaved and args.unsaved > 0:
-            print(f"  还有约 {args.unsaved:.0f} 字没落盘——滚出窗口就找不回来了，先补记/封存。")
-
-        if used >= force_pct:
-            print(f"  [自救] 已过 {force_pct:.0f}% 强制线：现在只做下面三件事之一，不要再开新话题。")
-            print("    1) python scripts/brain.py auto-archive          # 无破坏性：给可转正的记忆打标记")
-            print("    2) python scripts/brain.py memory diagnose       # 只报告，不修复")
-            print("    3) 让用户确认后封存：python scripts/brain.py capture \"<原文>\" --tag 逃生 --kind episode")
-            print("  （注入已自动降到 minimal 档：省略技能库/人格自检等可选块，预算缩到 45%）")
-        elif used >= hard_pct:
-            print(f"  [硬线] 已过 {hard_pct:.0f}%：先压缩再继续，否则后面的内容很可能被截断。")
-            print("    python scripts/brain.py dream --auto            # 机器自愈：重放→启发式合并→沉淀")
-            print("    python scripts/brain.py auto-archive             # 顺手把可转正的记忆打归档标记")
-        elif used >= escape:
-            print("  [封存] 快满了，先原样保存再说压缩：")
-            print("    python scripts/brain.py capture \"<把这一段上下文粘进来>\" --tag 逃生 --kind episode")
-            print("  （capture 原文落盘 + 归档，100% 不丢；做完再考虑做梦压缩）")
-        elif used >= dream_pct:
-            print("  [做梦] 该压缩了：")
-            print("    1) python scripts/brain.py dream --auto            # 机器自愈：重放→启发式合并→沉淀")
-            print("    2) 或人工三步：dream --trigger context → 填 apply.json → dream --apply apply.json")
-        elif used >= review:
-            print("  [清点] 先补记，别急着压缩——清点本轮哪些该记没记：")
-            print("    · 约定 / 稳定偏好 / 身份事实   → remember --kind preference|fact --importance 8")
-            print("    · 情绪高点 / 关系推进           → remember --kind emotion --importance 6")
-            print("    · 你自己想明白的道理           → remember --kind insight --importance 7")
-            print("    · 一次性过程细节，怕丢          → capture \"<原样粘贴>\" --tag 会话")
-        else:
-            print("  还早。但即记即存：约定、情绪高点、里程碑当时就 remember，不攒到做梦。")
-        return 0
-
-    # ---- 聊天平台通道子命令 ----
+        return _cmd_check_context(args)
     if args.cmd == "channel":
-        if not args.channel_cmd:
-            print("用法：channel remember|recall|user|owner …（channel --help 查看）", file=sys.stderr)
-            return 1
-
-        if args.channel_cmd == "remember":
-            text = " ".join(args.text).strip()
-            if not text:
-                print("记忆内容为空", file=sys.stderr)
-                return 1
-            rec, how = remember(text, args.kind, args.importance,
-                                [t for t in args.tags.split(",") if t], [],
-                                args.source, args.layer,
-                                channel=args.channel,
-                                group_id=args.group or None,
-                                user=args.user or None)
-            print(f"{'已合并' if how == 'merged' else '已写入'}：{rec['id']} ({rec['layer']}, 重要性 {rec['importance']})")
-            print(f"  通道 {args.channel} / 群 {args.group or '私聊'} / 用户 {args.user or '未指定'}")
-            print(f"  {rec['gist']}")
-            return 0
-
-        if args.channel_cmd == "recall":
-            query = " ".join(args.query)
-            target = (getattr(args, "target", "") or "").strip()
-            asker = (getattr(args, "asker", "") or "").strip()
-            try:
-                results = recall(query, args.k,
-                                 channel=args.channel,
-                                 group_id=args.group or None,
-                                 user=args.user or None,
-                                 target_user=target or None,
-                                 asker=asker or None)
-            except PrivacyDenied as exc:
-                print(str(exc), file=sys.stderr)
-                return 4
-            record_retrieval(query, results, channel="channel_recall")
-            if args.json:
-                print(json.dumps([{"memory": m, "score": s, "parts": p}
-                                  for m, s, p in results], ensure_ascii=False, indent=2))
-            else:
-                print(f"回忆「{query}」（{args.channel} 群 {args.group or '私聊'}）→ {len(results)} 条\n")
-                for m, s, parts in results:
-                    _print_mem(m, s, parts)
-            return 0
-
-        if args.channel_cmd == "user":
-            # 隐私门控：带 --asker 即视为群内第三人查询场景。
-            # owner/admin 对隐私查询刻意不豁免（与 forget/dream 等系统级命令不同）——
-            # 主人可以管理记忆库，但不能替群友决定「关于我的记忆给谁看」。
-            asker = (getattr(args, "asker", "") or "").strip()
-            if asker and str(asker) != str(args.user).strip():
-                # v3.75 安全修复：原来 _consented(args.user) 不带 group —— 只要目标
-                # 在任何一个群 grant 过，就能读出他在所有群+私聊的聚合画像（跨群越权）。
-                # 现在按 --group 做作用域校验；无群上下文从严，只认 "*" 全域授权。
-                grant_group = (getattr(args, "group", "") or "").strip() or "*"
-                if not _consented(args.user, grant_group):
-                    where = f"本群 {grant_group}" if getattr(args, "group", "") else "全域"
-                    print(f"[隐私保护] 关于 {args.user} 的记忆需要 {args.user} 本人在{where}同意"
-                          f"或由其本人查询（对方可用 `lingshu 同意` 授权）。", file=sys.stderr)
-                    return 4
-            # 跨群用户画像：user 标识匹配的所有记忆聚合（含归档），按时间倒序
-            # LS-003（v5.58）：第三人查询时，即使目标已对某个群授权（或全域 * 授权），
-            # 也绝不能越权读出目标在其他未授权群或私聊里的秘密记忆。
-            # 若本人查询（asker == user 或本机无 asker 查询），可查看本人全部跨群画像；
-            # 第三人查询：仅当目标在 grant_group 授权时，且只展示该群范围内的记忆！
-            # 目标在 G1 授权，不能让 G1 的第三人窥见其在 G2、G3 或私聊中的记录。
-            all_hits = [m for m in load_all() + load_archive()
-                        if str(m.get("user") or "") == str(args.user)]
-            if asker and str(asker) != str(args.user).strip():
-                req_group = (getattr(args, "group", "") or "").strip()
-                if req_group and req_group != "*":
-                    hits = [m for m in all_hits if str(m.get("group_id") or "") == req_group]
-                else:
-                    # 全域查询第三人：要求目标授予全域 '*' 授权；此时仍严格排除私聊记录（群聊环境不可外泄私聊）
-                    hits = [m for m in all_hits if m.get("group_id") and str(m.get("group_id")) != "私聊"]
-            else:
-                hits = all_hits
-            hits.sort(key=lambda m: _num(m.get("created"), 0), reverse=True)
-            groups = sorted({str(m.get("group_id") or "私聊") for m in hits})
-            print(f"用户 {args.user}：共 {len(hits)} 条记忆，出现在 {len(groups)} 个群（{'、'.join(groups)}）")
-            if not hits:
-                return 0
-            print()
-            for m in hits[: max(1, args.k)]:
-                print(f"  [{fmt_time(m.get('created', 0))}] 群 {m.get('group_id') or '私聊'}"
-                      f" · {m.get('kind')} · {display_text(m)[:80]}")
-            if len(hits) > args.k:
-                print(f"  …（其余 {len(hits) - args.k} 条省略）")
-            return 0
-
-        if args.channel_cmd == "privacy":
-            # 只能操作「调用者自己」的授权。带 --user 即以该身份操作（宿主从消息事件
-            # 提取 sender 填进来）；纯本机查 status 可以不带（本机默认信任）。
-            u = (args.user or "").strip()
-            if args.action in ("grant", "revoke", "capture-on", "capture-off") and not u:
-                print(f"用法：channel privacy {args.action} --user <user>。"
-                      "授权只能由本人执行，不能替别人操作。", file=sys.stderr)
-                return 1
-            if args.action == "grant":
-                g = (getattr(args, "group", "") or "").strip()
-                rec = consent_grant(u, getattr(args, "channel", "") or "", g,
-                                    getattr(args, "expires_days", 0) or 0)
-                scope = f"仅群 {g}" if g else "全部群/私聊（全域）"
-                exp = rec.get("expires")
-                when = f"，有效期至 ts={exp}" if exp else "，永久有效"
-                print(f"已授权对外分享关于 {u} 的记忆（范围：{scope}{when}，ts={rec['ts']}）。")
-                print("第三人现在可以在授权范围内查询关于你的记忆；用 `channel privacy revoke` 可随时撤回。")
-                return 0
-            if args.action == "revoke":
-                rec = consent_revoke(u)
-                if rec is None:
-                    print(f"{u} 本来就没有授权记录。")
-                else:
-                    print(f"已撤回 {u} 的授权（分享与自动写回一并撤回）：第三人再查关于你的记忆会被拒绝。")
-                return 0
-            if args.action in ("capture-on", "capture-off"):
-                on = args.action == "capture-on"
-                consent_capture_set(u, on)
-                if on:
-                    print(f"已允许宿主自动记录 {u} 的发言（聊天原话将写入长期记忆，随时可用 capture-off 关闭）。")
-                else:
-                    print(f"已禁止自动记录 {u} 的发言：已开启的自动写回不再写入你的消息。")
-                return 0
-            # status：带 --user 查自己的；纯本机不带 --user 则列出整张授权表
-            if u:
-                rec = load_consent().get(u) or {}
-                groups = rec.get("groups")
-                if rec.get("granted"):
-                    scope = ("、".join(sorted(str(k) for k in groups))
-                             if isinstance(groups, dict) and groups else "全域")
-                    share = f"已授权（范围：{scope}）"
-                else:
-                    share = "未授权"
-                cap_st = "允许" if rec.get("capture") else "未允许（默认不记录）"
-                print(f"{u}：分享授权={share}；自动写回={cap_st}")
-            else:
-                data = load_consent()
-                granted = [k for k, v in data.items() if v.get("granted")]
-                capturing = [k for k, v in data.items() if v.get("capture")]
-                print(f"已授权对外分享记忆的用户：{'、'.join(granted) if granted else '（无）'}")
-                print(f"已允许自动写回的用户：{'、'.join(capturing) if capturing else '（无）'}")
-            return 0
-
-        if args.channel_cmd == "owner":
-            if args.action == "list":
-                cfg = load_config()
-                owners, admins = cfg.get("owners") or [], cfg.get("admins") or []
-                print(f"owners（主人）：{'、'.join(str(x) for x in owners) if owners else '（空）'}")
-                print(f"admins（管理员）：{'、'.join(str(x) for x in admins) if admins else '（空）'}")
-                return 0
-            if not args.user:
-                print(f"用法：channel owner {args.action} <user>，如 qq:10001", file=sys.stderr)
-                return 1
-            # 门控：owner 管理只能本机（无 --caller）执行，或由已有 owner 在通道上下文执行；
-            # admin 不行（防通道内自封 owner）。--caller 是调用者身份，位置参数 user 是操作目标。
-            _ou = (getattr(args, "caller", "") or "").strip()
-            _oc = (getattr(args, "caller_channel", "") or "").strip()
-            if _ou and not is_owner(_ou):
-                # owner 管理是 owner 专属（admin 也不行，防通道内自封 owner），
-                # 不能走 _require_privileged 的 owner/admin 等权口径。
-                print(f"[拒绝] owner 管理仅限本机或已有 owner 执行"
-                      f"（当前身份 {_oc}:{_ou} 不是 owner）。", file=sys.stderr)
-                return 3
-            u = args.user.strip()
-            with _locked(HOME / "config.json"):
-                cfg = load_config()
-                lst = [str(x) for x in (cfg.get("owners") or [])]
-                if args.action == "add":
-                    if u not in lst:
-                        lst.append(u)
-                    cfg["owners"] = lst
-                    atomic_json(HOME / "config.json", cfg)
-                    print(f"已加入 owner 白名单：{u}（当前：{'、'.join(lst)}）")
-                else:
-                    if u in lst:
-                        lst.remove(u)
-                        cfg["owners"] = lst
-                        atomic_json(HOME / "config.json", cfg)
-                        print(f"已从 owner 白名单移除：{u}（当前：{'、'.join(lst) or '（空）'}）")
-                    else:
-                        print(f"{u} 本来就不在 owner 白名单里。")
-            return 0
-
+        return _cmd_channel(args)
     if args.cmd == "serve":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import panel_server
@@ -7220,212 +7464,7 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "memory":
-
-        # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
-        if getattr(args, "memory_action", None) == "scan-degenerate":
-            import memory as _mem7
-            _r = _mem7.scan_degenerate()
-            print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
-                _r["scanned"], _r["count"]))
-            for _h in _r["hits"][:20]:
-                print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
-                print("     原因：{}".format(_h["reason"]))
-                print("     预览：{}".format(_h["preview"]))
-            if _r["count"] > 20:
-                print("  …共 {} 条，只显示前 20".format(_r["count"]))
-            if _r["count"]:
-                print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
-            return 0
-        mem_cmd = getattr(args, "mem_cmd", None)
-        if mem_cmd == "export":
-            # IDEA-08 记忆交换导出
-            import mem_exchange
-            r = mem_exchange.export_exchange(out_path=args.out, include_dust=not args.no_dust)
-            print(f"已导出 {r['counts']['memories']} 条记忆 / {r['counts']['edges']} 条关联边 → {r['out']}")
-            return 0
-        if mem_cmd == "import":
-            # IDEA-08 记忆交换导入（兼容 mem0 风格）
-            import mem_exchange
-            r = mem_exchange.import_exchange(args.file, dry_run=args.dry_run,
-                                             skip_duplicates=not args.allow_dup)
-            tag = "（dry-run 预览，未写盘）" if r["dry_run"] else ""
-            print(f"格式识别：{r['format']}  共 {r['total_in_file']} 条{tag}")
-            print(f"新增 {r['added']} 条 / 跳过 {r['skipped']} 条（重复或空文本）")
-            return 0
-        if mem_cmd == "dust":
-            fn = {"fold": fold, "unfold": unfold, "revive": revive}[args.action]
-            try:
-                m = fn(args.id, args.layer) if args.action == "revive" else fn(args.id)
-            except ValueError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            verb = {"fold": "已折叠（原文收进 folded_text，只留 gist；unfold 可还原）",
-                    "unfold": "已展开还原（原文回到正文，记忆仍在淡忘区；revive 可复活）",
-                    "revive": f"已复活 → {m.get('layer')} 层"}[args.action]
-            print(f"{m['id']} {verb}")
-            print(f"  [{m.get('layer')}] {display_text(m)[:80]}")
-            return 0
-        if mem_cmd == "diagnose":
-            d = diagnose()
-            print(json.dumps(d, ensure_ascii=False, indent=2))
-            return 0
-        if mem_cmd == "fix-links":
-            r = fix_dead_links()
-            if r["fixed_records"]:
-                print(f"已清理 {r['fixed_records']} 条记忆里的 {r['removed_refs']} 个断链引用"
-                      f"（只清链不删记忆，可用 restore 回滚）")
-            else:
-                print("没有死链，库里干干净净。")
-            return 0
-        # LS7（6.15.1）：扫描全库找重复退化污染（只报告不删，按规矩走垃圾桶）
-        if mem_cmd == "scan-degenerate":
-            import memory as _mem7
-            _r = _mem7.scan_degenerate()
-            print("扫描 {} 条记忆，发现 {} 条疑似退化污染：".format(
-                _r["scanned"], _r["count"]))
-            for _h in _r["hits"][:20]:
-                print("  {} [{}] {} 字".format(_h["id"], _h["layer"], _h["len"]))
-                print("     原因：{}".format(_h["reason"]))
-                print("     预览：{}".format(_h["preview"]))
-            if _r["count"] > 20:
-                print("  …共 {} 条，只显示前 20".format(_r["count"]))
-            if _r["count"]:
-                print("\n处理建议：brain.py trash 前先人工确认，不要直接 purge。")
-            return 0
-
-        if mem_cmd == "boost":
-            try:
-                r = boost(args.id)
-            except (LookupError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"遗忘纠正完成：{r['id']}（{r.get('layer') or '?'} 层）")
-            print(f"  last_access→现在（R 回 1），稳定度 {r['old_stability']:.0f}s→{r['stability']:.0f}s")
-            if (r.get("layer") or "") == "dust":
-                print("  提示：这条在淡忘区，想整条复活回活跃层用 `memory dust revive <id>`。")
-            return 0
-        # #28 记忆冻结：保留但不主动出现（召回/注入/做梦都跳过），可随时解冻
-        if mem_cmd in ("freeze", "unfreeze"):
-            try:
-                r = set_frozen(args.id, frozen=(mem_cmd == "freeze"))
-            except (LookupError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            if not r.get("changed"):
-                print(f"{r['id']} 已经是{'冻结' if r['frozen'] else '解冻'}状态，没有改动。")
-            else:
-                print(f"{'已冻结' if r['frozen'] else '已解冻'}：{r['id']}")
-                if r["frozen"]:
-                    print("  冻结后不参与召回/启动注入/做梦合并，用 show 仍可查看；解冻立即恢复。")
-            return 0
-        # 按 id 取整条记忆（索引法注入后取正文的正路；支持唯一前缀）
-        if mem_cmd == "show":
-            import memory as _mem
-            r = _mem.fetch(args.id)
-            if not r.get("ok"):
-                print(f"[错误] {r.get('reason')}", file=sys.stderr)
-                return 1
-            m = r["memory"]
-            if args.json:
-                print(json.dumps(m, ensure_ascii=False, indent=2))
-                return 0
-            print(f"{m.get('id')}  [{m.get('layer')}] {m.get('kind')} "
-                  f"★{_num(m.get('importance'), 0.5) * 5:.0f}")
-            if m.get("index"):
-                print(f"  索引：{m['index']}")
-            print(f"  {display_text(m)}")
-            if m.get("tags"):
-                print(f"  标签：{'、'.join(m['tags'])}")
-            return 0
-
-        # 六爻位体检（只读）：把六元特征映射到 64 格，用当位/得中/有应判结构
-        if mem_cmd == "shape-audit":
-            import shape_audit as _sa
-            rep = _sa.audit(limit=args.limit)
-            if args.json:
-                print(json.dumps(rep, ensure_ascii=False, indent=2))
-                return 0 if not rep.get("error") else 1
-            print(_sa.render(rep))
-            return 0
-
-        # 软删除台账：purge 删掉的东西还能捞回来
-        if mem_cmd == "trash-list":
-            rows = trash_list(50)
-            if not rows:
-                print("软删除台账是空的（purge 时才会往里留底）。")
-                return 0
-            print(f"{len(rows)} 条留底（最近优先）：")
-            for r in rows:
-                layer = r.get("deleted_layer") or "?"
-                print(f"- {r.get('id')} · {fmt_date(r.get('deleted_at'))} · [{layer}] "
-                      f"{display_text(r)[:70]}")
-            print("\n恢复：memory trash-restore <id>（回热层，可立即 recall）")
-            return 0
-        if mem_cmd == "trash-restore":
-            try:
-                r = trash_restore(args.id)
-            except (ValueError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已恢复：{r['id']} → {r['layer']} 层（台账里这条已移除）")
-            return 0
-        # #34 物理删除：双重确认（dust 冷静期 7 天 + --confirm <id前8位>）
-        if mem_cmd == "purge":
-            # v3.52：同样先打影响面（令牌已由 --confirm 提供，视为已确认）
-            safety.confirm_destructive(
-                "物理删除记忆",
-                [f"从 {HOME} 的归档层删除 {args.id} 的正文与索引",
-                 "关联边会被切断，操作不可恢复",
-                 "冷静期未满 7 天的归档会被拒绝（该判断在 memory.purge 内）"],
-                assume_yes=True,
-            )
-            try:
-                r = purge(args.id, args.confirm)
-            except (ValueError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已物理删除：{args.id}（原在 {r['layer']} 层，关联边已切断）")
-            print("  此操作不可恢复。")
-            return 0
-        # v3.02 #10：事实保质期复核——到期列出 / 用户确认后静音
-        if mem_cmd == "review-list":
-            due = due_for_review(50)
-            if not due:
-                print("没有到期待复核的记忆。")
-                return 0
-            print(f"{len(due)} 条到期待复核（最早优先）：")
-            for m in due:
-                print(f"- {m['id']} · {fmt_date(m.get('review_by'))} 到期 · "
-                      f"[{m.get('layer')}] {display_text(m)[:80]}")
-            print("用户确认仍有效：memory review-confirm <id>；已过时就重新 remember 覆盖。")
-            return 0
-        if mem_cmd == "review-confirm":
-            try:
-                m = mark_reviewed(args.id)
-            except (LookupError, PermissionError) as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            print(f"已确认复核：{m['id']}（下次到期前不再提醒「待复核」）")
-            print(f"  [{m.get('layer')}] {display_text(m)[:80]}")
-            return 0
-        # v3.02 #25：记忆哈希链完整性校验——只报告，不自动修复
-        if mem_cmd == "integrity":
-            import memory as _mem_mod
-            r = _mem_mod.verify_integrity()
-            if getattr(args, "json", False):
-                print(json.dumps(r, ensure_ascii=False, indent=2))
-            elif r["ok"]:
-                print(f"完整性校验通过：{r['count']} 条记忆（热层+归档），哈希链完好。")
-            else:
-                print(f"完整性校验失败：第 {r['broken_pos']} 条（id={r['broken_at']}）处链断裂，"
-                      f"共扫描 {r['count']} 条。可能被手工改动或中间条目被增删；只报告不修复，"
-                      "请核对后从备份恢复或重建。", file=sys.stderr)
-            return 0 if r["ok"] else 1
-        print("用法：memory dust fold|unfold|revive <id> [--layer cortex|hippo] / "
-              "memory boost <id> / memory diagnose / memory fix-links / memory integrity",
-              file=sys.stderr)
-        return 1
-
+        return _cmd_memory(args)
     if args.cmd == "restore":
         return cmd_restore(args.archive, args.yes,
                            password=getattr(args, "password", None),
