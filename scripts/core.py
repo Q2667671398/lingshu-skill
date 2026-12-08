@@ -323,6 +323,16 @@ DEFAULT_CONFIG = {
     # 默认 1.15 —— 比一阶原文略高，因为它压缩了多条记忆的共性；
     # 设 1.0 = 不加权（退回改造前行为）。
     "reflection_boost": 1.15,
+    # LS3-139（v6.24.1）：反思触发阈值——importance 累计超过它就"该反思了"
+    # （对标 Generative Agents 的 reflection 机制）。默认 20.0：
+    # 按每条 0.6 算约 33 条记忆触发一次；设 0 = 关闭自动触发。
+    "reflection_threshold": 20.0,
+    # LS3-137（v6.24.1）：LLM 辅助增量事实抽取——capture 超长对话后抽
+    # 「事件/结果/原因/教训」四元组。**默认关闭**：灵枢的核心是纯本地零依赖，
+    # 开了才会发网络请求；关闭时 capture 行为与改造前完全一致。
+    "fact_extract": {"enabled": False, "base_url": "", "model": "",
+                     "api_key_env": "", "timeout": 20,
+                     "min_chars": 800},
     # remember 写入时的正文截断上限（字符）：单条记忆原文最长保留多少。
     "remember_max_chars": 1200,
     # 上下文水位三级防线（比例，0-1）：
