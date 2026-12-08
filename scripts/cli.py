@@ -5863,8 +5863,15 @@ def _main(argv=None) -> int:
                 print(r.get("text", ""))
             return 0
         query = " ".join(args.query)
-        # LS3-168（v6.27.0）：剥离 tag:/kind:/date: 高级过滤语法
-        from memory import parse_search_query, match_search_filters, load_all
+        # LS3-168（v6.27.0）：剥离 tag:/kind:/date: 高级过滤语法。
+        # ⚠ 注意：这里**只能**导入 cli.py 里原本不存在的名字（parse_search_query /
+        # match_search_filters）。绝不能导入 load_all —— Python 规则「函数内出现
+        # import/赋值，该名就成了整个函数的局部变量」，而 _main 前面（init 分支等）
+        # 已经在裸用 load_all（那是 brain.py 命名空间合并注入的全局名）。
+        # 一导入它就会被遮蔽成"未赋值的局部变量"，直接把 brain.py init 搞崩。
+        # 取全库请走下面的 _mem_sq 模块别名，别碰那个全局名。
+        from memory import parse_search_query, match_search_filters
+        import memory as _mem_sq
         query, _search_filters = parse_search_query(query)
         if not query and not _search_filters:
             for m in recent(args.k):
@@ -5898,7 +5905,7 @@ def _main(argv=None) -> int:
                              project=(getattr(args, "project", "") or "").strip() or None, agent_id=(getattr(args, "agent_id", "") or "").strip() or None)
         else:
             # 只有过滤条件、没有自由文本：直接全库筛，按重要度+新鲜度排序
-            _hit = [x for x in load_all() if match_search_filters(x, _search_filters)]
+            _hit = [x for x in _mem_sq.load_all() if match_search_filters(x, _search_filters)]
             _hit.sort(key=lambda x: (float(x.get("importance") or 0),
                                      float(x.get("created") or 0)), reverse=True)
             # score 传 None：纯过滤没有语义相关度，_print_mem 就不画「回忆度」那行

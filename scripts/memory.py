@@ -3162,6 +3162,11 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
             _ptraits = set()
 
     for m in records:
+        # LS3-197（v6.29.0）：_ds 每轮都先置 None。
+        # 原来它只在 _use_rrf 为假的分支里赋值，但下面 L3295 无条件读它——
+        # 一旦 _use_rrf 为真（启用向量/重排），第一次迭代就 UnboundLocalError，
+        # recall 直接崩。这是个潜伏的崩溃点，靠"平时走的是 else 分支"才没暴露。
+        _ds = None
         rel = relevance(expanded_terms, all_terms[m["id"]], idf, _avgdl) if expanded_terms else 0.0
         # 有向量分时用 RRF 名次融合（替代原来的 max 抢占）；否则保持纯词法分
         if _use_rrf:

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import shutil
 import statistics
@@ -32,8 +33,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BRAIN = ROOT / "brain.py"
-BASELINE = ROOT.parent / "tests" / "bench-baseline.json"
-CHECK_RATIO = 1.5
+# LS3-197（v6.29.0）：基线路径可用环境变量覆盖。
+# CI 里必须这么做——runner 与本地机器绝对耗时不可比，所以 CI 先在同机跑一次
+# 生成临时基线，再用它比对，才是有意义的"同机回归"门禁（不污染仓库基线）。
+BASELINE = Path(os.environ.get("BRAIN_BENCH_BASELINE")
+                or (ROOT.parent / "tests" / "bench-baseline.json"))
+# 回归阈值：默认 ×1.2（允许 20% 抖动）。可用 --ratio 或 BRAIN_BENCH_RATIO 覆盖。
+# 原值是 1.5（50%），太宽松——真慢了一半才发现，用户早就感觉到卡了。
+CHECK_RATIO = float(os.environ.get("BRAIN_BENCH_RATIO") or 1.2)
 
 TOPICS = ["部署", "数据库", "前端", "算法", "会议", "测试", "文档", "安全",
           "缓存", "权限", "日志", "重构", "网络", "备份", "监控", "配置"]
@@ -75,10 +82,17 @@ def _save_baseline(n: int, results: dict) -> None:
 
 
 def _check_baseline(n: int, results: dict) -> int:
-    """与基线比对 p50；超过 CHECK_RATIO 倍告警并返回 1。
+    """与基线比对 **P95**；超过 CHECK_RATIO 倍判失败（返回 1）。
 
-    不同 n / 不同机器之间绝对值不可比，所以只做"同机回归"的粗门禁；
-    没有基线文件时直接放行（首次接入不阻塞）。
+    LS3-197（v6.29.0）改动：
+      · 主指标从 p50 换成 **p95** —— 用户卡不卡由长尾决定；p50 好但 p95 炸
+        依然难受，只盯 p50 会放过"偶发很慢"的回归。
+      · n 不一致时**真的**跳过判定。原实现打印"仅打印不判定"却仍可能返回 1，
+        自相矛盾（拿 n=1000 的基线去判 n=300 的结果必然误报）。
+      · 旧基线没有 p95 字段时回退到 p50，保持向后兼容。
+
+    不同机器之间绝对值不可比，所以这只是"同机回归"门禁：CI 里先 --save
+    生成临时基线再 --check，两次都在同一 runner 上，才可比。
     """
     if not BASELINE.is_file():
         print(f"[bench] 未找到基线 {BASELINE}，跳过比对（先跑一次 --save）")
@@ -88,23 +102,55 @@ def _check_baseline(n: int, results: dict) -> int:
     except (OSError, ValueError) as e:
         print(f"[bench] 基线读取失败（{e}），跳过比对")
         return 0
+
     base_res = base.get("results") or {}
-    if int(base.get("n") or 0) != n:
-        print(f"[bench] 基线 n={base.get('n')} 与本轮 n={n} 不同，仅打印不判定")
+    base_n = int(base.get("n") or 0)
+    if base_n != n:
+        # 规模不同 -> 耗时本就不可比，比对毫无意义。直接放行。
+        print(f"[bench] 基线 n={base_n} 与本轮 n={n} 不同，跳过判定（规模不同不可比）")
+        return 0
+
     worst = 0
-    print("\n===== 与基线比对（阈值 ×{:.1f}）=====".format(CHECK_RATIO))
+    judged = 0
+    print("")
+    print("===== 与基线比对（P95，阈值 x{:.2f}）=====".format(CHECK_RATIO))
+    print("{:<10} {:>11} {:>11} {:>8}  {}".format(
+        "项目", "基线P95", "本次P95", "倍数", "判定"))
     for name, samples in results.items():
         if not samples or name not in base_res:
             continue
-        cur = _pctl(samples)["p50"]
-        old = float(base_res[name].get("p50") or 0)
-        if old <= 0:
+        cur = _pctl(samples)
+        cur_p95 = cur["p95"]
+        # 旧基线可能只有 p50：回退，别让格式升级把老基线全判失败
+        old_p95 = float(base_res[name].get("p95")
+                        or base_res[name].get("p50") or 0)
+        if old_p95 <= 0:
             continue
-        ratio = cur / old
-        flag = "WARN" if ratio > CHECK_RATIO else "ok"
-        print(f"{name:<10} 基线 {old*1000:7.0f} ms → 本次 {cur*1000:7.0f} ms  ×{ratio:.2f}  [{flag}]")
-        if ratio > CHECK_RATIO:
+        ratio = cur_p95 / old_p95
+        judged += 1
+        over = ratio > CHECK_RATIO
+        flag = "FAIL" if over else "ok"
+        print("{:<10} {:>9.0f}ms {:>9.0f}ms {:>7.2f}x  [{}]".format(
+            name, old_p95 * 1000, cur_p95 * 1000, ratio, flag))
+        # p50 一并显示，便于区分"整体变慢"和"只有长尾变慢"
+        old_p50 = float(base_res[name].get("p50") or 0)
+        if old_p50 > 0:
+            print("           (参考 p50: {:.0f}ms -> {:.0f}ms  x{:.2f})".format(
+                old_p50 * 1000, cur["p50"] * 1000, cur["p50"] / old_p50))
+        if over:
             worst = 1
+
+    if judged == 0:
+        print("[bench] 没有可比对的项目（基线缺对应指标），跳过判定")
+        return 0
+    if worst:
+        print("")
+        print("[bench] [FAIL] 有项目 P95 超过基线 x{:.2f}，判定为性能回归。"
+              .format(CHECK_RATIO))
+        print("        若确实接受新的性能水平，跑 `bench.py --quick --save` 更新基线。")
+    else:
+        print("")
+        print("[bench] [OK] 全部项目 P95 在 x{:.2f} 阈值内。".format(CHECK_RATIO))
     return worst
 
 
@@ -115,8 +161,15 @@ def main() -> int:
     ap.add_argument("--quick", action="store_true", help="快速模式：n=300")
     ap.add_argument("--keep", action="store_true", help="保留临时库（调试用）")
     ap.add_argument("--save", action="store_true", help="把本次结果存为基线")
-    ap.add_argument("--check", action="store_true", help="与基线比对，超 1.5 倍退出 1")
+    ap.add_argument("--check", action="store_true",
+                    help="与基线比对 P95，超阈值退出 1（默认 x1.2）")
+    ap.add_argument("--ratio", type=float, default=None,
+                    help="回归阈值倍数，默认 1.2（也认环境变量 BRAIN_BENCH_RATIO）")
     opts = ap.parse_args()
+    # --ratio 覆盖模块级阈值（环境变量已在模块加载时读过，命令行优先级最高）
+    global CHECK_RATIO
+    if opts.ratio is not None and opts.ratio > 0:
+        CHECK_RATIO = float(opts.ratio)
     if opts.quick:
         opts.n = min(opts.n, 300)
 

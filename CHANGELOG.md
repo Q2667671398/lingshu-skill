@@ -1,5 +1,70 @@
 # 更新日志
 
+## v6.28.2（2026-12-08）
+
+### 🚑 两个紧急修复 + ⚡ 性能回归门禁进 CI
+
+#### 紧急修复 1：`brain.py init` 全程崩溃（v6.27.0 ~ v6.28.1 都受影响）
+
+**症状**：
+
+```
+UnboundLocalError: cannot access local variable 'load_all'
+  at cli.py:5619  if not args.force and not load_all() and not load_archive():
+```
+
+**根因**：v6.27.0 给 `recall` 加高级搜索语法时，我在 `_main` 里写了
+`from memory import parse_search_query, match_search_filters, load_all`。
+Python 规则是「函数内一旦出现某名的 import/赋值，该名就是这个函数的**局部变量**」——
+于是 `load_all` 被绑成了 `_main` 的局部名，而 `_main` 前面的 init 分支
+（L5619）已经在裸用它了，那时还没执行到 import 那一行 → UnboundLocalError。
+
+而那个裸 `load_all` 本来是从 `brain.py` 的双向命名空间合并
+（`globals().update(...)`）注入进来的**全局名**，被局部 import 一遮蔽就全断了。
+
+**修法**：局部只导入 cli.py 里原本不存在的名字（`parse_search_query` /
+`match_search_filters`），取全库改走模块别名 `_mem_sq.load_all()`，绝不碰那个全局名。
+代码里加了注释说明这个坑，防止以后再踩。
+
+#### 紧急修复 2：`recall` 在启用向量/重排时必崩
+
+**症状**：`UnboundLocalError: cannot access local variable '_ds'`
+
+**根因**：`memory.py` 的 recall 主循环里，`_ds` **只在 `_use_rrf` 为假的分支**赋值，
+但循环体后面无条件读它（`if _ds is not None: _parts["dense"] = ...`）。
+一旦 `_use_rrf` 为真（启用向量/重排），第一次迭代就崩。
+
+这是个潜伏已久的崩溃点，一直靠"平时走的是 else 分支"才没暴露。
+
+**修法**：每轮循环开头先 `_ds = None`。
+
+#### LS3-197（高）bench 性能回归门禁进 CI
+
+`bench.py --check` 原来有两个问题：
+
+| 原状 | 改成 |
+|---|---|
+| 主指标是 **p50** | 主指标换成 **p95**——用户卡不卡由长尾决定，只盯 p50 会放过"偶发很慢"的回归 |
+| 阈值 **×1.5**（50%） | 默认 **×1.2**（20%），可用 `--ratio` 或 `BRAIN_BENCH_RATIO` 覆盖 |
+| n 不一致时打印"不判定"却仍可能返回 1 | 真的跳过判定（拿 n=1000 基线判 n=300 结果必然误报） |
+| 基线路径硬编码 | 支持 `BRAIN_BENCH_BASELINE` 环境变量 |
+
+**CI 里怎么用**（新增 `bench` job）：**同一 runner 跑两轮**——先
+`--quick --save` 生成临时基线（落在 `runner.temp`，不污染仓库），再 `--quick --check`
+与它比对。两次同机同环境，P95 才是可比的，才能抓出"这个 PR 让 recall 慢了 30%"。
+
+直接拿仓库里 `tests/bench-baseline.json` 去 CI 上比是**没意义**的——那份基线是在
+开发者 Windows 本机生成的，和 ubuntu-latest runner 绝对耗时不是一回事。
+
+**验证**：
+- 正向：两轮跑完全部 `[ok]`，退出码 0
+- 负向（必须做）：人为把阈值压到 `--ratio 0.5`，正确报 `[FAIL]` 并退出 1
+  ——证明这不是"恒真通过"的摆设检查
+- 另验：基线 n 不匹配时正确跳过判定并退出 0
+
+---
+
+
 ## v6.28.1（2026-12-08）
 
 ### 🚑 紧急修复 v6.28.0 面板损坏 + 🧷 永久记忆 + 📄 文档与隐私清理
