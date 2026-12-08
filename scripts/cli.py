@@ -2123,7 +2123,12 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
                                   "\n".join(body), mood=mood_brief(),
                                   tags=["每日例行", "自省日记"],
                                   memory_ids=[m["id"] for m in mems[:12] if m.get("id")],
-                                  append_same_day=not force)
+                                  # LS3-DIARY-FIX（v6.20.2）：append_same_day 必须恒为 True。
+                                  # 原来写的是 not force —— force=True 时跳过去重，同一天会留下
+                                  # 多篇几乎一样的日记（实测 12-08 有两篇：48件事/53件事）。
+                                  # force 的语义是"忽略时间间隔立刻重编"，不是"允许一天多篇"；
+                                  # 一天只能有一篇，force 只让那篇重新生成。
+                                  append_same_day=True)
     st["last_run"] = now_ts()
     st["last_date"] = today
     st["mems_count"] = len(mems)
