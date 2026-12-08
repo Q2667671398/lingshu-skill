@@ -108,7 +108,7 @@ def actr_base_level(m: dict, now: int, d: float = 0.5) -> float:
         return 0.0
     if n <= 0:
         return 0.0
-    day = 86400.0
+    day = float(DAY)   # LS3-080（v6.26.0）：改用 core.DAY 常量，替代原来的秒数硬编码
     last = _num(m.get("last_access"), _num(m.get("created"), now))
     first = _num(m.get("created"), last)
     span = max(1.0, last - first)

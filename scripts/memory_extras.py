@@ -44,7 +44,7 @@ def abstract_make(text: str, max_chars: int = 120) -> str:
 def stamp_abstract(limit: int = 30, days: int = 7, dry_run: bool = False) -> dict:
     """给近期没有 abstract 的记忆补摘要（一次一条模型调用，故有 limit）。"""
     now = now_ts()
-    cut = now - max(0, int(days)) * 86400
+    cut = now - max(0, int(days)) * core.DAY   # LS3-083（v6.26.0）：DAY 常量替换魔法数字
     done, skipped, errors = 0, 0, []
     if not (core.load_config() or {}).get("summary", {}).get("enabled"):
         return {"done": 0, "skipped": 0,

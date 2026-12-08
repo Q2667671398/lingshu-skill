@@ -1,5 +1,45 @@
 # 更新日志
 
+## v6.26.0（2026-12-08）
+
+### 🧠 记忆引擎深化收尾 + 🕐 时间常量规范化（8 项待办）
+
+#### LS3-137（严重）LLM 辅助增量事实抽取 —— 记忆引擎 20/20 全清
+
+capture 链路对超长对话自动抽「事件 / 结果 / 原因 / 教训」四元组 episode，
+对标 Mem0 增量抽取管线。落地要点：
+
+- **opt-in，默认关闭**：`config.fact_extract.enabled=False`，关闭时零网络、零依赖，
+  老部署行为完全不变。
+- **无第三方依赖**：用标准库 urllib 直连 OpenAI 兼容接口，不需要 openai 包。
+- **失败静默回落**：抽取失败绝不阻塞 capture，正文照常入 hippocampus。
+- 抽出的事实另写一条 `kind=insight` 记忆，正文照常同时落库。
+
+**实测**：默认关闭时零网络调用；开启后（本地假 OpenAI 服务）正确抽出事实并落库；
+`Bearer` 鉴权头正确；关闭后不再调用。
+
+#### LS3-079/080/081/083/084/086/088（中）魔法时间数字 → HOUR/DAY/WEEK 常量
+
+core.py 早就定义了 `HOUR=3600 / DAY=86400 / WEEK=604800`，但仍有散落硬编码。
+本轮把 7 个文件里的魔法数字全部换成常量，让「这是多长时间」一眼可读：
+
+| 文件 | 改动 |
+|---|---|
+| growth_parts.py | 4 处 → `brain.HOUR` / `brain.DAY` |
+| mem_score.py | `day=86400.0` → `float(DAY)` |
+| mem_topic.py | `/3600.0` → `/float(HOUR)` |
+| memory_extras.py | `*86400` → `*core.DAY` |
+| panel_data.py | `/3600.0` → `/float(core.HOUR)` |
+| panel_settings.py | 2 处 UI 上界 → `core.DAY` / `core.HOUR` |
+| shadow_memory.py | `*86400` → `*core.DAY` |
+
+**验证**：7 文件编译通过 + 真实 import 通过（这一步专抓 py_compile 抓不到的 NameError）；
+panel_settings 上界在模块加载期正确求值（86400/3600）；`_fmt_ago` 各档位、
+`knowledge_fade_phase` 相位边界、`actr_base_level` 全部行为不变。
+
+---
+
+
 ## v6.25.1（2026-12-08）
 
 ### 🔁 持续任务 + 📋 项目复盘记忆（两个新能力）

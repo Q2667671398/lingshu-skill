@@ -129,7 +129,7 @@ def topic_touch(name: str, type_: str = "", weight: float = 0.8,
             evicted = [r["name"] for r in evicted_items]
             for ev in evicted_items:
                 try:
-                    dur_h = round((now_evict - float(ev.get("ts") or now_evict)) / 3600.0, 1)
+                    dur_h = round((now_evict - float(ev.get("ts") or now_evict)) / float(HOUR), 1)
                     log_event("topic_pop", f"话题出栈：{ev.get('name')}（驻留 {dur_h}h，turns={ev.get('turns', 1)}）")
                 except Exception as _e:
                     log_event("mem_topic", f"静默异常: {_e}", level="warn")  # LS3-OBS

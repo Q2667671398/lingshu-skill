@@ -1,24 +1,24 @@
 {
-  "version": "6.25.1",
+  "version": "6.26.0",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "1ff1bca85009e4bd384443e931a07267591c0fd9424c122896f432757cd77952",
-      "size": 530864
+      "sha256": "574d7a215896774f97396524d8673470f16795ab7a1f1b614922b01ff7567a01",
+      "size": 532774
     },
     "README.md": {
       "sha256": "f585ecfbd7456e5ed47850c7e89ad74d938109a4f4650f43c08e0ae81fd40d33",
       "size": 114527
     },
     "SKILL-lite.md": {
-      "sha256": "9b3f2118a69563c5e55c4b73ff80451b0d8aed7ccf2305f6045004f0666cecc1",
+      "sha256": "ae3e54483c96cd0401d193a8c444c85637ca53cd7ef7a73c71ec03e40e408813",
       "size": 4534
     },
     "SKILL-tiny.md": {
-      "sha256": "bf837e180b1723494438e7cf9ffe7fd3ed31559a10f75e9e9162bf61dfd2330c",
+      "sha256": "99526b6d95a373548825e55d4ed7bded155a29246eebed7b997d4f438926f0e6",
       "size": 2007
     },
     "SKILL.md": {
-      "sha256": "dc580292b5442b5383962233c44a3b7372dabe8d6090c54a38743e8843134a83",
+      "sha256": "fc220683a6651d9869f5b6296a8a94c71043c43b62b9f2caf7e0ed2015d3ea5e",
       "size": 27079
     },
     "assets/lingshu-icon-preview.png": {
@@ -130,7 +130,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "1e9076f08ae65c92ef40d9bf185bd390da1be450a1545ed1900af580dd7930a8",
+      "sha256": "36c12cd35f7353e86aeb9dd56599c86cb7dafcc1fea12e53de709e9379a10dca",
       "size": 1551
     },
     "scripts/anchor_retention.py": {
@@ -234,8 +234,8 @@
       "size": 268588
     },
     "scripts/growth_parts.py": {
-      "sha256": "84321f429394aaf1295e445e46ef2f09ab6881e66c47d16cb789eff86279b572",
-      "size": 11435
+      "sha256": "38606c7d6b53c50c5cd0ff8cebf8be4ef3bbd42d62e157be35901e3fe066318e",
+      "size": 11567
     },
     "scripts/hooks/pre-commit": {
       "sha256": "14dafabbfd698f7e510411b144ec624affe41023113b1ffd0f1aa8f3e623a275",
@@ -281,25 +281,29 @@
       "sha256": "edfae9084778392989a9ed16c254ceb8a4084153ed6b2a768432c3fc6282d87d",
       "size": 13296
     },
+    "scripts/mem_extract.py": {
+      "sha256": "bbd78e7cf3a4854610da8ad4bda28f0f84609cccfa33ef89ed1b54b217fcfacf",
+      "size": 5657
+    },
     "scripts/mem_lesson.py": {
       "sha256": "efc91290a603916a053ef7f2429a0e5c6a36e224ef6f67a626830c42617863a0",
       "size": 8701
     },
     "scripts/mem_score.py": {
-      "sha256": "e0b35cca46f0168e4c7add0c901250fb76508a9fbf7776617093aef899671035",
-      "size": 16136
+      "sha256": "745d23d1bc541cf46d50b09d43d692048d9a7d59501397bca4ebe5f17b927522",
+      "size": 16222
     },
     "scripts/mem_topic.py": {
-      "sha256": "524e03311a523582a55b1d7656fe5334b4ea5afa520bfc080f742e018bba0442",
-      "size": 8519
+      "sha256": "f777dd56e170cb85c043776a98cae06c76033340c7c011587f61a1c990207aba",
+      "size": 8524
     },
     "scripts/memory.py": {
       "sha256": "5fc3f8d7c5428898edb657871c89238fbefbaaa2371f28a7e76fd82cfaea161e",
       "size": 399680
     },
     "scripts/memory_extras.py": {
-      "sha256": "4adb61400c5224c90aa54f059267f795c6348a251d93cd173d79fff157d57d90",
-      "size": 8092
+      "sha256": "2803c339760593bea4eb8b16faa79c15355f6628de8d4ee043009f408d4719ae",
+      "size": 8151
     },
     "scripts/npm_prepack.py": {
       "sha256": "d62c491a6f9edfcab2dd465a995e72df879a61b4da26ae0fe76121c8adc77e02",
@@ -318,8 +322,8 @@
       "size": 32788
     },
     "scripts/panel_data.py": {
-      "sha256": "395f79e4cdfaf662c8ad60e9364bcbd1e731b1672b368df8afd2d2475e48206e",
-      "size": 7962
+      "sha256": "9b4af3db01d7405fe9d6e96315b2e46dae1fd1d2fe2a011033a3fdce6f035848",
+      "size": 7997
     },
     "scripts/panel_icon.py": {
       "sha256": "8b766740c547087c4d40ab7031a8b6845f3e0bdd3893079d2da22bb9c9694a9f",
@@ -334,8 +338,8 @@
       "size": 168161
     },
     "scripts/panel_settings.py": {
-      "sha256": "1d33fc5bf46ee64e3d1b052ecfa1b998a5da55a58e55807182a7214f8594b15b",
-      "size": 13611
+      "sha256": "fff8f9d679e507896e22c9b4196b843fa500f017c3f9e5d2b824fb83c1a866d9",
+      "size": 13619
     },
     "scripts/panel_shortcut.py": {
       "sha256": "ff111c8e183f748f298adec01ea770703c0756342887a899036d18bd3bda5ee8",
@@ -369,6 +373,10 @@
       "sha256": "dbac22a84de071dc73c0b17eed7dd1fb8ee52b526268f2bfa134220a875ffb27",
       "size": 9122
     },
+    "scripts/retro.py": {
+      "sha256": "08f3c82c317aa863875a68381754e8435a2518421843b8a100a7883eff26d887",
+      "size": 9808
+    },
     "scripts/rss_ingest.py": {
       "sha256": "1b868ec5108bce26dc6aaf4dc0402391be8919412469e7d369fd37ba4145da60",
       "size": 7549
@@ -398,8 +406,8 @@
       "size": 6949
     },
     "scripts/shadow_memory.py": {
-      "sha256": "3543198649a9b8b70cdcaa591f71eeb48da1eb47440b988cfbe31f2c63a3715a",
-      "size": 6413
+      "sha256": "e382c75fdd3fcddeb0628e1c7bde710c730a02b809e0fe82de64b3799a66ea1b",
+      "size": 6472
     },
     "scripts/shape_audit.py": {
       "sha256": "3c361b8138d95c1e11476092e4d4da2eba71d9ed5300857bb3ce9113a8bf3be7",
@@ -424,6 +432,10 @@
     "scripts/sync_engine.py": {
       "sha256": "2de14edcd72ce29ab04efd09a92314ceb608504dd5bd3ffc96fbac6a61bd445c",
       "size": 7498
+    },
+    "scripts/task.py": {
+      "sha256": "b01b33f2f47d81e6da4835c043bb1ba66cebdfa6be8f9cbd704fb7216f1152e6",
+      "size": 12395
     },
     "scripts/timeline.py": {
       "sha256": "3adb5f51044d76793ec5f85b9b79ac056b057fd13deef25b476739bc7b1bdde7",
