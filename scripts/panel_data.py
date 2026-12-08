@@ -117,7 +117,7 @@ def list_backups(limit: int = 30) -> dict:
                 man_err = "total_records 字段类型异常"
         if records is None:
             records = _count_in_zip(p)      # 老备份没清单：解包数一遍
-        age_h = max(0.0, (time.time() - st.st_mtime) / 3600.0)
+        age_h = max(0.0, (time.time() - st.st_mtime) / float(core.HOUR))   # LS3-084（v6.26.0）
         # 可疑判定：空壳字节 / 记录数明显少于当前库
         bad_size = st.st_size < 2048
         bad_records = records is not None and records < threshold

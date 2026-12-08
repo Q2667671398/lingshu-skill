@@ -102,7 +102,7 @@ def stamp(memory_id: str) -> bool:
 def stamp_recent(days: int = 1, limit: int = 50) -> dict:
     """给最近 N 天没影子的记忆补影子（批量，供 cron/dream 顺带跑）。"""
     now = now_ts()
-    cut = now - max(0, int(days)) * 86400
+    cut = now - max(0, int(days)) * core.DAY   # LS3-088（v6.26.0）：DAY 常量替换魔法数字
     snap = snapshot_persona()
     done = 0
     with core._locked(core.HOME / "hippocampus.jsonl"):

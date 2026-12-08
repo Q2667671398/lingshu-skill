@@ -174,10 +174,10 @@ def _ver(v) -> object:
 def _fmt_ago(secs: float) -> str:
     import brain  # 延迟导入：导入期成环风险见模块 docstring
     secs = max(0.0, secs)  # 系统时钟回拨/last 写了未来时间时会出现负数，钳为 0
-    if secs < 3600:
+    if secs < brain.HOUR:                                   # LS3-079（v6.26.0）：HOUR 常量
         return f"{secs / 60:.0f} 分钟"
     if secs < brain.DAY:
-        return f"{secs / 3600:.1f} 小时".replace(".0", "")
+        return f"{secs / brain.HOUR:.1f} 小时".replace(".0", "")
     return f"{secs / brain.DAY:.1f} 天".replace(".0", "")
 
 
@@ -225,9 +225,9 @@ def knowledge_fade_phase(rec: dict, now: float | None = None) -> str:
     if ts <= 0:
         return "active"   # 时间不明的条目不推测新鲜程度（借鉴 memory_policy 对 unknown 的处理）
     days = (now if now is not None else brain.now_ts()) - ts
-    if days < FADE_ACTIVE_DAYS * 86400:
+    if days < FADE_ACTIVE_DAYS * brain.DAY:      # LS3-079（v6.26.0）：DAY 常量
         return "active"
-    if days < FADE_DORMANT_DAYS * 86400:
+    if days < FADE_DORMANT_DAYS * brain.DAY:
         return "fading"
     return "dormant"
 
