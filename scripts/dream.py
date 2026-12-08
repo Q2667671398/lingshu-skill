@@ -677,7 +677,17 @@ def dream_priority() -> dict:
         log_event("dream", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
-    # 4) 召回使用率偏低 → 该蒸馏而非继续囤
+    # LS3-139（v6.24.1）：重要性累计触发反思——碎片攒够了就抽象成高层结论
+    try:
+        _rd = reflection_due()
+        reasons["reflection_cum"] = _rd["cum"]
+        if _rd["due"]:
+            actions.append("reflect")
+            score -= 0.25
+    except Exception as _e:
+        log_event("dream", f"reflection_due 判定失败：{_e}", level="warn")
+
+        # 4) 召回使用率偏低 → 该蒸馏而非继续囤
     try:
         um = _mem.usage_metrics()
         reasons["recall_rate"] = um.get("rate", 0.0)

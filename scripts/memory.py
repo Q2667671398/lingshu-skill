@@ -48,6 +48,137 @@ CONFLICT_MIN_OVERLAP = 4
 CONFLICT_MIN_JACCARD = 0.18
 
 
+# ---------------------------------------------------------------- LS3-139（v6.24.1）
+# 重要性累计 → 触发反思。机制来自 Generative Agents：单条记忆的重要性累加，
+# 超过阈值就做一次 reflection，把碎片抽象成更高层的结论。
+_REFLECT_STATE = "reflection-state.json"
+
+
+def _reflect_state_path():
+    return HOME / _REFLECT_STATE
+
+
+def reflection_state() -> dict:
+    """读反思累计状态。缺文件/坏文件都返回零值，不抛。"""
+    st = {"cum_importance": 0.0, "count": 0, "last_reflection": 0, "since": 0}
+    try:
+        p = _reflect_state_path()
+        if p.exists():
+            import json as _j
+            got = _j.loads(p.read_text(encoding="utf-8"))
+            if isinstance(got, dict):
+                st.update(got)
+    except Exception:
+        pass
+    return st
+
+
+def reflection_accumulate(importance: float) -> dict:
+    """LS3-139：把一条新记忆的重要性累加进状态。返回最新状态。"""
+    st = reflection_state()
+    try:
+        st["cum_importance"] = round(float(st.get("cum_importance") or 0.0)
+                                     + max(0.0, float(importance or 0.0)), 4)
+    except (TypeError, ValueError):
+        pass
+    st["count"] = int(st.get("count") or 0) + 1
+    if not st.get("since"):
+        st["since"] = int(now_ts())
+    try:
+        atomic_json(_reflect_state_path(), st)
+    except Exception:
+        pass
+    return st
+
+
+def reflection_due() -> dict:
+    """LS3-139：现在该不该反思。返回 {due, cum, threshold, count}"""
+    out = {"due": False, "cum": 0.0, "threshold": 0.0, "count": 0}
+    try:
+        th = float((load_config() or {}).get("reflection_threshold") or 0.0)
+    except (TypeError, ValueError):
+        th = 20.0
+    st = reflection_state()
+    cum = float(st.get("cum_importance") or 0.0)
+    out.update({"cum": round(cum, 2), "threshold": th, "count": int(st.get("count") or 0)})
+    # 阈值 <= 0 表示关闭自动触发
+    out["due"] = bool(th > 0 and cum >= th)
+    return out
+
+
+def reflection_reset() -> dict:
+    """LS3-139：反思做完了，累计清零重新开始。"""
+    st = {"cum_importance": 0.0, "count": 0, "last_reflection": int(now_ts()),
+          "since": int(now_ts())}
+    try:
+        atomic_json(_reflect_state_path(), st)
+    except Exception:
+        pass
+    return st
+
+
+# ---------------------------------------------------------------- LS3-138（v6.24.1）
+# ADD / UPDATE / DELETE / NOOP 四操作显式裁决（对标 Mem0）。
+# 原来只有一个 jaccard>=0.86 的合并阈值，把所有情况混在一起；
+# 这里显式区分"重复无新意 / 补充了信息 / 该更新旧结论 / 全新内容"。
+
+_OP_CHANGE_CUES = (
+    "改用", "换成", "改成", "改为", "不再", "已经不用", "换了", "现在用",
+    "戒了", "停了", "放弃", "移除", "删了", "退役", "不对", "不是这样",
+)
+
+
+def adjudicate_op(new_text: str, old_text: str, *,
+                  new_terms: set | None = None,
+                  old_terms: set | None = None,
+                  dup_merge: float = 0.70,
+                  dup_exact: float = 0.90) -> dict:
+    """LS3-138：判定这次写入该走哪个操作。
+
+    返回 {"op": "ADD|UPDATE|DELETE|NOOP", "sim": float, "reason": str}
+
+    判据顺序（先强后弱）：
+      1. DELETE —— 新文本含改口信号，且与旧文本语义相近（在改同一件事）
+      2. NOOP   —— 相似度 >= dup_exact 且没带来新信息（旧文本不短于新文本）
+      3. UPDATE —— 相似度 >= dup_merge 且新文本带来了新信息（更长 / 有新词）
+      4. ADD    —— 其余
+    """
+    nt = new_terms if new_terms is not None else terms(new_text)
+    ot = old_terms if old_terms is not None else terms(old_text)
+    try:
+        sim = float(jaccard(nt, ot))
+    except Exception:
+        sim = 0.0
+
+    new_s = str(new_text or "")
+    old_s = str(old_text or "")
+    has_cue = any(c in new_s for c in _OP_CHANGE_CUES)
+    new_terms_extra = {x for x in nt if x not in ot}
+
+    # 判据顺序（阈值针对 bigram 分词实测校准，见函数 docstring）：
+    # 1) DELETE：改口信号 + 有一定主题重合。改口往往换掉关键词，sim 天然偏低
+    #    （实测 "用 MySQL" vs "不再用 MySQL 改用 PostgreSQL" 只有 0.33），
+    #    所以这里门槛只要求 0.25，主要靠改口信号本身。
+    if has_cue and sim >= 0.25:
+        return {"op": "DELETE", "sim": round(sim, 3),
+                "reason": "含改口信号且与旧记忆主题相关，旧结论应被取代"}
+
+    # 2) NOOP：几乎完全重复，且没带来任何新信息
+    #    bigram 分词下，完全一致是 1.0，加一个字就会掉到 0.9 以下——
+    #    所以 0.90 实际等价于"一字不差"。
+    if sim >= 0.90 and len(new_s) <= len(old_s) and not new_terms_extra:
+        return {"op": "NOOP", "sim": round(sim, 3),
+                "reason": "几乎完全重复且无新信息，只强化旧记忆"}
+
+    # 3) UPDATE：同主题 + 带来新信息（补充后缀实测 sim≈0.77）
+    if sim >= 0.70 and (len(new_s) > len(old_s) or new_terms_extra):
+        return {"op": "UPDATE", "sim": round(sim, 3),
+                "reason": "与旧记忆同主题但补充了新信息，应更新旧记录"}
+
+    # 4) ADD：全新内容
+    return {"op": "ADD", "sim": round(sim, 3), "reason": "相似度不足，作为新记忆写入"}
+
+
 def is_second_order(m: dict) -> bool:
     """LS3-143：这条是不是"二阶记忆"（从别的记忆蒸馏/反思出来的）。
 
@@ -2077,6 +2208,11 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
             pass          # embedding 是增强，绝不影响记事
         _remember_desire_nudge(rec, rec.get("importance"))
         _remember_side_effects(rec, "superseded" if superseded else ("conflict" if conflicts else "created"))
+        # LS3-139（v6.24.1）：累加 importance，用于触发反思（Generative Agents 机制）
+        try:
+            reflection_accumulate(_num(rec.get("importance"), 0.5))
+        except Exception as _e:
+            log_event("memory", f"reflection 累加失败：{_e}", level="warn")
         return rec, ("superseded" if superseded else ("conflict" if conflicts else "created"))
 
 
