@@ -496,6 +496,134 @@ def schedule_allows_dream(when: float | None = None) -> bool:
         return True
 
 
+# ---------------------------------------------------------------- LS3-147（v6.23.1）
+# 冲突池自动裁决。设计要点：**宁可不裁，也不错裁** ——
+# 冲突往往涉及"用户到底怎么想"，猜错比不猜更糟。所以只在信号足够强时动手。
+_CHANGE_CUES = (
+    "改用", "换成", "改成", "改为", "不再", "已经不用", "换了", "现在用",
+    "现在不用", "戒了", "停了", "放弃", "移除", "删了", "退役",
+)
+
+
+def _has_change_cue(text: str) -> bool:
+    s = str(text or "")
+    return any(c in s for c in _CHANGE_CUES)
+
+
+def _cred(m: dict) -> float:
+    """取记忆的可信度分；拿不到就用中性值。"""
+    try:
+        import mem_score as _ms
+        return float(_ms.credibility(m))
+    except Exception:
+        return 0.5
+
+
+def auto_arbitrate_conflicts(dry_run: bool = False) -> dict:
+    """扫描 conflicts.jsonl 的 pending 条目，能明确裁决的就裁掉。
+
+    返回 {"scanned": n, "resolved": [...], "left_pending": [...], "errors": [...]}
+    """
+    cf = HOME / "conflicts.jsonl"
+    out = {"scanned": 0, "resolved": [], "left_pending": [], "errors": []}
+    if not cf.exists():
+        return out
+    try:
+        rows = [json.loads(l) for l in cf.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError as e:
+        out["errors"].append(str(e))
+        return out
+
+    pending = [r for r in rows if str(r.get("status") or "") == "pending"]
+    out["scanned"] = len(pending)
+    if not pending:
+        return out
+
+    # 索引当前记忆，拿到双方最新状态
+    try:
+        idx = {m.get("id"): m for m in _mem.load_all() if m.get("id")}
+    except Exception as e:
+        out["errors"].append("load_all 失败：%s" % e)
+        return out
+
+    changed = False
+    for r in pending:
+        nid, oid = r.get("new_id"), r.get("old_id")
+        newm, oldm = idx.get(nid), idx.get(oid)
+        if not newm or not oldm:
+            out["left_pending"].append({"pair": [oid, nid], "why": "记忆已不存在"})
+            continue
+
+        # —— 判据 1：改口信号（最强）——
+        new_cue = _has_change_cue(newm.get("text"))
+        old_cue = _has_change_cue(oldm.get("text"))
+        winner = loser = None
+        decided_by = ""
+        if new_cue and not old_cue:
+            winner, loser, decided_by = newm, oldm, "新记忆含改口信号、旧记忆没有"
+        elif old_cue and not new_cue:
+            winner, loser, decided_by = oldm, newm, "旧记忆含改口信号、新记忆没有"
+        else:
+            # —— 判据 2：可信度差 >= 0.3 ——
+            cn, co = _cred(newm), _cred(oldm)
+            if abs(cn - co) >= 0.3:
+                if cn > co:
+                    winner, loser, decided_by = newm, oldm, "可信度高 %.2f 对 %.2f" % (cn, co)
+                else:
+                    winner, loser, decided_by = oldm, newm, "可信度高 %.2f 对 %.2f" % (co, cn)
+            else:
+                # —— 判据 3：重要度差 >= 0.3 ——
+                inn = _num(newm.get("importance"), 0.5)
+                ino = _num(oldm.get("importance"), 0.5)
+                if abs(inn - ino) >= 0.3:
+                    if inn > ino:
+                        winner, loser, decided_by = newm, oldm, "重要度高 %.2f 对 %.2f" % (inn, ino)
+                    else:
+                        winner, loser, decided_by = oldm, newm, "重要度高 %.2f 对 %.2f" % (ino, inn)
+
+        if not winner:
+            out["left_pending"].append({
+                "pair": [oid, nid],
+                "why": "信号不足（无改口、可信度与重要度都不分伯仲）",
+            })
+            continue
+
+        # 执行裁决
+        if not dry_run:
+            try:
+                _mem.resolve_conflict_pair(winner["id"], loser["id"])
+            except Exception as e:
+                out["errors"].append("%s->%s: %s" % (winner["id"], loser["id"], e))
+                continue
+        r["status"] = "auto_resolved"
+        r["decided_by"] = decided_by
+        r["winner_id"] = winner["id"]
+        r["loser_id"] = loser["id"]
+        r["resolved_at"] = now_ts()
+        r["evidence"] = {
+            "winner_text": str(winner.get("text") or "")[:200],
+            "loser_text": str(loser.get("text") or "")[:200],
+            "scores": {
+                "winner": {"credibility": round(_cred(winner), 3),
+                           "importance": _num(winner.get("importance"), 0.5)},
+                "loser": {"credibility": round(_cred(loser), 3),
+                          "importance": _num(loser.get("importance"), 0.5)},
+            },
+        }
+        out["resolved"].append({"winner": winner["id"], "loser": loser["id"],
+                                "decided_by": decided_by})
+        changed = True
+
+    if changed and not dry_run:
+        try:
+            with cf.open("w", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        except OSError as e:
+            out["errors"].append("写回 conflicts.jsonl 失败：%s" % e)
+    return out
+
+
 def dream_priority() -> dict:
     """#47 按需做梦（SSGM 3.5）：不用固定闹钟，而是每次做梦前先量一遍"记忆库健康度"，
     决定今晚要重点做什么（巩固/淡忘/蒸馏/都不用做）。
@@ -642,6 +770,20 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
     now = now_ts()
     report = {"trigger": trigger, "at": now, "forgotten": [], "promoted": [], "faded": 0,
               "archived": [], "clusters": []}
+
+    # LS3-147（v6.23.1）：顺带裁决未决冲突——只在信号明确时动手，模糊的留 pending。
+    try:
+        _arb = auto_arbitrate_conflicts(dry_run=dry_run)
+        report["conflicts_auto_resolved"] = _arb.get("resolved") or []
+        report["conflicts_left_pending"] = len(_arb.get("left_pending") or [])
+        if _arb.get("resolved"):
+            log_event("dream", "自动裁决冲突 %d 组（留待人工 %d 组）"
+                      % (len(_arb["resolved"]), report["conflicts_left_pending"]),
+                      level="info")
+        if _arb.get("errors"):
+            report["conflicts_errors"] = _arb["errors"][:5]
+    except Exception as _e:
+        log_event("dream", f"冲突自动裁决失败（不影响做梦）：{_e}", level="warn")
 
     # LS2-065（v5.92）：自动做梦前电量与系统负载侦测——
     # 笔记本低电量（<30%）或 CPU 负载过高（>85%）时自动触发顺延（手动不拦）。
