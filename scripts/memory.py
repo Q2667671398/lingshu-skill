@@ -7243,6 +7243,20 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         out.append(f"[水位守则] 会话中即记即存；{rv} 补记清点，{dr} 做梦压缩，{es} 封存保底。"
                    + _mode_tail +
                    "用 python scripts/brain.py check-context --used <当前百分比> 逐档检查。")
+    # v6.29.0（LS3-215）早期预警：过了早期线就不再"顺着聊"，换成省上下文写法。
+    # 为什么不等到 60%：重复退化（后半段反复复读同一句）是**长上下文自身**把重复
+    # token 的概率抬高的结果，不是快到窗口上限才发生；等到 90% 才喊停时模型已经在
+    # 复读了，再压缩只能止损、不能止损前的内容。
+    try:
+        _early = _cfg_num(cfg, "early_threshold", 0.45)
+        _pct_now = _pressure.get("pct") if isinstance(_pressure, dict) else None
+        if _pct_now is not None and _pct_now >= _early * 100 and _p_tier != "minimal":
+            _ob = int(_cfg_num(cfg, "reply_budget_chars", 600))
+            out.append(f"[省上下文] 已过 {_early * 100:.0f}% 早期线：先结论后细节，默认 ≤{_ob} 字；"
+                       "要写长就拆成几步、说\"继续\"再写下一段；发现自己在重复同一句式/同一小节"
+                       "立刻停，改短要点——长上下文里复读会自我强化，越写越偏。")
+    except Exception as _e:
+        log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
     # 上次做梦的交接摘要（重放→压缩产物）：让新会话直接接上旧话题，
     # 而不是把「未决事项」一直压在上下文里占水位。
     _bill["sec"] = "dynamic"

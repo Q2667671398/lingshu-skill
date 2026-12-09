@@ -10,6 +10,12 @@
 时，"安装副本 vs manifest 哈希"这个断言没有可信基准：安装器本身会按设计把
 「源与清单不一致」当成篡改并拒绝安装（安全防线）。此时本用例显式 SKIP 并说明原因，
 避免开发期每个瞬间都假失败；CI 的干净检出仍会完整执行本用例。
+
+v6.29.4 修存量缺陷：_norm 原来对**所有**文件做 CRLF→LF，但 make_manifest 对
+二进制资产（BINARY_EXTS：.png/.ico/.jpg…）存**原始字节**哈希——png 内容里只要
+有一对 0d0a 字节（实测 lingshu-icon.png 有 1 对、lingshu.ico 有 7 对），测试侧
+归一化后的哈希就永远对不上 manifest，本用例在干净检出上也假红。
+现在 _norm 按扩展名走 make_manifest 同一套（二进制不归一化）。
 """
 import hashlib
 import json
@@ -22,9 +28,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# 与 make_manifest.py 的 BINARY_EXTS 同名单：二进制文件不做换行归一化（v6.29.4）
+BINARY_EXTS = {".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif",
+               ".pdf", ".woff", ".woff2", ".ttf"}
 
-def _norm(b: bytes) -> bytes:
-    """与 make_manifest.py / apply_update 一致的规范形态：剥 UTF-8 BOM + CRLF→LF。"""
+
+def _norm(b: bytes, suffix: str = "") -> bytes:
+    """与 make_manifest.py / apply_update 一致的规范形态。
+
+    文本文件：剥 UTF-8 BOM + CRLF→LF；二进制（BINARY_EXTS）：原样返回。
+    """
+    if Path(suffix).suffix.lower() in BINARY_EXTS:
+        return b
     if b.startswith(b"\xef\xbb\xbf"):
         b = b[3:]
     return b.replace(b"\r\n", b"\n")
@@ -39,7 +54,7 @@ def _stale_manifest_files(mf: dict) -> list:
             stale.append((rel, "missing"))
             continue
         want = str(info.get("sha256") or "").lower()
-        if hashlib.sha256(_norm(p.read_bytes())).hexdigest() != want:
+        if hashlib.sha256(_norm(p.read_bytes(), suffix=rel)).hexdigest() != want:
             stale.append((rel, "hash"))
     return stale
 
@@ -92,7 +107,7 @@ def main() -> int:
             if not p.is_file():
                 bad.append((rel, "missing"))
                 continue
-            if hashlib.sha256(_norm(p.read_bytes())).hexdigest() != info["sha256"].lower():
+            if hashlib.sha256(_norm(p.read_bytes(), suffix=rel)).hexdigest() != info["sha256"].lower():
                 bad.append((rel, "hash"))
         print("mismatches:", bad or "NONE")
         if bad:

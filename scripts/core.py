@@ -342,6 +342,16 @@ DEFAULT_CONFIG = {
     "review_threshold": 0.60,
     "dream_threshold": 0.75,
     "escape_threshold": 0.90,
+    # v6.29.0（LS3-215）长上下文退化防线：
+    #   early_threshold  早期预警线：上下文到这个比例就不再"顺着聊"，改为省上下文写法
+    #                    （先结论/控长度/禁复读/拆段）。为什么比 60% 更早：重复退化是
+    #                    长上下文自身抬高的概率，不是快到窗口上限才发生；等 90% 才喊停
+    #                    时模型已经在复读了。
+    #   reply_budget_chars 高压时的单条回复预算（字符），只作"默认值"提示，不硬截断。
+    #   loop_guard       写入侧的退化拦截（memory 层已有实现），这里只做开关键与口径统一。
+    "early_threshold": 0.45,
+    "reply_budget_chars": 600,
+    "loop_guard": True,
     # 永久记忆排序权重：recency 减半（不再让"多久没被想起"压过"语义对不对"），
     # importance 提升（用户/AI 标记的重要性是永久信号），core_bias 给 persona
     # 核心规则命中额外加权（避免长期被临时记录挤下去）。primacy 保留首因效应小权重。
@@ -1753,17 +1763,74 @@ def write_pressure(pct: float, source: str = "") -> None:
 _TOKEN_PRESSURE_FILE = ".context-pressure.json"
 
 
-def token_context_pressure(max_age_sec: int = 600) -> dict | None:
-    """读 DSH 插件写的 .context-pressure.json，返回 {pct, pressure_tokens, context_window, ts}。
+def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict | None:
+    """挑一份最新且未过期的上下文压力样本（v5.68 的 per-session 优先）。
 
-    找不到 / 过期 / 字段无效一律返回 None（调用方再退回旧逻辑）。
-    max_age_sec 默认 600s：超过 10 分钟视为陈旧（会话可能已换），不采信。
+    为什么需要扫目录：v5.68 起 startup 采集器改成**按会话隔离**写入
+    `.context-pressure-<sid>.json`，旧的全局 `.context-pressure.json` 从此不再更新。
+    只读全局文件必然永远过期 → 调用方退回字符粗估（实测报 14% 而真实 67.7%）。
+    顺序：当前会话 → 目录里最新的未过期样本 → 旧全局文件（兼容老采集器）。
     """
     try:
-        p = HOME / _TOKEN_PRESSURE_FILE
-        if not p.is_file():
+        import glob as _glob
+        now = now_ts()
+        cands = []
+        if session_id:
+            sid = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in str(session_id))[-40:]
+            p = HOME / f".context-pressure-{sid}.json"
+            if p.is_file():
+                cands.append(p)
+        # 全局文件优先：采集器现在每次采样都会回写它，代表"最近活跃的那个会话"。
+        # 它新鲜时就是最可信的一份（不再需要靠 mtime 猜，猜错会读到别的会话）。
+        g = HOME / _TOKEN_PRESSURE_FILE
+        if g.is_file() and g not in cands:
+            cands.append(g)
+        # 目录里其余样本作为兜底
+        for p in sorted(_glob.glob(str(HOME / ".context-pressure*.json"))):
+            pp = Path(p)
+            if pp not in cands:
+                cands.append(pp)
+        best, best_ts = None, -1
+        for p in cands:
+            try:
+                dd = json.loads(p.read_text(encoding="utf-8-sig"))
+            except Exception:
+                continue
+            if not isinstance(dd, dict) or not dd.get("available"):
+                continue
+            ts = _num(dd.get("ts"), 0)
+            if ts <= 0 or (now - ts) > max(0, int(max_age_sec)):
+                continue
+            pct = _num(dd.get("pct"), -1)
+            # pct=0 且 tokens=0 = "本轮还没发请求"的空样本，不是真实水位。
+            # 它带着最新 ts，若当有效值就会把水位刷成 0%（实测踩到）。
+            _tok0 = _num(dd.get("pressure_tokens"), 0)
+            if pct <= 0 and _tok0 <= 0:
+                continue
+            if not (0 <= pct <= 100):
+                continue
+            # 用 >= 让"先出现"的候选在时间戳相同时胜出——全局文件已前置，
+            # 这样同一次采样写入的全局/会话文件之间优先取全局，口径稳定。
+            if ts >= best_ts:
+                best, best_ts = dd, ts
+        return best
+    except Exception:
+        return None
+
+
+def token_context_pressure(max_age_sec: int = 600, session_id: str = "") -> dict | None:
+    """读 DSH 插件写的上下文压力样本，返回 {pct, pressure_tokens, context_window, ts}。
+
+    优先当前会话的 per-session 样本，其次最新的未过期样本（详见 _load_pressure_sample）。
+    找不到 / 过期 / 字段无效一律返回 None（调用方再退回旧逻辑）。
+    """
+    try:
+        d = _load_pressure_sample(max_age_sec, session_id)
+        if d is None:
             return None
-        d = json.loads(p.read_text(encoding="utf-8-sig"))
+        p = HOME / _TOKEN_PRESSURE_FILE
+        if False:  # 兼容旧实现分支（已由 _load_pressure_sample 统一处理）
+            d = json.loads(p.read_text(encoding="utf-8-sig"))
         if not isinstance(d, dict) or not d.get("available"):
             return None
         ts = _num(d.get("ts"), 0)

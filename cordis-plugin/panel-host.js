@@ -74,10 +74,14 @@ export async function ensurePanelService(cfg = {}) {
     if (await pingPanel(port)) return 'attached'
     const python = findPython(cfg.python)
     if (!python) return 'unavailable'
-    const server = join(here, '..', '..', 'scripts', 'panel_server.py')
+    // v6.30.2 修复：panel-host.js 在 cordis-plugin/ 下（<包根>/cordis-plugin/panel-host.js），
+    // 上**一级**是包根——原写 '..','..' 两级越过了 lingshu-skill 目录，
+    // 解析成 <node_modules>/scripts/panel_server.py（不存在）→ 恒 'unavailable'，
+    // 面板托管从上线起就从未真正拉起过（DSH 挂载路径与脚本同驻包根下才侥幸可用）。
+    const server = join(here, '..', 'scripts', 'panel_server.py')
     if (!existsSync(server)) return 'unavailable'
     managedChild = spawn(python, [server, '--no-browser'], {
-      cwd: join(here, '..', '..'),
+      cwd: join(here, '..'),
       env: { ...process.env, LINGSHU_PANEL_MANAGED: '1' },
       stdio: 'ignore',
       windowsHide: true,

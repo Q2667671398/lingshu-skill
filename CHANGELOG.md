@@ -1,6 +1,43 @@
 # 更新日志
 
 
+## v6.29.4（2026-12-10 凌晨）
+
+### LS3-192 growth.py 拆分重落地（与并行实例的 v6.30.0 合流）+ 三个真 bug
+
+> 背景：拆分首次落地后工作区两次回卷（详见事故记录），期间并行会话实例把
+> growth.py 推进到 v6.30.0（diary_voice/note tidy）。本版在新版 growth.py 上
+> 重新套拆分（锚点定位不依赖行号），并修掉三个**拆分暴露的真 bug**：
+
+- **子进程递归（严重，test_selfupdate_egg 抓到）**：install_skill 的 same 判定
+  比较源目录 `growth.py` 与自身文件——拆分后安装器本体在 `growth_skills.py`，
+  永远不相等 → 每次从源目录装灵枢本体都起子进程 → 子进程再判再起 → **无限递归**
+  （实测卡满 10 分钟超时）。修：比较对象改为 growth_skills.py（旧版源目录回退
+  growth.py）。修后 install 1.1s 完成。
+- **更新源校验在 autocrlf 检出上必拒（中）**：_verify_source_before_exec 用原始
+  字节哈希对账 manifest（make_manifest 存归一化哈希）；core.autocrlf=true 的
+  检出里文本文件是 CRLF → 哈希永远不符、更新全被拒。修：提升 `_norm_sha` 到
+  模块级（从 apply_update 嵌套函数提出），_verify 走**双口径**（原始或归一化
+  任一匹配即过，与 apply_update 同构）。LS-130/132 测试场景（手动造 LF 源）兼容。
+- **UPDATE_CACHE_FILE 导入期 NameError（中）**：派生路径不能在导入期求值
+  （growth/brain 未初始化完）。修：导入期占位 None + `_ucf()` 调用期解析 +
+  `recompute_home()`（growth._recompute_home 末尾委托）。
+- **依赖面完整化**：段外 helper / brain.xxx（63 处）/ growth_parts 星号名 /
+  测试 monkeypatch 面（_panel_root 等 4 个）/ 状态常量（HOME/SKILLS_DIR 等）
+  全部 `_g()` 延迟化；安装计数排除"备份"目录。
+- **test_selfupdate_egg 存量缺陷修复**：_norm 对 .png/.ico 也做 CRLF→LF，
+  但 make_manifest 对二进制存原始哈希（实测 icon 1 对、ico 7 对 CRLF 字节）→
+  干净检出上也假红。修：_norm 按扩展名走 make_manifest 同名单。
+- **.gitignore**：补 `备份/`、`_ui_probe/`、`_smoke_home/`、`$tmp/`、`dist/`
+  （本地工作残留；备份目录 1280 文件 previously 会让 install 计数爆表）。
+- **心情快照三档标签修复落地**（另一实例 CHANGELOG 声明已修但实测未落地，
+  本版补上）：emotion.feel 收到 13 档标签「愉快/平和/低落」时按坐标就近映射
+  （愉快→开心、平和→满足、低落→失落），daily_drift 快照不再 ValueError。
+- 回归：growth 6 套 + egg/ls130_132/sha_boundary/release_drift/loop_guard/
+  panel_host/docs_site/emotion_labels 全过（assembler 4/5，剩 1 个为沙盒
+  禁写系统 Temp 的环境问题）。
+- growth.py 5811 → 2226 行（技能链 ~3586 行入 growth_skills.py 3815 行）。
+
 ## v6.30.0（2026-12-09）
 
 ### 日记去模板化（DIARY-VOICE）+ 笔记四类职责（NOTE-ROLE）——用户反馈"日记太模块化不像人写的、笔记作用模糊、本地笔记有点乱"
