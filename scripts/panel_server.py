@@ -183,6 +183,10 @@ def overview(light: bool = False) -> dict:
             # 副注在 30s 轮询时也有数据来源（此前 light 模式 personas 缺 traits，
             # 基准副注轮询时显示为空）。
             "persona": {"traits": _safe("traits", lambda: (brain.load_persona().get("traits") or {}), {})},
+            # v6.28.3 修：light 模式补 desires（六欲）。缺了它，特质雷达图在 30s
+            # 轮询下只剩「好奇心/理智/亲和度」三维——用户看到的"怎么就3个"就是这个。
+            # desires 是 6 个数字的小结构，读一个 json，开销可忽略。
+            "desires": _safe("desires", brain.desire_state, {}),
             "mood": _safe("mood", brain.mood_now, {}),
             "water": _safe("water", brain._water_level, None),
             "health_score": _safe("health_score", _health_score, 100),

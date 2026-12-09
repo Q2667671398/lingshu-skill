@@ -1775,7 +1775,11 @@ def daily_drift(days: int = 1) -> dict:
                     _emo.feel(_m.get("label") or "平静",
                               intensity=max(0.05, min(0.6, _num(_m.get("intensity"), 0.1))),
                               why=f"每日心情快照：{_m.get('label')}（强度 {_num(_m.get('intensity'), 0):.0%}）",
-                              about="每日快照", genesis=False)
+                              about="每日快照", genesis=False,
+                              # v6.28.3：标记为快照，mood_now 聚合时跳过。
+                              # 不标的话它每天把「平静」写回成一个新鲜事件，
+                              # 第二天算出的心情又等于它——面板永远停在「平静」。
+                              snapshot=True)
                     p["state"]["_mood_snap_ts"] = now
                     applied = True
         except Exception as _e:
