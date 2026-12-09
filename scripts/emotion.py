@@ -409,7 +409,7 @@ def emotion_cool(factor: float = 0.15) -> dict:
 def feel(name: str, intensity: float = 0.6, why: str = "",
          about: str = "", decay_hours: float | None = None,
          genesis: bool = False, evaluation: dict | None = None,
-         signal: str = "") -> dict:
+         signal: str = "", snapshot: bool = False) -> dict:
     """记一次情绪波动。intensity 0-1：这件事当时对你有多重。
 
     signal（LS4-010）：这个情绪在提示什么——情绪不只是"感觉"，更是信息。
@@ -419,6 +419,12 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
     genesis=True 表示这条情绪不是手动记的，是认知评价自动产生的。
     情感设置里被用户抑制（suppressed）的情绪，强度会打折（不是不允许有，
     是不过头）——这是"人也可以自己开开关"。
+
+    snapshot=True（v6.28.3）：这条是**状态快照**，不是新发生的情绪。
+    它只进 emotion_timeline 画曲线，**不参与 mood_now 的加权聚合**。
+    为什么必须区分：每日快照会把已经衰减掉的当下心情原样写回一条新事件，
+    那条新事件因"新鲜"而权重最大，第二天算出来的心情又等于它——形成闭环，
+    面板就永远停在「平静」（实测就是这个原因）。
     """
     ensure_home()
     if name not in EMOTIONS:
@@ -474,6 +480,10 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
                         if decay_hours is not None else EMOTION_HALF_LIFE / HOUR),
         "genesis": bool(genesis),
     }
+    # v6.28.3：快照标记。mood_now() 聚合时跳过它，避免「平静」被每天自己写回去、
+    # 形成"永远平静"的闭环；但它仍留在事件流里，emotion_timeline 曲线不断档。
+    if snapshot:
+        ev["snapshot"] = True
     if resonance != "none":
         ev["resonance"] = resonance
     if habituation:
@@ -727,6 +737,11 @@ def mood_now(at: float | None = None) -> dict:
     _order = sorted(range(min(60, len(rows))), key=lambda i: _num(rows[i].get("ts"), 0))
     _pos_of = {idx: pos for pos, idx in enumerate(_order)}
     for _idx, ev in enumerate(rows[:60]):
+        # v6.28.3：跳过状态快照事件。快照只是"当时测到的心情"，把它当作新发生的
+        # 情绪参与加权，就会让它每天把自己写回去——面板永远停在「平静」。
+        # 真正的情绪已经衰减完了就该显示平静，而不是被快照"续命"。
+        if ev.get("snapshot"):
+            continue
         ets = _num(ev.get("ts"), now)
         age_h = max(0.0, (now - ets) / HOUR)
         half = max(0.5, _num(ev.get("decay_hours"), EMOTION_HALF_LIFE / HOUR))
@@ -762,6 +777,8 @@ def mood_now(at: float | None = None) -> dict:
     # 则回退全量平均，避免 arousal 突变。
     sa_hi, sw_hi = 0.0, 0.0
     for ev in rows[:60]:
+        if ev.get("snapshot"):      # v6.28.3：同主循环，快照不参与聚合
+            continue
         ets = _num(ev.get("ts"), now)
         age_h = max(0.0, (now - ets) / HOUR)
         half = max(0.5, _num(ev.get("decay_hours"), EMOTION_HALF_LIFE / HOUR))
