@@ -1,5 +1,41 @@
 # 更新日志
 
+## v6.28.5（2026-12-09）
+
+### 启动链路懒加载：growth.py 少加载 5 个重模块
+
+用 `-X importtime` 实测出 `growth` 是最贵的单一模块（累计 29.3 ms），它把一批和
+"成长逻辑"无关的网络/压缩模块从模块顶层硬拖进来：
+
+| 模块 | 累计 | 原来为何在顶层 |
+|---|---|---|
+| `http.client` | 17.6 ms | 只被一处 except 捕获用到 |
+| `email.parser` | 10.5 ms | 由 urllib.request 级联带入 |
+| `ssl` | 3.3 ms | 同上 |
+| `urllib.request` | 3.0 ms | 只有真联网才需要 |
+| `tarfile` | 2.8 ms | 只有解包 npm tarball 时用 |
+
+修法：全部移到函数内按需导入（6 处）+ 删掉顶层两行 `import urllib.request as
+_urlreq` / `import urllib.parse as _urlparse`（这两行才是拖进 http.client/email/ssl
+的元凶）。
+
+实测效果：
+
+| 指标 | 改动前 | 改动后 |
+|---|---|---|
+| `brain.py stats` 热启动 | ~190 ms | **~177 ms** |
+| `urllib.request` 是否加载 | 是 | **否** |
+| `http.client` 是否加载 | 是 | **否** |
+| `ssl` / `email.parser` / `tarfile` | 是 | **否** |
+
+验证不只靠编译（`py_compile` 只查语法，名字解析要运行时才暴露），而是真调用：
+- `npm_latest(force=True)` → `ok=True, version=6.28.4`
+- `_remote_api(github)` → 真实拿到 GitHub API 响应
+- 回归测试全绿
+
+---
+
+
 ## v6.28.4（2026-12-09）
 
 ### 🌱 人格真正"长出"来 + 人格页秒开
