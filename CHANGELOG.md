@@ -1,6 +1,14 @@
 # 更新日志
 
 
+## v6.30.4（2026-12-10 01:10）
+
+### 面板托管第三处真凶：Origin 白名单挡住 DSH 侧栏（403）+ 零 CORS 头（严重）
+
+- 托管生效后面板活着，侧栏 fetch 仍显示离线——实测：带 \Origin: http://127.0.0.1:<GUI端口>\ 请求 /api/ping 直接 **403 forbidden**（DSH GUI 端口每次重启都变，白名单只认面板自己的 8765）；且面板响应**零 CORS 头**，跨源 fetch 即使 200 也读不到响应体。
+- 修复（安全边界不变）：①\_origin_ok()\ 放行 host∈127.0.0.1/localhost/::1 的本机 Origin（Host 校验照旧，DNS rebinding 的恶意域名 Origin 照拒）；②\_send()\ 对本机 Origin 回显 \Access-Control-Allow-Origin\；③新增 \do_OPTIONS\ 预检 204。
+- 实测：侧栏 Origin ping 200+CORS 回显 / OPTIONS 204 / evil.example.com 403 ✓
+
 ## v6.30.3（2026-12-10 00:56）
 
 ### 面板托管第二处真凶：ESM 里用 require（严重）

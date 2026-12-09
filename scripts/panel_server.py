@@ -630,6 +630,25 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     # -------------------------------------------------- helpers
+    def _cors_origin(self) -> str | None:
+        """v6.30.4：本机页面跨端口访问时回显 CORS 头（DSH 侧栏 fetch /api/ping 场景）。
+
+        面板此前零 CORS 头——侧栏页面源是 http://127.0.0.1:<GUI端口>（每次重启变），
+        跨源 fetch 即使 200 也读不到响应体 → 侧栏永远离线。只对通过 _origin_ok()
+        同款校验的本机 Origin 回显（host ∈ 127.0.0.1/localhost/::1），
+        恶意域名的 Origin 一律不给 CORS 头（浏览器直接拦截读响应）。
+        """
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        try:
+            o = urlparse(origin)
+        except ValueError:
+            return None
+        if (o.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
+            return origin
+        return None
+
     def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
               headers: dict | None = None):
         # 客户端刷新/关页面会立刻掐断连接，此时 send_response/write 都会抛
@@ -642,6 +661,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")  # 防止把响应当 HTML 解析
             self.send_header("Referrer-Policy", "no-referrer")
+            _co = self._cors_origin()
+            if _co:
+                # 本机跨端口页面（DSH 侧栏）：回显来源 + 允许携带的凭据头
+                self.send_header("Access-Control-Allow-Origin", _co)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             if headers:
                 for k, v in headers.items():
                     self.send_header(k, v)
@@ -724,9 +750,21 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if not origin:
             return True
-        return origin in (f"http://{self.headers.get('Host', '')}",
-                          f"http://127.0.0.1:{self.server.server_port}",
-                          f"http://localhost:{self.server.server_port}")
+        # v6.30.4：放行本机任意端口的页面（DSH 侧栏 iframe/fetch 场景）。
+        # 背景：DSH Web GUI 端口每次重启都变（6449/12224/3799…），侧栏 fetch
+        # /api/ping 时 Origin 是 http://127.0.0.1:<gui端口>——旧白名单只认
+        # 面板自己的 8765 → 全部 403，侧栏永远显示"面板未在运行"
+        # （面板明明活着——2026-12-10 实测坐实的第四处真凶）。
+        # 安全边界不变：① Host 校验照旧（非本机 loopback 直接拒）；
+        # ② Origin 的 host 必须也是 127.0.0.1/localhost/[::1]——DNS rebinding
+        #   攻击的 Origin host 是恶意域名（解析到 127.0.0.1），host 校验在这里
+        #   照样把它挡住；恶意网页里的跨源 fetch 同理。
+        try:
+            o = urlparse(origin)
+        except ValueError:
+            return False
+        o_host = (o.hostname or "").lower()
+        return o_host in ("127.0.0.1", "localhost", "::1")
 
     def _token_ok(self) -> bool:
         """所有 API 请求必须带正确 token（页面注入，非浏览器可借机偷读）。
@@ -749,6 +787,24 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(got.encode("utf-8"), digest.encode("utf-8"))
 
     # -------------------------------------------------- routes
+    def do_OPTIONS(self):
+        """v6.30.4：CORS 预检。DSH 侧栏（本机 GUI 端口）跨源 fetch 时浏览器先发
+        OPTIONS；必须 204 + CORS 头，否则预检失败、正式请求根本不发。
+        只对 _cors_origin() 认可的本机 Origin 放行，恶意域名照旧无响应头。"""
+        try:
+            _co = self._cors_origin()
+            self.send_response(204 if _co else 403)
+            if _co:
+                self.send_header("Access-Control-Allow-Origin", _co)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
+
     def do_GET(self):
         _touch_activity()
         # 与 do_POST 对齐的兜底：任意一条数据损坏都不能让整个接口断连无响应
