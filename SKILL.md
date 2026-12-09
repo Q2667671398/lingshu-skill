@@ -287,7 +287,7 @@ python scripts/brain.py check-context --used 68                # 60清点/75做�
 python scripts/brain.py check-context --handoff --section "状态=…" --section "下一步=…"  # 交接(压缩前必写)
 python scripts/brain.py status --json --exit-code              # 水位唯一数据源(0/1=60%/2=75%/3=90%)
 python scripts/brain.py dream --auto | dream --verify [--done] # 做梦/合并抽检
-python scripts/brain.py doctor [--json]                        # 23 项体检
+python scripts/brain.py doctor [--json]                        # 24 项体检
 # ↓ APP 实时上下文（只读，直读 ~/.app/sessions/**.v4.jsonl.zstd，不用重载插件）
 python scripts/brain.py context status|messages|tools|errors|plan|sessions [--session ID]
 python scripts/brain.py context preview                    # 折叠预览：算清省多少（只读模拟）
