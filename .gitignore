@@ -98,3 +98,6 @@ scripts/_scratch/
 # LS3-209：SDK 构建时暂存的引擎模块（build_core.py 生成，不入库）
 lingshu_core/_mods/
 dist/
+
+# LS3-209：构建产物不入库
+*.egg-info/
