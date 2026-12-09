@@ -427,6 +427,19 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
     面板就永远停在「平静」（实测就是这个原因）。
     """
     ensure_home()
+    # v6.29.4（LS3-PSY-12）：13 档心情标签直喂 feel() 的兼容映射。
+    # 背景：persona.daily_drift 的心情快照把 mood_now 的 label（13 档人话）直接
+    # 传给 feel()，但其中「愉快/平和/低落」不在 48 情绪名表里 → ValueError，
+    # 快照在这三档上必失败（另一会话实例在 CHANGELOG 声明已修，实测未落地——
+    # 本条补上）。按坐标就近映射到 48 名表。
+    if name not in EMOTIONS:
+        _MOOD_LABEL_ALIAS = {
+            "愉快": "开心",    # 正面低唤醒 → 表内最近的开心（坐标差最小）
+            "平和": "满足",    # 正面极低唤醒 → 满足
+            "低落": "失落",    # 负面低唤醒 → 失落
+        }
+        if name in _MOOD_LABEL_ALIAS:
+            name = _MOOD_LABEL_ALIAS[name]
     if name not in EMOTIONS:
         raise ValueError(f"没有这种情绪：{name}（可选：{'、'.join(EMOTIONS)}）")
     if READONLY:

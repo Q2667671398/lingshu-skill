@@ -30,7 +30,8 @@ import { delimiter, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 // v6.29.2：面板服务托管——DSH 起来时后台拉面板，DSH 退时跟着退（桌面快捷方式老路不变）
-import { ensurePanelService, stopPanelService } from '../panel-host.js'
+// v6.29.3：+ 看门狗——托管面板中途死了自动重拉，DSH 运行期间面板永远可用
+import { ensurePanelService, startPanelWatchdog, stopPanelService } from '../panel-host.js'
 
 export const name = 'dsh-lingshu-cron'
 
@@ -596,6 +597,9 @@ export function apply(ctx, config) {
     ensurePanelService({ python: cfg.python || '', panelPort: cfg.panelPort || 8765 })
       .then((r) => { try { ctx.logger?.info?.(`[lingshu-cron] 面板托管: ${r}`) } catch {} })
       .catch(() => {})
+    // v6.29.3：DSH 存续期间每 30s 探活，面板死了自动重拉（免重启 DSH）；
+    // 附带效果：ping 本身就是面板心跳，panel_idle_minutes 自退不会再误杀托管面板
+    startPanelWatchdog({ python: cfg.python || '', panelPort: cfg.panelPort || 8765 })
   } catch {}
   try { process.once('exit', stopPanelService) } catch {}
   try {

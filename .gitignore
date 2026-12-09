@@ -101,3 +101,11 @@ dist/
 
 # LS3-209锛氭瀯寤轰骇鐗╀笉鍏ュ簱
 *.egg-info/
+
+备份/
+
+# 本地工作残留（LS3-190/191/192 施工与探针）
+_ui_probe/
+_smoke_home/
+$tmp/
+dist/

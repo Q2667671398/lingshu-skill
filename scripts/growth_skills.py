@@ -936,6 +936,33 @@ def _sha256_file(p: Path) -> str:
     return h.hexdigest()
 
 
+def _norm_sha(p: Path) -> str:
+    """规范形态哈希（v6.29.4 从 apply_update 的嵌套函数提升为模块级）：
+    与 make_manifest.py 生成侧完全一致——二进制取原始字节，文本 CRLF→LF + 剥 BOM。
+    _verify_source_before_exec 复用同一口径（autocrlf=true 的检出上，
+    原始字节哈希与 manifest 必然不符——2026-12-09 实测）。"""
+    if p.suffix.lower() in {".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif",
+                            ".pdf", ".woff", ".woff2", ".ttf"}:
+        return _sha256_file(p)
+    h = hashlib.sha256()
+    first = True
+    tail = b""
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            if first:
+                first = False
+                if chunk.startswith(b"\xef\xbb\xbf"):
+                    chunk = chunk[3:]
+            chunk = tail + chunk
+            tail = chunk[-1:] if chunk.endswith(b"\r") else b""
+            if tail:
+                chunk = chunk[:-1]
+            h.update(chunk.replace(b"\r\n", b"\n"))
+    if tail:
+        h.update(tail.replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
 def _is_runtime_junk(rel: str, name: str) -> bool:
     """运行期产物/缓存元数据：不参与部署、校验与「多余文件」归档判定。"""
     parts = Path(rel).parts
@@ -1045,29 +1072,10 @@ def apply_update(src_dir: Path, dst_dir: Path,
                     "清单列出但源目录缺失（已终止，目标目录未做任何改动）："
                     + ", ".join(sorted(_missing)[:8])
                     + (f" 等 {len(_missing)} 个" if len(_missing) > 8 else ""))
-            def _norm_sha(p: Path) -> str:
-                # LS-121（v5.62）：二进制文件（png, ico等）不执行文本换行归一化，直接取原始字节 SHA
-                if p.suffix.lower() in {".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".woff", ".woff2", ".ttf"}:
-                    return _sha256_file(p)
-                # 规范形态哈希：与 make_manifest.py 生成侧完全一致——
-                # CRLF→LF 归一化（autocrlf/git clone 的换行符差异）+ 剥 UTF-8 BOM
-                h = hashlib.sha256()
-                first = True
-                tail = b""
-                with open(p, "rb") as f:
-                    for chunk in iter(lambda: f.read(1 << 16), b""):
-                        if first:
-                            first = False
-                            if chunk.startswith(b"\xef\xbb\xbf"):
-                                chunk = chunk[3:]
-                        chunk = tail + chunk
-                        tail = chunk[-1:] if chunk.endswith(b"\r") else b""
-                        if tail:
-                            chunk = chunk[:-1]
-                        h.update(chunk.replace(b"\r\n", b"\n"))
-                if tail:
-                    h.update(tail.replace(b"\r\n", b"\n"))
-                return h.hexdigest()
+            def _norm_sha_local(p: Path) -> str:
+                # v6.29.4：实现提升到模块级 _norm_sha（_verify_source_before_exec 也要用）；
+                # 这里保留局部别名以免改动下方比对逻辑。
+                return _norm_sha(p)
             bad = []
             for r, sha in staged.items():
                 if r not in src_manifest:
@@ -2149,7 +2157,11 @@ def _verify_source_before_exec(src_dir: Path) -> None:
         if not expect:
             missing.append(rel)      # 清单没给哈希 = 无法校验
             continue
-        if _sha256_file(p).lower() != expect:
+        # 双口径：原始字节（测试/同代安装器造的源）或归一化哈希（make_manifest 生成侧，
+        # autocrlf=true 检出上文本文件的工作区字节是 CRLF）任一匹配即通过——
+        # 与 apply_update 的比对逻辑同构（先 sha 再 norm）。
+        if (_sha256_file(p).lower() != expect
+                and _norm_sha(p).lower() != expect):
             bad.append(rel)
     if missing or bad:
         detail = []
@@ -2294,7 +2306,7 @@ def install_skill(name: str, force: bool = False, from_dir: str | None = None,
             # 只数"会进技能目录"的文件：点开头的目录（.git/.tmp_refs/.github…）、
             # __pycache__、node_modules、垃圾桶，都不该被算进来，也不该被装进去。
             _parts = _f.relative_to(src_dir).parts[:-1]
-            if any(_p.startswith(".") or _p in ("__pycache__", "node_modules", "垃圾桶")
+            if any(_p.startswith(".") or _p in ("__pycache__", "node_modules", "垃圾桶", "备份")
                    for _p in _parts):
                 continue
             _count += 1
@@ -2344,8 +2356,17 @@ def install_skill(name: str, force: bool = False, from_dir: str | None = None,
     # 修复就是这样迟迟落不下去的）。灵枢本体更新时改用源目录里的新版 scripts
     # 起干净子进程执行安装，保证校验代码永远和被安装内容同代。
     if _is_lingshu(name, meta, from_dir):
-        src_scripts = src_dir / "scripts" / "growth.py"
+        # v6.29.4（LS3-192 拆分跟修）：same 判定原来是
+        #   src_dir/scripts/growth.py == Path(__file__)
+        # 拆分后安装器本体在 **growth_skills.py**，比较对象写错 → same 永远 False
+        # → 每次"从源目录装灵枢本体"都起子进程，子进程里再判再起 → **无限递归**
+        # （实测：install_skill 卡满 10 分钟超时，真 bug，test_selfupdate_egg 抓到）。
+        # 修法：比较"源目录的安装器模块"与"自己"——安装器现在在 growth_skills.py；
+        # 旧版源目录（拆分前发布的）没有 growth_skills.py 时回退比较 growth.py。
         self_scripts = Path(__file__).resolve()
+        src_scripts = src_dir / "scripts" / "growth_skills.py"
+        if not src_scripts.is_file():
+            src_scripts = src_dir / "scripts" / "growth.py"   # 旧版源目录兜底
         try:
             same = src_scripts.resolve() == self_scripts.resolve()
         except OSError:

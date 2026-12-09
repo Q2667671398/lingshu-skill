@@ -174,10 +174,22 @@ def find_session(session: str | None = None, cwd: str | None = None) -> Path | N
         return Path(hits[0]) if hits else None
     ws_path, ids = _find_workspace(cwd)
     base = ws_path or cwd
+    # 修（v6.x）：同一工作目录会有**多个会话并行**（新开窗口、子代理、旧会话未关）。
+    # 原来按 workspace.json 里的顺序返回第一个能找到文件的，于是可能选中**旧会话**，
+    # 导致水位/上下文全部报错会话的数字（实测：当前会话 68%，却读了另一个会话的 10%）。
+    # 这里改成按会话文件 mtime 取最新——用户"正在说的这个"，文件一定在写。
+    cands: list[tuple[float, Path]] = []
     for sid in ids:
         p = _constructed_session(base, sid) or _glob_session(sid)
-        if p:
-            return p
+        if not p:
+            continue
+        try:
+            cands.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    if cands:
+        cands.sort(key=lambda x: x[0], reverse=True)
+        return cands[0][1]
     # 兜底：全局最新
     alls = list_sessions()
     return Path(alls[0]["path"]) if alls else None
@@ -424,7 +436,49 @@ def analyze(path: Path) -> dict:
         elif t == "todo/write":
             todos = d.get("todos")
 
-    press = _load_json(core.HOME / PRESSURE) if hasattr(core, "HOME") else None
+    # v5.68 起采集器按会话隔离写 .context-pressure-<sid>.json，别再只读旧全局文件。
+    # 会话 id 必须与上面 find_session 选中的是同一个，否则多会话并行时会读串。
+    # 水位样本：与会话选择**同源**——都按文件 mtime 取最新。
+    # 为什么不按 sid 拼文件名：采集器用 `String(sid).slice(-40)` 归一化，会在前面留下
+    # 截断残片（实测文件名是 `.context-pressure-ion-3953d6f7-....json`），按 sid 反推
+    # 根本拼不上；一旦拼错就会落到"取最新"兜底，反而读到别的会话的数字。
+    # 多会话并行时，"正在说的那个会话"文件一定在写，mtime 最新即可对齐。
+    press = None
+    try:
+        if hasattr(core, "_load_pressure_sample"):
+            # 会话与水位必须**同源**：上面 find_session 选中哪个会话，就只读它的样本。
+            # 采集器的文件名是 `<sid 末40位>`（会留下截断残片，如 ion-3953d6f7-...），
+            # 所以不能按 sid 直接拼——这里按"文件名以 sid 末尾片段结束"来匹配。
+            _sid_full = ""
+            try:
+                _stem = path.parent.name or ""
+                _sid_full = _stem[len("session-"):] if _stem.startswith("session-") else _stem
+            except Exception:
+                _sid_full = ""
+            if _sid_full:
+                import glob as _g
+                tail = _sid_full[-30:]
+                for _f in _g.glob(str(core.HOME / ".context-pressure*.json")):
+                    if tail and tail in Path(_f).name:
+                        _try = core._load_pressure_sample(86400)
+                        # 直接按文件读，避免挑选器跳到别的会话
+                        try:
+                            _dd = _load_json(Path(_f))
+                            if isinstance(_dd, dict) and _dd.get("available") \
+                                    and float(_dd.get("ts") or 0) > 0 \
+                                    and (now_ts() - float(_dd.get("ts") or 0)) <= 86400 \
+                                    and (float(_dd.get("pct") or 0) > 0
+                                         or float(_dd.get("pressure_tokens") or 0) > 0):
+                                press = _dd
+                        except Exception:
+                            pass
+                        break
+            if press is None:
+                press = core._load_pressure_sample(86400)
+    except Exception:
+        press = None
+    if press is None:
+        press = _load_json(core.HOME / PRESSURE) if hasattr(core, "HOME") else None
     press = press if isinstance(press, dict) else {}
     completed, max_turn = completed_turns(events)
     plans = plan_turns(msgs, completed, max_turn)
@@ -434,7 +488,19 @@ def analyze(path: Path) -> dict:
     # 所以会出现"灵枢压了、APP 显示没降"——把两个数一起给出来，才不至于误判成没生效。
     _eff = simulate_folds(msgs, load_folds())
     _win = (press.get("context_window") or context_window) or 0
-    _eff_pct = round(_eff["tokens_after"] / _win * 100, 1) if _win else None
+    # 折叠后的百分比必须**与真实 pct 同源**，否则两个口径打架：
+    #   pct 来自 tokenMeter（provider 真值），而 tokens_after 是"字符/2"的估算。
+    #   直接拿估算 tokens 除窗口，会算出比压缩前更大的荒谬值——实测 68.9% 却显示
+    #   "折叠后 82.8%（省 28.2%）"。正确做法：用**压缩比**去缩放真值 pct。
+    _before_tok = _eff.get("tokens_before") or 0
+    _after_tok = _eff.get("tokens_after") or 0
+    _real_pct = press.get("pct")
+    if _before_tok and _after_tok and isinstance(_real_pct, (int, float)):
+        _eff_pct = round(float(_real_pct) * (_after_tok / _before_tok), 1)
+    elif _win:
+        _eff_pct = round(_after_tok / _win * 100, 1)
+    else:
+        _eff_pct = None
 
     return {
         "session_file": str(path),
@@ -925,7 +991,17 @@ def render_status(d: dict) -> list[str]:
     if meta.get("model"):
         lines.append(f"模型：{meta.get('provider')} / {meta.get('model')}")
     if p.get("pct") is not None:
-        lines.append(f"水位：{p.get('pct')}%（{p.get('tokens')} / {p.get('window')} token，源 {p.get('source')}）")
+        # 样本会过期（采集器只在 agent/pre-step 时写；长时间不发消息就没有新样本）。
+        # 不标注就会把 2.8 小时前的数字当成"现在"——这正是用户报的"水位不准"。
+        _age = p.get("age_sec")
+        _stale = ""
+        if isinstance(_age, (int, float)) and _age > 600:
+            if _age >= 3600:
+                _stale = f"  ⚠ 样本已 {_age/3600:.1f} 小时未更新，非当前实时值"
+            else:
+                _stale = f"  ⚠ 样本已 {int(_age/60)} 分钟未更新，非当前实时值"
+        lines.append(f"水位：{p.get('pct')}%（{p.get('tokens')} / {p.get('window')} token，"
+                     f"源 {p.get('source')}）{_stale}")
         eff = d.get("effective") or {}
         if eff.get("folded_turns"):
             _flag = "" if _fold_enabled() else "（⚠ 插件 contextFold 未开，请求尚未用上）"

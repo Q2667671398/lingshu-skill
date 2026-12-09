@@ -68,8 +68,25 @@ export function sampleContextPressure(ctx, agent) {
       return write(file, out)
     }
     const snap = meter.contextPressure(session) || {}
-    const p = Number(snap.pressureTokens)
+    let p = Number(snap.pressureTokens)
     const w = Number(snap.contextWindow)
+
+    // ★ 官方还有更强的一个接口：measure(session) 直接给出"下一次请求"的总 token
+    //   （token-meter 的 totalTokens，含 surface 重算 + 工具 schema 估算）。
+    //   为什么用它：pressureTokens 依赖 provider 上报，新路由/首轮常常缺省；
+    //   totalTokens 只要 route 声明了窗口就能算，更早可用、也更贴近"马上要发的那份"。
+    //   只在它大于已上报值时才采用（宁可保守，不要比真值更小）。
+    try {
+      if (typeof meter.measure === 'function') {
+        const m = meter.measure(session)
+        const total = Number(m?.totalTokens)
+        if (Number.isFinite(total) && total > 0 && (!Number.isFinite(p) || total > p)) {
+          p = total
+          out.source = 'token-meter:measure'
+        }
+      }
+    } catch { /* measure 失败不影响主路径 */ }
+
     out.available = Number.isFinite(p) && Number.isFinite(w) && w > 0
     if (out.available) {
       out.pressure_tokens = Math.max(0, Math.round(p))
@@ -87,7 +104,14 @@ export function sampleContextPressure(ctx, agent) {
 function write(file, out) {
   try {
     if (!file) return out
-    writeFileSync(file, JSON.stringify(out, null, 2) + '\n', 'utf8')
+    const body = JSON.stringify(out, null, 2) + '\n'
+    writeFileSync(file, body, 'utf8')
+    // 同时回写"当前活跃会话"的全局文件：Python 侧（brain.py）只认这一份，
+    // 不再需要扫目录/比 mtime 猜是哪个会话——猜错会读到别的会话的水位
+    // （实测三个会话并行时，报 11% 而真实 69%）。
+    try {
+      writeFileSync(join(memoryHome(), '.context-pressure.json'), body, 'utf8')
+    } catch { /* 全局文件写失败不影响 per-session 结果 */ }
   } catch { /* 写失败不影响请求 */ }
   return out
 }
