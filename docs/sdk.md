@@ -79,3 +79,32 @@ python -m twine upload dist/*   # 发布到 PyPI
 | `forget(ids, action)` | `{updated, requested, action, skipped_pinned, review_counts}` |
 | `load_all()` | 记忆 dict 列表 |
 | `load_persona()` | 人格 dict（`identity` / `traits` / `likes` / `drives` …） |
+
+## MCP Server（可选组件）
+
+把灵枢当 MCP 记忆后端接进任何 MCP 兼容宿主（Claude Desktop、Cline 等）。
+
+```bash
+pip install lingshu-core mcp
+python mcp_server.py            # stdio 传输
+```
+
+记忆库位置用环境变量 `BRAIN_MEMORY_HOME` 控制。
+
+暴露的工具：
+
+| 工具 | 说明 |
+|---|---|
+| `remember(text, kind, importance, tags)` | 存一条长期记忆 |
+| `recall(query, k)` | 模糊回忆（相关度+近期性+重要性+联想） |
+| `load_all(limit)` | 列出热层全部记忆 |
+| `forget(ids, action)` | discard / delete / pin / unpin |
+| `stats()` | 库概览 |
+| `mood_now()` | 此刻心情 |
+| `feel(name, intensity, why)` | 记一次情绪波动 |
+| `load_persona()` | 读人格 |
+| `dream(force)` | 做梦：巩固+抽象 |
+| `housekeeping()` | 日常维护 |
+| `library_info()` | 库路径+版本（排障） |
+
+每个工具返回简短字符串（LLM 友好），内部异常兜底成错误文本，绝不打断宿主。
