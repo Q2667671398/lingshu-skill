@@ -184,13 +184,13 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        // 左侧栏入口：宿主 syncPanels 读 {id, order, label}
+        // v6.30.5（对照 asar 源码 slot-catalog.ts 4320 与 PluginsPanelIcon 修正）：
+        // sidebar.panellist list 注册的组件**就是图标本体**——收 {size, active}，
+        // 宿主 PanelIcon 工厂用 renderSlot('sidebar.panellist', {size, active}, {only: id}) 渲染它。
+        // 旧写法把组件注册成 () => null → 侧栏行只剩文字没图标（实测）；
+        // 另注册的 sidebar.panel.icon 是宿主自有 factory，第三方注册它无效还占地。
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: PANEL_ID, order: 60, label: '灵枢',
-        }, () => null))
-        // 侧栏图标：宿主收 {id, size, active}
-        ctx.slots.inject('sidebar.panel.icon', () => ctx.slots.register({
-          name: 'sidebar.panel.icon', id: PANEL_ID,
         }, BrainIcon))
         // 面板本体：key 与入口 id 一致，点侧栏即切到本面板
         ctx.slots.inject('main', () => ctx.slots.register({

@@ -1,6 +1,14 @@
 # 更新日志
 
 
+## v6.30.5（2026-12-10 01:25）
+
+### 侧栏图标缺失真凶：panellist 的组件写成 () => null（对照 asar 源码确认）
+
+- 解包 app.asar 对照 \dsh-client-ui-sidebar/PanelIcon.tsx\：宿主用 \enderSlot('sidebar.panellist', {size, active}, {only: id})\ 渲染**panellist 注册时的组件**——它就是图标本体（ PluginsPanelIcon 即此模式）。灵枢旧写法注册 \() => null\，另注册的 \sidebar.panel.icon\ 是宿主自有 factory，第三方注册无效 → 侧栏只剩文字没图标（实测）。
+- 修复：panellist 组件直接给 BrainIcon，删掉无效的 sidebar.panel.icon 注册。
+- 另确认：client bundle 走 \/plugins??…&rev=\ combo 长缓存，改 client.js 后需刷新页面/重启 DSH 才拿到新 bundle。
+
 ## v6.30.4（2026-12-10 01:10）
 
 ### 面板托管第三处真凶：Origin 白名单挡住 DSH 侧栏（403）+ 零 CORS 头（严重）
@@ -13,7 +21,8 @@
 
 ### 面板托管第二处真凶：ESM 里用 require（严重）
 
-- panel-host.js 是 ESM，findPython 内 \equire('node:child_process')\ 必抛 ReferenceError 被吞 → 所有 python 候选探测全灭 → 恒 \unavailable\。DSH 宿主纯 ESM 环境；手动 node -e 是 CJS 测不出来（v6.30.2 修复后自测能过、宿主里仍不生效的原因）。
+- panel-host.js 是 ESM，findPython 内 \
+equire('node:child_process')\ 必抛 ReferenceError 被吞 → 所有 python 候选探测全灭 → 恒 \unavailable\。DSH 宿主纯 ESM 环境；手动 node -e 是 CJS 测不出来（v6.30.2 修复后自测能过、宿主里仍不生效的原因）。
 - 修复：spawnSync 改为顶部 ESM 导入。真 ESM(.mjs) 实测：ping before false → ensure **started** → ping after **true**，DSH 内链路首次端到端打通。
 - 教训入库（mistake）：测插件环境代码必须用与宿主相同的模块体系。
 
