@@ -1,6 +1,14 @@
 # 更新日志
 
 
+## v6.30.7（2026-12-10 01:40）
+
+### 侧栏探测改 img 探针——绕开 GUI 页面对跨源 fetch 的所有限制（第五处）
+
+- 服务端 CORS 全通（OPTIONS 204/GET 200/ACAO 回显，node 实测）但 GUI 页面里 fetch 仍失败——桌面端页面对跨源 fetch 的限制在页面层，纯前端绕不开。
+- 修复：usePanelHealth 改用 \
+ew Image()\ 加载 \/icon.png\（跨源图片不受 CORS/connect-src 约束）——onload=在线/onerror=离线，探测语义不变。
+
 ## v6.30.6（2026-12-10 01:33）
 
 ### 侧栏有图标但面板空白的真凶：CSP frame-ancestors 'self'（第四处）
