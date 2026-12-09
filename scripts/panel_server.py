@@ -672,10 +672,16 @@ class Handler(BaseHTTPRequestHandler):
                 for k, v in headers.items():
                     self.send_header(k, v)
             # 页面有内联 <script>/<style>，明确放开；其余资源只能同源，禁止外链脚本/图片域名
+            # v6.30.6：frame-ancestors 放行本机 http 源——DSH 侧栏 iframe 从
+            # http://127.0.0.1:<GUI端口> 嵌面板，'self' 只认 8765 自己 → 侧栏里
+            # iframe 被 CSP 整个拒绝 → 图标在、点进去空白（实测坐实）。
+            # 安全边界：恶意网站不是本机 http 源，host 校验 + 本机源白名单照样挡。
+            _co = self._cors_origin()
+            _fa = "'self' http://127.0.0.1:* http://localhost:*" if _co else "'self'"
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'unsafe-inline'; "
                              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
-                             "frame-ancestors 'self'")  # 防恶意网页 iframe 嵌入面板（点击劫持）
+                             f"frame-ancestors {_fa}")  # 防恶意网页 iframe 嵌入面板（点击劫持）
             self.end_headers()
             if body:
                 self.wfile.write(body)

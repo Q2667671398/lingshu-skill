@@ -1,6 +1,13 @@
 # 更新日志
 
 
+## v6.30.6（2026-12-10 01:33）
+
+### 侧栏有图标但面板空白的真凶：CSP frame-ancestors 'self'（第四处）
+
+- 面板 HTML 响应头 CSP \rame-ancestors 'self'\ 只允许 8765 自己嵌自己；DSH 侧栏 iframe 源是 \http://127.0.0.1:<GUI端口>\ → 被 CSP 拒绝 → iframe 空白（图标正常=侧栏注册链已通，点进去没内容=嵌frame被拒）。
+- 修复：本机 Origin 场景下 frame-ancestors 放行 \http://127.0.0.1:* http://localhost:*\；恶意网站（非本机源）照样拒。实测新 CSP 头正确下发。
+
 ## v6.30.5（2026-12-10 01:25）
 
 ### 侧栏图标缺失真凶：panellist 的组件写成 () => null（对照 asar 源码确认）
