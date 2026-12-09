@@ -2,7 +2,7 @@
 
 > 名字取自《黄帝内经》：**算力给思考，人格给灵魂，记忆给生命。**
 
-> 当前版本 **v6.28.5**（变更见 [CHANGELOG.md](CHANGELOG.md)）
+> 当前版本 **v6.30.0**（变更见 [CHANGELOG.md](CHANGELOG.md)）
 
 > 🔁 **双仓库镜像**：GitHub（主）与 Gitee（镜像）保持同步——[gitee.com/htmcwy_0/lingshu-skill](https://gitee.com/htmcwy_0/lingshu-skill)。灵枢的更新检查会探测两边最新提交，**谁更新就自动从谁拉取**；任一边不可达（Gitee 匿名风控 / GitHub 限额）时走另一边兜底。
 
@@ -48,7 +48,7 @@
 - [DeepSeek 生态兼容](#deepseek-生态兼容)
 - [cordis 插件：启动自动注入](#cordis-插件启动自动注入)
 - [可视化面板](#可视化面板)
-  - [设置页：29 项开关与数值](#设置页29-项开关与数值)
+  - [设置页：41 项开关与数值](#设置页41-项开关与数值)
   - [数据页：备份与恢复](#数据页备份与恢复)
   - [自定义面板与面板市场](#自定义面板与面板市场)
 - [桌面快捷方式与自动更新](#桌面快捷方式与自动更新)
@@ -875,9 +875,9 @@ python scripts/brain.py lesson "别用『那天没做』证明『从没做过』
 运行时另有一层：**33 个 GET 接口逐个真打**（全部 200、无 500）、**12 项写操作冒烟**
 （设置保存 / 备份 / 恢复拒绝非法路径 / 记忆操作 / 人格编辑 / 面板骨架）。
 
-### 设置页：29 项开关与数值
+### 设置页：41 项开关与数值
 
-面板此前**没有任何配置入口**（58 个配置项只能敲 CLI）。现在「设置」页把常用的 29 项搬上来了，
+面板此前**没有任何配置入口**（58 个配置项只能敲 CLI）。现在「设置」页把常用的 41 项搬上来了，
 分 7 组：注入与预算 / 水位与节奏 / 记忆行为 / 向量与重排 / 自动更新与备份 / 面板与宿主。
 
 每项带**类型、范围、枚举校验 + 中文说明 + 默认值**，改完直接写 `config.json`、即刻生效。
@@ -1474,7 +1474,7 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 | 收尾清点 | `checkpoint [--repo 路径] [--note "…"] [--dry-run] [--force]`（用 git 证据写一条「任务收尾」episode，同一状态不重复写） |
 | 原文检索服务 | `rag init\|ingest 文件.jsonl\|search "词"\|stats\|serve`（SQLite + FTS5 trigram；`serve` 起 `127.0.0.1:8791` 供 `retrieve` 用） |
 | 面板 | `python scripts/panel_build.py`（源码在 `panel_src/`，改完重建）；`Ctrl/⌘+K` 命令面板；记忆列表 >120 条自动分块懒渲染 |
-| 面板·设置页 | 29 项开关/数值直接写 `config.json`（白名单 + 类型/范围/枚举校验），改完即生效；`GET/POST /api/config` |
+| 面板·设置页 | 41 项开关/数值直接写 `config.json`（白名单 + 类型/范围/枚举校验），改完即生效；`GET/POST /api/config` |
 | 面板·数据页 | 备份列表（记录数/距今/可疑标记）+ 立即备份 + 一键恢复（恢复前自动备份现状）；`GET/POST /api/data*` |
 | 面板洞察 | 面板右下角「运行洞察」浮窗：版本 / 原文库 / 收尾清点 / 群聊鉴权 / 嵌入状态；支持主题（跟随系统/深/浅）、密度、自动刷新 |
 | 注入模式 | `config set inject_mode lazy`（记忆只带要点 + id，正文用 `recall` 取；默认 `full`）/ `config set inject_lazy_chars 80` |
@@ -1485,6 +1485,21 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 | 人格 | `persona show\|set traits.幽默=70\|sync\|path\|interview\|self\|lock\|unlock\|history [--limit]\|rollback <序号>\|snapshot [--label]\|snapshots\|restore <名字>\|drift [--days 7] [--json]` |
 | 情绪 | `emotion now\|arc\|list\|feel\|evaluate\|mirror\|desire\|config\|events\|adjust <序号>\|del <序号>\|cool\|check "回复文本"`（`extract` 的自动情绪用 `config set emotion_auto_extract false` 关） |
 | 工作记忆 | `work status\|add\|list\|done <序号>\|flush [--skip-done]\|clear` |
+| **持续任务** | `task new "目标" --steps a,b,c` / `task list` / `task doing <id>` / `task done <id> [--note 备注]` / `task show <id>` / `task context` / `task brief` / `task finish <id>` / `task pause\|resume <id>`——**检查点写入磁盘**，进程被杀、会话中断后仍能断点续跑 |
+| **项目复盘** | `retro new --title "…" --want 想要 --did 做了 --result 结果 --decisions 决策 --lessons 教训` / `retro search "关键词"` / `retro list` / `retro show <id>` / `retro from-task <taskId>`——把"一件事做完的总结"沉淀成可回溯记忆 |
+| **检索过滤** | `recall "缓存 tag:性能 kind:mistake date:>2026-12-01"`（`tag:` / `kind:` / `date:` 可与自由文本混搭） |
+| **缺口记忆** | `gap add "卡在哪" --unsolved … --reject … --potential …` / `gap list` / `gap surface` / `gap age` / `gap close <id>`——成熟度到阈值自己浮出 |
+| **影子记忆** | `shadow stamp <id>` / `shadow stamp-recent` / `shadow audit`——比对"现在的人格底色"与"写下这条时的底色" |
+| **成长时间线** | `timeline [--days 30] [--limit 40]`——梦 / 人格快照 / 教训 / 缺口按时间串成一条线 |
+| **分层摘要** | `hsum build --level 1\|2\|3 [--max-units N] [--dry-run]` / `hsum show --level N`——按覆盖范围幂等，不反复重压 |
+| **模型摘要** | `abstract stamp-recent [--limit N] [--days N]`——给记忆补模型级摘要（未配模型时**拒绝造假**，不回退瞎编） |
+| **代际种子** | `seed make [--label 标签]` / `seed list`——把当前人格底色固化一代（不参与日常检索） |
+| **OCC 情绪** | `occ label "一句话"` / `occ violation "…"` / `occ apply "…" [--dry-run]`——6 类结构情绪，联动七情六欲 |
+| **人格五维** | `bigfive [--save]`——把自由命名的 traits 归并成固定 5 维（开放性/尽责性/外向性/宜人性/神经质） |
+| **联网调研** | `web search "关键词"` / `web fetch <url>`——Bing HTML + 抓正文；`web_search` 工具欠费时的零依赖备胎 |
+| **RSS 摄入** | `rss ingest --file feed.xml \| --url-list urls.txt [--limit N] [--dry-run]`——按 link 去重，不内置定时抓取 |
+| **归整与清理** | `optimize [--yes]`（整理库结构与索引）/ `housekeeping [--older-than N] [--yes]`（清过期中间产物） |
+| **信息保留率** | `retention "源文本" "新文本"`——抽硬锚（数字/版本/路径/日期/否定词）算压缩后保留了多少 |
 | 会话模式 | `mode show\|work\|human\|auto\|explain "一句话话题"`（工程会话自动隔离情绪；explain 看 auto 判定依据） |
 | 记忆关联 | `assoc link <idA> <idB> --relation 因果 --why "..."\|unlink <idA> <idB>\|of <id>\|auto [--dry-run]\|graph --limit 300` |
 | 运行日志 | `logs [--limit 20] [--level warn\|error] [--all]`（锁冲突/异常/解析报错，面板「日志」页同款） |

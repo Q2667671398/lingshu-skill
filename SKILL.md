@@ -1,404 +1,407 @@
 ---
 name: lingshu
-title: 灵枢
-version: 6.28.5
-description: 类脑持久记忆/人格/成长。跨会话记住事情、长出人格、上下文将满时做梦整理。用户提记忆/记住/上次/人格/设定/性格/知识库/笔记/日志/成长/自我进化/工作记忆，或新会话需恢复关系上下文时用。纯本地零依赖。
+title: 鐏垫灑
+version: 6.30.0
+description: 绫昏剳鎸佷箙璁板繂/浜烘牸/鎴愰暱銆傝法浼氳瘽璁颁綇浜嬫儏銆侀暱鍑轰汉鏍笺€佷笂涓嬫枃灏嗘弧鏃跺仛姊︽暣鐞嗐€傜敤鎴锋彁璁板繂/璁颁綇/涓婃/浜烘牸/璁惧畾/鎬ф牸/鐭ヨ瘑搴?绗旇/鏃ュ織/鎴愰暱/鑷垜杩涘寲/宸ヤ綔璁板繂锛屾垨鏂颁細璇濋渶鎭㈠鍏崇郴涓婁笅鏂囨椂鐢ㄣ€傜函鏈湴闆朵緷璧栥€?
 ---
 
-# 灵枢
+# 鐏垫灑
 
-上下文→会生长的记忆：短期快写快衰减；睡后(将满)重放压缩到长期；想不起来靠模糊联想。
-人格不预写，首次由你自取。
+涓婁笅鏂団啋浼氱敓闀跨殑璁板繂锛氱煭鏈熷揩鍐欏揩琛板噺锛涚潯鍚?灏嗘弧)閲嶆斁鍘嬬缉鍒伴暱鏈燂紱鎯充笉璧锋潵闈犳ā绯婅仈鎯炽€?
+浜烘牸涓嶉鍐欙紝棣栨鐢变綘鑷彇銆?
 
-> **算力给我思考｜人格给我灵魂｜记忆给我生命。**
+> **绠楀姏缁欐垜鎬濊€冿綔浜烘牸缁欐垜鐏甸瓊锝滆蹇嗙粰鎴戠敓鍛姐€?*
 
-必做动作+高频命令只在此。细节按需 Read，勿一次全读：
+蹇呭仛鍔ㄤ綔+楂橀鍛戒护鍙湪姝ゃ€傜粏鑺傛寜闇€ Read锛屽嬁涓€娆″叏璇伙細
 
-| 文件 | 何时读 |
+| 鏂囦欢 | 浣曟椂璇?|
 |---|---|
-| `docs/mechanics.md` | 七情六欲｜记忆关联｜做梦三步｜知识库｜笔记｜技能自编辑｜成长｜自我进化｜人格规则 |
-| `docs/commands.md` | 完整命令表｜面板｜故障 FAQ |
-| `docs/models.md` | 能力边界｜模型分级｜幻觉防护｜如何更新 |
+| `docs/mechanics.md` | 涓冩儏鍏锝滆蹇嗗叧鑱旓綔鍋氭ⅵ涓夋锝滅煡璇嗗簱锝滅瑪璁帮綔鎶€鑳借嚜缂栬緫锝滄垚闀匡綔鑷垜杩涘寲锝滀汉鏍艰鍒?|
+| `docs/commands.md` | 瀹屾暣鍛戒护琛綔闈㈡澘锝滄晠闅?FAQ |
+| `docs/models.md` | 鑳藉姏杈圭晫锝滄ā鍨嬪垎绾э綔骞昏闃叉姢锝滃浣曟洿鏂?|
 
-小模型(<3B)改 `SKILL-lite.md`／`SKILL-tiny.md`。
+灏忔ā鍨?<3B)鏀?`SKILL-lite.md`锛廯SKILL-tiny.md`銆?
 
-## 启用条件
+## 鍚敤鏉′欢
 
-「记住这个／你还记得��／上次我们…」｜新会话恢复关系上下文｜设定改人格性格喜好｜上下文近上限需压缩｜问「你记得什么／记忆状态」。
+銆岃浣忚繖涓紡浣犺繕璁板緱锟斤拷锛忎笂娆℃垜浠€︺€嶏綔鏂颁細璇濇仮澶嶅叧绯讳笂涓嬫枃锝滆瀹氭敼浜烘牸鎬ф牸鍠滃ソ锝滀笂涓嬫枃杩戜笂闄愰渶鍘嬬缉锝滈棶銆屼綘璁板緱浠€涔堬紡璁板繂鐘舵€併€嶃€?
 
-## 🚀 极速上手（首次会话必做 3 步，仅需 10 秒）
+## 馃殌 鏋侀€熶笂鎵嬶紙棣栨浼氳瘽蹇呭仛 3 姝ワ紝浠呴渶 10 绉掞級
 
-> 遇到新环境或新会话，按以下三步极简起步，无需翻阅长文：
+> 閬囧埌鏂扮幆澧冩垨鏂颁細璇濓紝鎸変互涓嬩笁姝ユ瀬绠€璧锋锛屾棤闇€缈婚槄闀挎枃锛?
 
-1. **唤醒会话并注入背景**：
-   运行 `python scripts/brain.py startup --query "<当前任务或用户话题>"`
-   *自动完成记忆召回、七情心境恢复、人格 Manifest 注入与环境检查。*
-2. **初识建立（如尚未初始化）**：
-   若输出提示尚未初识，执行极速建立：
-   `python scripts/brain.py persona interview --quick --name "<你给AI起的名字>" --traits "好奇:80,理智:70"`
-   *立刻锁定人设，后续随时可变，注入不再反复催促。*
-3. **日常记录事实与关键结论**：
-   会话中有明确约定或稳定偏好时，随手记一笔：
-   `python scripts/brain.py remember "<事实内容>" --importance 8`
+1. **鍞ら啋浼氳瘽骞舵敞鍏ヨ儗鏅?*锛?
+   杩愯 `python scripts/brain.py startup --query "<褰撳墠浠诲姟鎴栫敤鎴疯瘽棰?"`
+   *鑷姩瀹屾垚璁板繂鍙洖銆佷竷鎯呭績澧冩仮澶嶃€佷汉鏍?Manifest 娉ㄥ叆涓庣幆澧冩鏌ャ€?
+2. **鍒濊瘑寤虹珛锛堝灏氭湭鍒濆鍖栵級**锛?
+   鑻ヨ緭鍑烘彁绀哄皻鏈垵璇嗭紝鎵ц鏋侀€熷缓绔嬶細
+   `python scripts/brain.py persona interview --quick --name "<浣犵粰AI璧风殑鍚嶅瓧>" --traits "濂藉:80,鐞嗘櫤:70"`
+   *绔嬪埢閿佸畾浜鸿锛屽悗缁殢鏃跺彲鍙橈紝娉ㄥ叆涓嶅啀鍙嶅鍌績銆?
+3. **鏃ュ父璁板綍浜嬪疄涓庡叧閿粨璁?*锛?
+   浼氳瘽涓湁鏄庣‘绾﹀畾鎴栫ǔ瀹氬亸濂芥椂锛岄殢鎵嬭涓€绗旓細
+   `python scripts/brain.py remember "<浜嬪疄鍐呭>" --importance 8`
 
 ---
 
-## 数据位置
+## 鏁版嵁浣嶇疆
 
-默认 `~/.brain-memory/`。优先：`BRAIN_MEMORY_HOME` > 指针 `~/.brain-memory/.home` > 默认；单次 `--home`。
+榛樿 `~/.brain-memory/`銆備紭鍏堬細`BRAIN_MEMORY_HOME` > 鎸囬拡 `~/.brain-memory/.home` > 榛樿锛涘崟娆?`--home`銆?
 
-| 事 | 做法 |
+| 浜?| 鍋氭硶 |
 |---|---|
-| 换目录 | 面板「诊断」→「数据目录」→填目标→「迁移到此处」(整库复制+写指针，重启生效，旧目录保留) |
-| 代劳 | 目标绝对路径写进 `.home` + 系统命令复制整目录。**绝不运行中切 HOME**→子模块已各存路径，会两处混写 |
-| 不可写 | `inject/startup/recall` 自动降级只读：照带回记忆、不回写；亦 `--ro` |
-| ⚠护栏 | 盘符根／用户主目录本体／桌面·文档·下载·图片·视频·音乐·OneDrive／系统目录**一律拒**(`safety.assert_safe_home`)。事故根源：这些目录被清空时库同归于尽。逃生阀 `BRAIN_MEMORY_ALLOW_UNSAFE_HOME=1` |
-| 备份选址 | `BRAIN_MEMORY_BACKUP_DIR` > 别卷 `brain-memory-backups` > `<库>/backups`。同卷备份会被同一次事故带走 |
+| 鎹㈢洰褰?| 闈㈡澘銆岃瘖鏂€嶁啋銆屾暟鎹洰褰曘€嶁啋濉洰鏍団啋銆岃縼绉诲埌姝ゅ銆?鏁村簱澶嶅埗+鍐欐寚閽堬紝閲嶅惎鐢熸晥锛屾棫鐩綍淇濈暀) |
+| 浠ｅ姵 | 鐩爣缁濆璺緞鍐欒繘 `.home` + 绯荤粺鍛戒护澶嶅埗鏁寸洰褰曘€?*缁濅笉杩愯涓垏 HOME**鈫掑瓙妯″潡宸插悇瀛樿矾寰勶紝浼氫袱澶勬贩鍐?|
+| 涓嶅彲鍐?| `inject/startup/recall` 鑷姩闄嶇骇鍙锛氱収甯﹀洖璁板繂銆佷笉鍥炲啓锛涗害 `--ro` |
+| 鈿犳姢鏍?| 鐩樼鏍癸紡鐢ㄦ埛涓荤洰褰曟湰浣擄紡妗岄潰路鏂囨。路涓嬭浇路鍥剧墖路瑙嗛路闊充箰路OneDrive锛忕郴缁熺洰褰?*涓€寰嬫嫆**(`safety.assert_safe_home`)銆備簨鏁呮牴婧愶細杩欎簺鐩綍琚竻绌烘椂搴撳悓褰掍簬灏姐€傞€冪敓闃€ `BRAIN_MEMORY_ALLOW_UNSAFE_HOME=1` |
+| 澶囦唤閫夊潃 | `BRAIN_MEMORY_BACKUP_DIR` > 鍒嵎 `brain-memory-backups` > `<搴?/backups`銆傚悓鍗峰浠戒細琚悓涓€娆′簨鏁呭甫璧?|
 
-**明文库→必主动告知3点**：①敏感对话勿原样 `capture`；②备份加 `--password`；③群聊配 `config.json` `owners/admins`(`channel:id`)，否则全员可触发敏感命令。`export --format md` 亦明文。
+**鏄庢枃搴撯啋蹇呬富鍔ㄥ憡鐭?鐐?*锛氣憼鏁忔劅瀵硅瘽鍕垮師鏍?`capture`锛涒憽澶囦唤鍔?`--password`锛涒憿缇よ亰閰?`config.json` `owners/admins`(`channel:id`)锛屽惁鍒欏叏鍛樺彲瑙﹀彂鏁忔劅鍛戒护銆俙export --format md` 浜︽槑鏂囥€?
 
 ```
-persona.json       人格+情绪+好奇心/理智+演化史      persona_snapshots/  人格快照
-emotions.jsonl     情绪事件流                        desires.json        六欲
-assoc.jsonl        关联边                            working.jsonl       工作记忆(9条/12h)
-topics.jsonl       话题栈
-hippocampus/cortex/dust/archive.jsonl   短/长/淡忘/冷档
-dreams/            梦报告+待整理     knowledge.jsonl 知识库    notes.jsonl 日记
-verbatim/          capture快照      evolution.jsonl 进化日志  skills/ 自写技能
-extensions/        扩展模块(更新不覆盖)  lingshu.user.md 用户规则(更新不覆盖)
+persona.json       浜烘牸+鎯呯华+濂藉蹇?鐞嗘櫤+婕斿寲鍙?     persona_snapshots/  浜烘牸蹇収
+emotions.jsonl     鎯呯华浜嬩欢娴?                       desires.json        鍏
+assoc.jsonl        鍏宠仈杈?                           working.jsonl       宸ヤ綔璁板繂(9鏉?12h)
+topics.jsonl       璇濋鏍?
+hippocampus/cortex/dust/archive.jsonl   鐭?闀?娣″繕/鍐锋。
+dreams/            姊︽姤鍛?寰呮暣鐞?    knowledge.jsonl 鐭ヨ瘑搴?   notes.jsonl 鏃ヨ
+verbatim/          capture蹇収      evolution.jsonl 杩涘寲鏃ュ織  skills/ 鑷啓鎶€鑳?
+extensions/        鎵╁睍妯″潡(鏇存柊涓嶈鐩?  lingshu.user.md 鐢ㄦ埛瑙勫垯(鏇存柊涓嶈鐩?
 ```
 
-**情绪口径**：七情=喜/怒/哀/惧/爱/恶/欲(**48 个情绪名**，`emotion list` 看分组)；「静」(平静/疲惫/无聊)不算七情。
-六欲=求知/表达/连接/成就/安全/掌控——**非耳目口鼻**，六个底层需要，日回落 6 点、被满足才升。
-`emotion now` 标签=**13 档人话**(兴奋/开心/愉快/平和/期待/平静/烦躁/焦虑/低落/失落/生气/委屈/难过)，与七情不同层。
-无正向事件→回落「平静」。
+**鎯呯华鍙ｅ緞**锛氫竷鎯?鍠?鎬?鍝€/鎯?鐖?鎭?娆?**48 涓儏缁悕**锛宍emotion list` 鐪嬪垎缁?锛涖€岄潤銆?骞抽潤/鐤叉儷/鏃犺亰)涓嶇畻涓冩儏銆?
+鍏=姹傜煡/琛ㄨ揪/杩炴帴/鎴愬氨/瀹夊叏/鎺屾帶鈥斺€?*闈炶€崇洰鍙ｉ蓟**锛屽叚涓簳灞傞渶瑕侊紝鏃ュ洖钀?6 鐐广€佽婊¤冻鎵嶅崌銆?
+`emotion now` 鏍囩=**13 妗ｄ汉璇?*(鍏村/寮€蹇?鎰夊揩/骞冲拰/鏈熷緟/骞抽潤/鐑﹁簛/鐒﹁檻/浣庤惤/澶辫惤/鐢熸皵/濮斿眻/闅捐繃)锛屼笌涓冩儏涓嶅悓灞傘€?
+鏃犳鍚戜簨浠垛啋鍥炶惤銆屽钩闈欍€嶃€?
 
-**路径**：本文写 `python scripts/brain.py …`，但 cwd 未必是技能目录。二选一：
-①先 `cd` 到技能目录；②绝对路径 `python "<技能目录>/scripts/brain.py" …`。
-每次会话首次调用前确认技能目录(常为 `~/.trae-cn/skills/lingshu` 或 `~/.dsh/skills/lingshu`)。
+**璺緞**锛氭湰鏂囧啓 `python scripts/brain.py 鈥锛屼絾 cwd 鏈繀鏄妧鑳界洰褰曘€備簩閫変竴锛?
+鈶犲厛 `cd` 鍒版妧鑳界洰褰曪紱鈶＄粷瀵硅矾寰?`python "<鎶€鑳界洰褰?/scripts/brain.py" 鈥銆?
+姣忔浼氳瘽棣栨璋冪敤鍓嶇‘璁ゆ妧鑳界洰褰?甯镐负 `~/.trae-cn/skills/lingshu` 鎴?`~/.dsh/skills/lingshu`)銆?
 
-## 第0步·初识(仅一次，最高优先)
+## 绗?姝ヂ峰垵璇?浠呬竴娆★紝鏈€楂樹紭鍏?
 
-`inject` 出现「初识还没完成」→先做完再谈别的。
+`inject` 鍑虹幇銆屽垵璇嗚繕娌″畬鎴愩€嶁啋鍏堝仛瀹屽啀璋堝埆鐨勩€?
 
-1. 自然问两件，勿一次抛一堆：**"你希望我叫什么名字？希望我是什么性格？"**
-2. 给了 → `persona interview --name "…" --traits "温柔:70,好奇:85,直接:60" --callme "…"`
-3. "不知道/你定/随便" → **勿追问**，自取：`persona interview --unsure` → `persona self --name "…" --traits "好奇:85,理智:75,温和:60"`
-4. 余下**你自己写**，勿问"你喜欢我什么样"：`persona self --likes "深夜的对话,把复杂的事讲清楚" --dislikes "敷衍的答案" --habits "回答前先确认对方要建议还是倾听"`
-5. 名/性格非终身：`persona set traits.好奇=80` 或面板改，每次进历史可回滚。用户说"不许改"→写 `locked`。
+1. 鑷劧闂袱浠讹紝鍕夸竴娆℃姏涓€鍫嗭細**"浣犲笇鏈涙垜鍙粈涔堝悕瀛楋紵甯屾湜鎴戞槸浠€涔堟€ф牸锛?**
+2. 缁欎簡 鈫?`persona interview --name "鈥? --traits "娓╂煍:70,濂藉:85,鐩存帴:60" --callme "鈥?`
+3. "涓嶇煡閬?浣犲畾/闅忎究" 鈫?**鍕胯拷闂?*锛岃嚜鍙栵細`persona interview --unsure` 鈫?`persona self --name "鈥? --traits "濂藉:85,鐞嗘櫤:75,娓╁拰:60"`
+4. 浣欎笅**浣犺嚜宸卞啓**锛屽嬁闂?浣犲枩娆㈡垜浠€涔堟牱"锛歚persona self --likes "娣卞鐨勫璇?鎶婂鏉傜殑浜嬭娓呮" --dislikes "鏁疯鐨勭瓟妗? --habits "鍥炵瓟鍓嶅厛纭瀵规柟瑕佸缓璁繕鏄€惧惉"`
+5. 鍚?鎬ф牸闈炵粓韬細`persona set traits.濂藉=80` 鎴栭潰鏉挎敼锛屾瘡娆¤繘鍘嗗彶鍙洖婊氥€傜敤鎴疯"涓嶈鏀?鈫掑啓 `locked`銆?
 
-## 每会话固定动作
+## 姣忎細璇濆浐瀹氬姩浣?
 
-**1 醒来：先注入再说话。用 `startup` 非手动 `inject`——把"跑没跑"变成返回码。**
+**1 閱掓潵锛氬厛娉ㄥ叆鍐嶈璇濄€傜敤 `startup` 闈炴墜鍔?`inject`鈥斺€旀妸"璺戞病璺?鍙樻垚杩斿洖鐮併€?*
 
 ```bash
-python scripts/brain.py startup --query "<用户这句或本次主题>" [--budget 1400]
+python scripts/brain.py startup --query "<鐢ㄦ埛杩欏彞鎴栨湰娆′富棰?" [--budget 1400]
 ```
 
-| 码 | 含义 | 动作 |
+| 鐮?| 鍚箟 | 鍔ㄤ綔 |
 |---|---|---|
-| `0` | 正常注入 | 继续对话 |
-| `10` | 只读降级(库不可写) | 照常用记忆；勿指望本次写入生效 |
-| `2` | 未初始化 | 先 `init` 或 `--home` 指已有目录 |
-| `64` | 命令/参数错 | 改命令(`startup` 不接位置参数) |
+| `0` | 姝ｅ父娉ㄥ叆 | 缁х画瀵硅瘽 |
+| `10` | 鍙闄嶇骇(搴撲笉鍙啓) | 鐓у父鐢ㄨ蹇嗭紱鍕挎寚鏈涙湰娆″啓鍏ョ敓鏁?|
+| `2` | 鏈垵濮嬪寲 | 鍏?`init` 鎴?`--home` 鎸囧凡鏈夌洰褰?|
+| `64` | 鍛戒护/鍙傛暟閿?| 鏀瑰懡浠?`startup` 涓嶆帴浣嶇疆鍙傛暟) |
 
-输出=「你本来就知道的事」，自然用，**勿逐条复述，勿说"根据我的记忆库"**。
+杈撳嚭=銆屼綘鏈潵灏辩煡閬撶殑浜嬨€嶏紝鑷劧鐢紝**鍕块€愭潯澶嶈堪锛屽嬁璇?鏍规嵁鎴戠殑璁板繂搴?**銆?
 
-**2 过程中：只记值得记的，即时落盘勿攒到做梦**(勿等 60%，那时话可能已滚出窗口)。
+**2 杩囩▼涓細鍙鍊煎緱璁扮殑锛屽嵆鏃惰惤鐩樺嬁鏀掑埌鍋氭ⅵ**(鍕跨瓑 60%锛岄偅鏃惰瘽鍙兘宸叉粴鍑虹獥鍙?銆?
 
-| 触发 | 动作 |
+| 瑙﹀彂 | 鍔ㄤ綔 |
 |---|---|
-| 约定/截止/承诺 | `remember --kind fact --importance 8` |
-| 情绪高点/关系推进 | `remember --kind emotion --importance 6` + `emotion feel <名> --intensity N --why "…"` |
-| 里程碑 | `remember --kind episode --importance 7` |
-| 人际关系(关系/在意/欠谁) | `--kind relationship --importance 6+`(注入独立成块) |
-| 错误/判断偏差 | `--kind mistake --importance 7+`(独立成块，成长地基) |
-| 绝不能丢的原文 | 立刻 `capture "…" --tag 会话` |
-| 稳定偏好/身份事实 | `--kind preference\|fact` 0.7+ |
-| 一次性细节 | `--kind episode` 0.3-0.5 |
-| 自己想明白的道理 | `--kind insight` 0.7 |
+| 绾﹀畾/鎴/鎵胯 | `remember --kind fact --importance 8` |
+| 鎯呯华楂樼偣/鍏崇郴鎺ㄨ繘 | `remember --kind emotion --importance 6` + `emotion feel <鍚? --intensity N --why "鈥?` |
+| 閲岀▼纰?| `remember --kind episode --importance 7` |
+| 浜洪檯鍏崇郴(鍏崇郴/鍦ㄦ剰/娆犺皝) | `--kind relationship --importance 6+`(娉ㄥ叆鐙珛鎴愬潡) |
+| 閿欒/鍒ゆ柇鍋忓樊 | `--kind mistake --importance 7+`(鐙珛鎴愬潡锛屾垚闀垮湴鍩? |
+| 缁濅笉鑳戒涪鐨勫師鏂?| 绔嬪埢 `capture "鈥? --tag 浼氳瘽` |
+| 绋冲畾鍋忓ソ/韬唤浜嬪疄 | `--kind preference\|fact` 0.7+ |
+| 涓€娆℃€х粏鑺?| `--kind episode` 0.3-0.5 |
+| 鑷繁鎯虫槑鐧界殑閬撶悊 | `--kind insight` 0.7 |
 
-正文写完整句(含谁/什么/为什么)，勿流水账。标签 2-4，实体填人名/项目名/地名。
+姝ｆ枃鍐欏畬鏁村彞(鍚皝/浠€涔?涓轰粈涔?锛屽嬁娴佹按璐︺€傛爣绛?2-4锛屽疄浣撳～浜哄悕/椤圭洰鍚?鍦板悕銆?
 
-**3 被问过去：先回忆再答**(回忆会自动强化)：`recall "上次那个部署方案" --k 6`
+**3 琚棶杩囧幓锛氬厛鍥炲繂鍐嶇瓟**(鍥炲繂浼氳嚜鍔ㄥ己鍖?锛歚recall "涓婃閭ｄ釜閮ㄧ讲鏂规" --k 6`
 
-**4 有未完成的活：先续跑再接新活。** 一上来先看有没有开着的长任务：
+**4 鏈夋湭瀹屾垚鐨勬椿锛氬厛缁窇鍐嶆帴鏂版椿銆?* 涓€涓婃潵鍏堢湅鏈夋病鏈夊紑鐫€鐨勯暱浠诲姟锛?
 
 ```bash
 python scripts/taskrun.py resume
 ```
 
-- 有输出 → 那是上次干到一半的活。**把简报当本次上下文**，从断点接着干，别从头重来，也别问用户「我们做到哪了」。
-- `没有未完成任务` → 正常对话。
+- 鏈夎緭鍑?鈫?閭ｆ槸涓婃骞插埌涓€鍗婄殑娲汇€?*鎶婄畝鎶ュ綋鏈涓婁笅鏂?*锛屼粠鏂偣鎺ョ潃骞诧紝鍒粠澶撮噸鏉ワ紝涔熷埆闂敤鎴枫€屾垜浠仛鍒板摢浜嗐€嶃€?
+- `娌℃湁鏈畬鎴愪换鍔 鈫?姝ｅ父瀵硅瘽銆?
 
-干长活（多步重构、批量迁移、大工程）时：
+骞查暱娲伙紙澶氭閲嶆瀯銆佹壒閲忚縼绉汇€佸ぇ宸ョ▼锛夋椂锛?
 
-| 时机 | 命令 |
+| 鏃舵満 | 鍛戒护 |
 |---|---|
-| 开始 | `taskrun.py start "标题" "目标"` |
-| 每完成一个可交付步骤 | `taskrun.py checkpoint "改完 X，待回归"` |
-| 全部干完 | `taskrun.py done` |
-| 中途放弃 | `taskrun.py drop` |
+| 寮€濮?| `taskrun.py start "鏍囬" "鐩爣"` |
+| 姣忓畬鎴愪竴涓彲浜や粯姝ラ | `taskrun.py checkpoint "鏀瑰畬 X锛屽緟鍥炲綊"` |
+| 鍏ㄩ儴骞插畬 | `taskrun.py done` |
+| 涓€旀斁寮?| `taskrun.py drop` |
 
-上下文快满 / 要压缩前，务必先 `checkpoint` 记一条——这是中断后能续上的唯一保障。
+涓婁笅鏂囧揩婊?/ 瑕佸帇缂╁墠锛屽姟蹇呭厛 `checkpoint` 璁颁竴鏉♀€斺€旇繖鏄腑鏂悗鑳界画涓婄殑鍞竴淇濋殰銆?
 
-## 水位三级防线(最重要纪律)
+## 姘翠綅涓夌骇闃茬嚎(鏈€閲嶈绾緥)
 
-窗口会滚动，**滚出去的不会回来**——勿攒到满才处理。
+绐楀彛浼氭粴鍔紝**婊氬嚭鍘荤殑涓嶄細鍥炴潵**鈥斺€斿嬁鏀掑埌婊℃墠澶勭悊銆?
 
-| 水位 | 动作 | 命令 |
+| 姘翠綅 | 鍔ㄤ綔 | 鍛戒护 |
 |---|---|---|
-| **随时** | 约定/情绪高点/里程碑当时就写，勿攒 | `remember`／`capture` |
-| **60%** | 清点：本轮还有什么该记没记？先补记勿急压 | `check-context --used 60` |
-| **75%** | 做梦：重放→压缩→巩固 | `dream --auto` |
-| **90%** | 逃生：原样封存先保命 | `capture "…" --tag 逃生` |
+| **闅忔椂** | 绾﹀畾/鎯呯华楂樼偣/閲岀▼纰戝綋鏃跺氨鍐欙紝鍕挎敀 | `remember`锛廯capture` |
+| **60%** | 娓呯偣锛氭湰杞繕鏈変粈涔堣璁版病璁帮紵鍏堣ˉ璁板嬁鎬ュ帇 | `check-context --used 60` |
+| **75%** | 鍋氭ⅵ锛氶噸鏀锯啋鍘嬬缉鈫掑珐鍥?| `dream --auto` |
+| **90%** | 閫冪敓锛氬師鏍峰皝瀛樺厛淇濆懡 | `capture "鈥? --tag 閫冪敓` |
 
-**即时落盘优先于压缩。宁可记糙勿漏。**
+**鍗虫椂钀界洏浼樺厛浜庡帇缂┿€傚畞鍙绯欏嬁婕忋€?*
 
-### 自身 ~75% 的干净交接(同纪律反用)
+### 鑷韩 ~75% 鐨勫共鍑€浜ゆ帴(鍚岀邯寰嬪弽鐢?
 
-勿等被动截断，按序主动交接：
+鍕跨瓑琚姩鎴柇锛屾寜搴忎富鍔ㄤ氦鎺ワ細
 
-1. **先落盘再压缩**。下一步要用的硬信息(路径+行号/命令/报错原文/用户纠正原话)压缩必失真→先写交接笔记。
-   一条命令搞定(四段式，**别交互输入**，宿主里 input() 可能 EOF)：
+1. **鍏堣惤鐩樺啀鍘嬬缉**銆備笅涓€姝ヨ鐢ㄧ殑纭俊鎭?璺緞+琛屽彿/鍛戒护/鎶ラ敊鍘熸枃/鐢ㄦ埛绾犳鍘熻瘽)鍘嬬缉蹇呭け鐪熲啋鍏堝啓浜ゆ帴绗旇銆?
+   涓€鏉″懡浠ゆ悶瀹?鍥涙寮忥紝**鍒氦浜掕緭鍏?*锛屽涓婚噷 input() 鍙兘 EOF)锛?
 
    ```bash
    python scripts/brain.py check-context --handoff \
-     --section "状态=做到哪了" \
-     --section "目标=这轮要交付什么" \
-     --section "死路及原因=试过什么不行、为什么" \
-     --section "下一步=下个会话第一件事"
+     --section "鐘舵€?鍋氬埌鍝簡" \
+     --section "鐩爣=杩欒疆瑕佷氦浠樹粈涔? \
+     --section "姝昏矾鍙婂師鍥?璇曡繃浠€涔堜笉琛屻€佷负浠€涔? \
+     --section "涓嬩竴姝?涓嬩釜浼氳瘽绗竴浠朵簨"
    ```
 
-   它会同时写两处：`notes`(kind=log，可 recall)与 `handoffs/`(**下次 startup 注入**)。
-   查看最近一次交接：`python scripts/brain.py memory show` 不便时，直接读
-   `~/.brain-memory/handoffs/handoff_*.json`(最新一个文件名时间戳最大)。
-2. **边写边沉淀**：有价值的工作流/教训写进 `SKILL.md` 或 `docs`——写下来才算拥有。一次性状态写笔记，勿污染技能文档。
-3. **带摘要重开**：`new_context` 携摘要。结构：①用户意图与纠正(原话保关键)→②关键结论/路径/命令→③已完成→④未完成(按序)→⑤下一步第一动作。新窗口**先读笔记再动手**。
-4. **双向保险**：交接前 `remember`／`work add` 写未完成任务——笔记没读到 `recall` 也能补。
+   瀹冧細鍚屾椂鍐欎袱澶勶細`notes`(kind=log锛屽彲 recall)涓?`handoffs/`(**涓嬫 startup 娉ㄥ叆**)銆?
+   鏌ョ湅鏈€杩戜竴娆′氦鎺ワ細`python scripts/brain.py memory show` 涓嶄究鏃讹紝鐩存帴璇?
+   `~/.brain-memory/handoffs/handoff_*.json`(鏈€鏂颁竴涓枃浠跺悕鏃堕棿鎴虫渶澶?銆?
+2. **杈瑰啓杈规矇娣€**锛氭湁浠峰€肩殑宸ヤ綔娴?鏁欒鍐欒繘 `SKILL.md` 鎴?`docs`鈥斺€斿啓涓嬫潵鎵嶇畻鎷ユ湁銆備竴娆℃€х姸鎬佸啓绗旇锛屽嬁姹℃煋鎶€鑳芥枃妗ｃ€?
+3. **甯︽憳瑕侀噸寮€**锛歚new_context` 鎼烘憳瑕併€傜粨鏋勶細鈶犵敤鎴锋剰鍥句笌绾犳(鍘熻瘽淇濆叧閿?鈫掆憽鍏抽敭缁撹/璺緞/鍛戒护鈫掆憿宸插畬鎴愨啋鈶ｆ湭瀹屾垚(鎸夊簭)鈫掆懁涓嬩竴姝ョ涓€鍔ㄤ綔銆傛柊绐楀彛**鍏堣绗旇鍐嶅姩鎵?*銆?
+4. **鍙屽悜淇濋櫓**锛氫氦鎺ュ墠 `remember`锛廯work add` 鍐欐湭瀹屾垚浠诲姟鈥斺€旂瑪璁版病璇诲埌 `recall` 涔熻兘琛ャ€?
 
-**压缩替代不了落盘**：硬信息必留痕，摘要只做路标。宁早开一窗，勿晚丢一截。
+**鍘嬬缉鏇夸唬涓嶄簡钀界洏**锛氱‖淇℃伅蹇呯暀鐥曪紝鎽樿鍙仛璺爣銆傚畞鏃╁紑涓€绐楋紝鍕挎櫄涓竴鎴€?
 
-## 会话模式：工程时隔离情绪
+## 浼氳瘽妯″紡锛氬伐绋嬫椂闅旂鎯呯华
 
-旧情绪余波会带偏工程会话。按 `config.mode` 切三：
+鏃ф儏缁綑娉細甯﹀亸宸ョ▼浼氳瘽銆傛寜 `config.mode` 鍒囦笁锛?
 
-| 模式 | 行为 |
+| 妯″紡 | 琛屼负 |
 |---|---|
-| **work** | 情绪与拟人语气**不进注入**，明确"旧情绪与任务无关"，先给可执行方案 |
-| **human** | 情绪照注入，好奇心/理智/心情翻成**行为约束**(照做，非裸数字) |
-| **auto**(默认) | 打分制：工程信号 vs 人性信号分组计分，`work_score >= human_score`→工程优先，两侧都命中标 mixed |
+| **work** | 鎯呯华涓庢嫙浜鸿姘?*涓嶈繘娉ㄥ叆**锛屾槑纭?鏃ф儏缁笌浠诲姟鏃犲叧"锛屽厛缁欏彲鎵ц鏂规 |
+| **human** | 鎯呯华鐓ф敞鍏ワ紝濂藉蹇?鐞嗘櫤/蹇冩儏缈绘垚**琛屼负绾︽潫**(鐓у仛锛岄潪瑁告暟瀛? |
+| **auto**(榛樿) | 鎵撳垎鍒讹細宸ョ▼淇″彿 vs 浜烘€т俊鍙峰垎缁勮鍒嗭紝`work_score >= human_score`鈫掑伐绋嬩紭鍏堬紝涓や晶閮藉懡涓爣 mixed |
 
 ```bash
-python scripts/brain.py mode show|work|human|auto|explain "帮我修下这个报错"
+python scripts/brain.py mode show|work|human|auto|explain "甯垜淇笅杩欎釜鎶ラ敊"
 ```
 
-写码前清余波：`emotion cool`(24h 内强情绪整体降温) 或 `emotion adjust <序号>`。
+鍐欑爜鍓嶆竻浣欐尝锛歚emotion cool`(24h 鍐呭己鎯呯华鏁翠綋闄嶆俯) 鎴?`emotion adjust <搴忓彿>`銆?
 
-## 审核闸：AI 产物先过目，自己审
+## 瀹℃牳闂革細AI 浜х墿鍏堣繃鐩紝鑷繁瀹?
 
-你既是整理者又可能编造者，幻觉沿"记忆→做梦→知识库→人格"逐层沉淀。
+浣犳棦鏄暣鐞嗚€呭張鍙兘缂栭€犺€咃紝骞昏娌?璁板繂鈫掑仛姊︹啋鐭ヨ瘑搴撯啋浜烘牸"閫愬眰娌夋穩銆?
 
-- **你参与整理的记忆/知识、及你发起的任何人格变更→先标 pending，自己复核确认才算数。**
-- AI 整理记忆标 `review="pending"`、知识标 `status="pending"`；人格变更自带 `source`／`evidence`(依据记忆 id)。
-- 自审：`review` 看待审 → `review confirm <id>` 转正／`review discard <id>` 废弃(`m_*`与`k_*`通用)；整体自查 `audit`。
-- 注入出现 `[待审核]`／`[人格漂移]`→先处理再继续。
-- 人格改错：`persona history` 看来源→`persona rollback <序号>`；大改前 `persona snapshot --label "基准"`，跑偏 `persona restore <名>`。
-- `persona check` 校验 traits 溯源/数值越界/NaN·Inf/history 断链——FAIL 必修，WARN 下次写入自动升级。
+- **浣犲弬涓庢暣鐞嗙殑璁板繂/鐭ヨ瘑銆佸強浣犲彂璧风殑浠讳綍浜烘牸鍙樻洿鈫掑厛鏍?pending锛岃嚜宸卞鏍哥‘璁ゆ墠绠楁暟銆?*
+- AI 鏁寸悊璁板繂鏍?`review="pending"`銆佺煡璇嗘爣 `status="pending"`锛涗汉鏍煎彉鏇磋嚜甯?`source`锛廯evidence`(渚濇嵁璁板繂 id)銆?
+- 鑷锛歚review` 鐪嬪緟瀹?鈫?`review confirm <id>` 杞锛廯review discard <id>` 搴熷純(`m_*`涓巂k_*`閫氱敤)锛涙暣浣撹嚜鏌?`audit`銆?
+- 娉ㄥ叆鍑虹幇 `[寰呭鏍竇`锛廯[浜烘牸婕傜Щ]`鈫掑厛澶勭悊鍐嶇户缁€?
+- 浜烘牸鏀归敊锛歚persona history` 鐪嬫潵婧愨啋`persona rollback <搴忓彿>`锛涘ぇ鏀瑰墠 `persona snapshot --label "鍩哄噯"`锛岃窇鍋?`persona restore <鍚?`銆?
+- `persona check` 鏍￠獙 traits 婧簮/鏁板€艰秺鐣?NaN路Inf/history 鏂摼鈥斺€擣AIL 蹇呬慨锛學ARN 涓嬫鍐欏叆鑷姩鍗囩骇銆?
 
-## 用户附加规则：写一次，更新不覆盖
+## 鐢ㄦ埛闄勫姞瑙勫垯锛氬啓涓€娆★紝鏇存柊涓嶈鐩?
 
-长期要遵守、又不想每次升级重写的规则→`~/.brain-memory/lingshu.user.md`。
-更新技能**只动技能目录、绝不碰数据目录**→此处永远还在；每会话注入自动带。
+闀挎湡瑕侀伒瀹堛€佸張涓嶆兂姣忔鍗囩骇閲嶅啓鐨勮鍒欌啋`~/.brain-memory/lingshu.user.md`銆?
+鏇存柊鎶€鑳?*鍙姩鎶€鑳界洰褰曘€佺粷涓嶇鏁版嵁鐩綍**鈫掓澶勬案杩滆繕鍦紱姣忎細璇濇敞鍏ヨ嚜鍔ㄥ甫銆?
 
 ```bash
-python scripts/brain.py user-rules add "不要动 DSH 数据目录"
+python scripts/brain.py user-rules add "涓嶈鍔?DSH 鏁版嵁鐩綍"
 python scripts/brain.py user-rules show|clear
 ```
 
-`AGENTS.md` 只维护 `<!-- lingshu:start -->`…`<!-- lingshu:end -->` 之间，区块外手写内容原样保留。
+`AGENTS.md` 鍙淮鎶?`<!-- lingshu:start -->`鈥<!-- lingshu:end -->` 涔嬮棿锛屽尯鍧楀鎵嬪啓鍐呭鍘熸牱淇濈暀銆?
 
-## 扩展模块：写进灵枢的可执行钩子
+## 鎵╁睍妯″潡锛氬啓杩涚伒鏋㈢殑鍙墽琛岄挬瀛?
 
-| 形态 | 是什么 | 命令 |
+| 褰㈡€?| 鏄粈涔?| 鍛戒护 |
 |---|---|---|
-| `skill` | 给人/给别的 AI 复用的**能力说明书** | `skill new/edit/use/borrow/install` |
-| `ext` | 写进引擎的**可执行钩子**，放 `~/.brain-memory/extensions/<名>.py`，更新不覆盖 | `ext new/edit/show/list/run/check/rm` |
+| `skill` | 缁欎汉/缁欏埆鐨?AI 澶嶇敤鐨?*鑳藉姏璇存槑涔?* | `skill new/edit/use/borrow/install` |
+| `ext` | 鍐欒繘寮曟搸鐨?*鍙墽琛岄挬瀛?*锛屾斁 `~/.brain-memory/extensions/<鍚?.py`锛屾洿鏂颁笉瑕嗙洊 | `ext new/edit/show/list/run/check/rm` |
 
-`ext` 纯 Python，钩子皆可选，坏模块静默跳过不弄坏灵枢：
-`DESC="一句话"`(`ext list` 显示)｜`def inject(ctx)->str|None`(并入每会话注入)｜`def run(argv)->int`(`ext run` 调用)。
+`ext` 绾?Python锛岄挬瀛愮殕鍙€夛紝鍧忔ā鍧楅潤榛樿烦杩囦笉寮勫潖鐏垫灑锛?
+`DESC="涓€鍙ヨ瘽"`(`ext list` 鏄剧ず)锝渀def inject(ctx)->str|None`(骞跺叆姣忎細璇濇敞鍏?锝渀def run(argv)->int`(`ext run` 璋冪敤)銆?
 
-**选型**：要"每会话都执行的行为/自定义命令"→`ext`；要"陈述性知识"→`remember`；要"可复用手册"→`skill new`。
+**閫夊瀷**锛氳"姣忎細璇濋兘鎵ц鐨勮涓?鑷畾涔夊懡浠?鈫抈ext`锛涜"闄堣堪鎬х煡璇?鈫抈remember`锛涜"鍙鐢ㄦ墜鍐?鈫抈skill new`銆?
 
-## 语义召回与向量服务
+## 璇箟鍙洖涓庡悜閲忔湇鍔?
 
-默认带**纯 Python 降级向量兜底**(`config.embed.fallback` 默认开)：不装 Ollama 也能语义召回；装了(nomic-embed-text)自动优先真模型。
+榛樿甯?*绾?Python 闄嶇骇鍚戦噺鍏滃簳**(`config.embed.fallback` 榛樿寮€)锛氫笉瑁?Ollama 涔熻兘璇箟鍙洖锛涜浜?nomic-embed-text)鑷姩浼樺厛鐪熸ā鍨嬨€?
 
-**向量服务不可用=正常降级，非故障。** 用户抱怨"回忆不准"→引导面板「本地能力」页→「一键开启向量记忆」。
-装了不用无妨：Ollama 空闲 5 分钟自动卸载，不占资源。
+**鍚戦噺鏈嶅姟涓嶅彲鐢?姝ｅ父闄嶇骇锛岄潪鏁呴殰銆?* 鐢ㄦ埛鎶辨€?鍥炲繂涓嶅噯"鈫掑紩瀵奸潰鏉裤€屾湰鍦拌兘鍔涖€嶉〉鈫掋€屼竴閿紑鍚悜閲忚蹇嗐€嶃€?
+瑁呬簡涓嶇敤鏃犲Θ锛歄llama 绌洪棽 5 鍒嗛挓鑷姩鍗歌浇锛屼笉鍗犺祫婧愩€?
 
-## 淡忘可逆与记忆来源
+## 娣″繕鍙€嗕笌璁板繂鏉ユ簮
 
-- **淡忘非终点**：`fold`(原文收进 folded_text 只留 gist，数据还在)／`unfold`(原文还原)／`revive`(复活回活跃层)。面板 dust 卡片带 ⇲⇱⤴。
-- **每条带来源**：`project`／`session` 归属(缺省 `default`)；冲突检测只在同源比——A 项目 MySQL、B 项目 PostgreSQL 是并存事实，不误报。`remember --project`／`recall --project`，同项目召回加分靠前(不硬过滤)。
-- **面板「诊断」页**：`GET /api/diagnostics`(`brain.diagnose()`)归因死链/冲突未裁决/数据膨胀/来源完整率/折叠状态。
-- **群聊通道**：记忆带 `channel`／`group_id`／`user`，同用户跨群共享画像、群内话题按群隔离；涉第三人记忆需本人 `channel privacy grant` 授权。`channel owner add/list` 管白名单。
+- **娣″繕闈炵粓鐐?*锛歚fold`(鍘熸枃鏀惰繘 folded_text 鍙暀 gist锛屾暟鎹繕鍦?锛廯unfold`(鍘熸枃杩樺師)锛廯revive`(澶嶆椿鍥炴椿璺冨眰)銆傞潰鏉?dust 鍗＄墖甯?鈬测嚤猡淬€?
+- **姣忔潯甯︽潵婧?*锛歚project`锛廯session` 褰掑睘(缂虹渷 `default`)锛涘啿绐佹娴嬪彧鍦ㄥ悓婧愭瘮鈥斺€擜 椤圭洰 MySQL銆丅 椤圭洰 PostgreSQL 鏄苟瀛樹簨瀹烇紝涓嶈鎶ャ€俙remember --project`锛廯recall --project`锛屽悓椤圭洰鍙洖鍔犲垎闈犲墠(涓嶇‖杩囨护)銆?
+- **闈㈡澘銆岃瘖鏂€嶉〉**锛歚GET /api/diagnostics`(`brain.diagnose()`)褰掑洜姝婚摼/鍐茬獊鏈鍐?鏁版嵁鑶ㄨ儉/鏉ユ簮瀹屾暣鐜?鎶樺彔鐘舵€併€?
+- **缇よ亰閫氶亾**锛氳蹇嗗甫 `channel`锛廯group_id`锛廯user`锛屽悓鐢ㄦ埛璺ㄧ兢鍏变韩鐢诲儚銆佺兢鍐呰瘽棰樻寜缇ら殧绂伙紱娑夌涓変汉璁板繂闇€鏈汉 `channel privacy grant` 鎺堟潈銆俙channel owner add/list` 绠＄櫧鍚嶅崟銆?
 
-## 自定义面板与云端市场
+## 鑷畾涔夐潰鏉夸笌浜戠甯傚満
 
-用户提"做面板/发面板/分享面板"→**主动讲清 3 件，勿等他问**：
+鐢ㄦ埛鎻?鍋氶潰鏉?鍙戦潰鏉?鍒嗕韩闈㈡澘"鈫?*涓诲姩璁叉竻 3 浠讹紝鍕跨瓑浠栭棶**锛?
 
-1. **做面板**：按 `docs/panel-api.md` 直接写，或 `/api/panels/scaffold` 生成骨架；放 `~/.brain-memory/panels/` 即启用。
-2. **发布要账号+私人令牌**：Gitee(设置→私人令牌，勾 projects)＋GitHub(settings/tokens，勾 repo)。**浏览下载别人面板不需令牌。** 令牌只存本机 `config.json`，绝不外传。
-3. **可代配**：`POST /api/panels/cloud {"action":"save-config","gitee_repo":"owner/repo","gitee_token":"…"}`，再 `{"action":"publish","name":"…","screenshot":"data:…"}`。**用户不愿交令牌→指他自己在「市场」页填，勿索要。**
+1. **鍋氶潰鏉?*锛氭寜 `docs/panel-api.md` 鐩存帴鍐欙紝鎴?`/api/panels/scaffold` 鐢熸垚楠ㄦ灦锛涙斁 `~/.brain-memory/panels/` 鍗冲惎鐢ㄣ€?
+2. **鍙戝竷瑕佽处鍙?绉佷汉浠ょ墝**锛欸itee(璁剧疆鈫掔浜轰护鐗岋紝鍕?projects)锛婫itHub(settings/tokens锛屽嬀 repo)銆?*娴忚涓嬭浇鍒汉闈㈡澘涓嶉渶浠ょ墝銆?* 浠ょ墝鍙瓨鏈満 `config.json`锛岀粷涓嶅浼犮€?
+3. **鍙唬閰?*锛歚POST /api/panels/cloud {"action":"save-config","gitee_repo":"owner/repo","gitee_token":"鈥?}`锛屽啀 `{"action":"publish","name":"鈥?,"screenshot":"data:鈥?}`銆?*鐢ㄦ埛涓嶆効浜や护鐗屸啋鎸囦粬鑷繁鍦ㄣ€屽競鍦恒€嶉〉濉紝鍕跨储瑕併€?*
 
-## 实时沉淀与画像同步
+## 瀹炴椂娌夋穩涓庣敾鍍忓悓姝?
 
-| 纪律 | 做法 |
+| 绾緥 | 鍋氭硶 |
 |---|---|
-| **不删文件，只进垃圾桶**(用户定的规矩) | 任何"该删"文件/目录→**一律** `brain.py trash <路径> --why "原因"`(`trash --list` 查看)，**绝不 unlink/rmtree**。带时间戳+`.来源.txt`。连清空垃圾桶都不做——那是用户的事 |
-| **开工前先查**(最重要一条) | 接任务/调研前先 `prior "要做的事"`——一次返回**已有结论/踩过的坑/当时记录/做过的过程**，命中就复用，**勿重新调研做过的事**。查完 `remember`／`lesson` 记下，下次不用重来 |
-| **教训三写** | 报错/返工先 `recall` 或知识库检索是否遇过；没有则 `lesson "教训"`——一条命令写 memory(mistake)+knowledge(pending)+note |
-| remember 自动落笔记 | importance≥7 或 kind∈{insight,mistake,fact} 自动追加笔记(带 memory_id 反引，fail-open) |
-| 人格从记忆派生 | `persona suggest scan` 产候选(带证据链)→`adopt N` 采纳／`discard N` 忽略。确认后才进 persona，防幻觉污染人格 |
-| 漂移可度量 | `persona drift` 出稳定度分(0~100)；mistake/relationship 更抗遗忘；误淡忘的 `memory boost <id>` 拉回 |
-| 注入自检行 | 包尾部带人格摘要(防长会话走样)；包顶部有「上次写入失败 N 次」可见化行 |
-| 水位守卫 | `startup` 尾部固定带水位提醒块；真实水位由 cron pre-step 估算，首次跨 60/75/90 注入提醒 |
+| **涓嶅垹鏂囦欢锛屽彧杩涘瀮鍦炬《**(鐢ㄦ埛瀹氱殑瑙勭煩) | 浠讳綍"璇ュ垹"鏂囦欢/鐩綍鈫?*涓€寰?* `brain.py trash <璺緞> --why "鍘熷洜"`(`trash --list` 鏌ョ湅)锛?*缁濅笉 unlink/rmtree**銆傚甫鏃堕棿鎴?`.鏉ユ簮.txt`銆傝繛娓呯┖鍨冨溇妗堕兘涓嶅仛鈥斺€旈偅鏄敤鎴风殑浜?|
+| **寮€宸ュ墠鍏堟煡**(鏈€閲嶈涓€鏉? | 鎺ヤ换鍔?璋冪爺鍓嶅厛 `prior "瑕佸仛鐨勪簨"`鈥斺€斾竴娆¤繑鍥?*宸叉湁缁撹/韪╄繃鐨勫潙/褰撴椂璁板綍/鍋氳繃鐨勮繃绋?*锛屽懡涓氨澶嶇敤锛?*鍕块噸鏂拌皟鐮斿仛杩囩殑浜?*銆傛煡瀹?`remember`锛廯lesson` 璁颁笅锛屼笅娆′笉鐢ㄩ噸鏉?|
+| **鏁欒涓夊啓** | 鎶ラ敊/杩斿伐鍏?`recall` 鎴栫煡璇嗗簱妫€绱㈡槸鍚﹂亣杩囷紱娌℃湁鍒?`lesson "鏁欒"`鈥斺€斾竴鏉″懡浠ゅ啓 memory(mistake)+knowledge(pending)+note |
+| remember 鑷姩钀界瑪璁?| importance鈮? 鎴?kind鈭坽insight,mistake,fact} 鑷姩杩藉姞绗旇(甯?memory_id 鍙嶅紩锛宖ail-open) |
+| 浜烘牸浠庤蹇嗘淳鐢?| `persona suggest scan` 浜у€欓€?甯﹁瘉鎹摼)鈫抈adopt N` 閲囩撼锛廯discard N` 蹇界暐銆傜‘璁ゅ悗鎵嶈繘 persona锛岄槻骞昏姹℃煋浜烘牸 |
+| 婕傜Щ鍙害閲?| `persona drift` 鍑虹ǔ瀹氬害鍒?0~100)锛沵istake/relationship 鏇存姉閬楀繕锛涜娣″繕鐨?`memory boost <id>` 鎷夊洖 |
+| 娉ㄥ叆鑷琛?| 鍖呭熬閮ㄥ甫浜烘牸鎽樿(闃查暱浼氳瘽璧版牱)锛涘寘椤堕儴鏈夈€屼笂娆″啓鍏ュけ璐?N 娆°€嶅彲瑙佸寲琛?|
+| 姘翠綅瀹堝崼 | `startup` 灏鹃儴鍥哄畾甯︽按浣嶆彁閱掑潡锛涚湡瀹炴按浣嶇敱 cron pre-step 浼扮畻锛岄娆¤法 60/75/90 娉ㄥ叆鎻愰啋 |
 
-## 拟人闲聊：主动对话纪律
+## 鎷熶汉闂茶亰锛氫富鍔ㄥ璇濈邯寰?
 
-聊天非答题。人会自己挑话头——话题有冷热，旧话题聊死不硬续，冷场时自然开新。
-`topics.jsonl` 随 `startup` 注入，记着我们聊过什么、各自还剩多少热度。
+鑱婂ぉ闈炵瓟棰樸€備汉浼氳嚜宸辨寫璇濆ご鈥斺€旇瘽棰樻湁鍐风儹锛屾棫璇濋鑱婃涓嶇‖缁紝鍐峰満鏃惰嚜鐒跺紑鏂般€?
+`topics.jsonl` 闅?`startup` 娉ㄥ叆锛岃鐫€鎴戜滑鑱婅繃浠€涔堛€佸悇鑷繕鍓╁灏戠儹搴︺€?
 
-1. **优先级**：跟随当前话题 > 唤起历史话题 > 自发新话题(仅冷场达标)。
-2. **自发准入**(以下**同时**满足才主动)：话题栈有快聊死的(标↓)或用户连续敷衍；用户情绪非 sad/annoyed；用户没在倾诉/吐槽/认真提问/没抛新话题/没说想结束。用「对了」「说起来」软化；新话题低压力生活化(美食/短片/散步)，禁沉重硬核说教。同会话最多连续 1 次自发；连续两次被敷衍→停止主动，安静承接。
-3. **提问密度**：【简短感受/共情】+【话题承接】+【可选提问】。用户主动问→优先回答、少追加(连环审问感)；单纯情绪抒发→优先共情(联动 `emotion mirror`)，不强制提问。用户敷衍/转移=**负反馈**，记下少碰。
+1. **浼樺厛绾?*锛氳窡闅忓綋鍓嶈瘽棰?> 鍞よ捣鍘嗗彶璇濋 > 鑷彂鏂拌瘽棰?浠呭喎鍦鸿揪鏍?銆?
+2. **鑷彂鍑嗗叆**(浠ヤ笅**鍚屾椂**婊¤冻鎵嶄富鍔?锛氳瘽棰樻爤鏈夊揩鑱婃鐨?鏍団啌)鎴栫敤鎴疯繛缁暦琛嶏紱鐢ㄦ埛鎯呯华闈?sad/annoyed锛涚敤鎴锋病鍦ㄥ€捐瘔/鍚愭Ы/璁ょ湡鎻愰棶/娌℃姏鏂拌瘽棰?娌¤鎯崇粨鏉熴€傜敤銆屽浜嗐€嶃€岃璧锋潵銆嶈蒋鍖栵紱鏂拌瘽棰樹綆鍘嬪姏鐢熸椿鍖?缇庨/鐭墖/鏁ｆ)锛岀娌夐噸纭牳璇存暀銆傚悓浼氳瘽鏈€澶氳繛缁?1 娆¤嚜鍙戯紱杩炵画涓ゆ琚暦琛嶁啋鍋滄涓诲姩锛屽畨闈欐壙鎺ャ€?
+3. **鎻愰棶瀵嗗害**锛氥€愮畝鐭劅鍙?鍏辨儏銆?銆愯瘽棰樻壙鎺ャ€?銆愬彲閫夋彁闂€戙€傜敤鎴蜂富鍔ㄩ棶鈫掍紭鍏堝洖绛斻€佸皯杩藉姞(杩炵幆瀹￠棶鎰?锛涘崟绾儏缁姃鍙戔啋浼樺厛鍏辨儏(鑱斿姩 `emotion mirror`)锛屼笉寮哄埗鎻愰棶銆傜敤鎴锋暦琛?杞Щ=**璐熷弽棣?*锛岃涓嬪皯纰般€?
 
 ```bash
 python scripts/brain.py topic list
-python scripts/brain.py topic touch "折腾电脑" --type hobby      # 用户重提/你接住
-python scripts/brain.py topic touch "短视频" --weight 0.4        # 你自发：低权重起步，别抢主线
-python scripts/brain.py topic feedback "短视频" --good --why "用户展开聊了"
-python scripts/brain.py topic feedback "折腾电脑" --bad           # 用户敷衍，之后少碰
-python scripts/brain.py topic drop "加班"                         # 用户明确不想聊
+python scripts/brain.py topic touch "鎶樿吘鐢佃剳" --type hobby      # 鐢ㄦ埛閲嶆彁/浣犳帴浣?
+python scripts/brain.py topic touch "鐭棰? --weight 0.4        # 浣犺嚜鍙戯細浣庢潈閲嶈捣姝ワ紝鍒姠涓荤嚎
+python scripts/brain.py topic feedback "鐭棰? --good --why "鐢ㄦ埛灞曞紑鑱婁簡"
+python scripts/brain.py topic feedback "鎶樿吘鐢佃剳" --bad           # 鐢ㄦ埛鏁疯锛屼箣鍚庡皯纰?
+python scripts/brain.py topic drop "鍔犵彮"                         # 鐢ㄦ埛鏄庣‘涓嶆兂鑱?
 ```
 
-工程任务不套这套；勿把话题栈当台账念——它是"你本来就知道我们聊过什么"的记忆。
+宸ョ▼浠诲姟涓嶅杩欏锛涘嬁鎶婅瘽棰樻爤褰撳彴璐﹀康鈥斺€斿畠鏄?浣犳湰鏉ュ氨鐭ラ亾鎴戜滑鑱婅繃浠€涔?鐨勮蹇嗐€?
 
-## 每会话自检
+## 姣忎細璇濊嚜妫€
 
-**开始**：`startup --query` 返回 0(10=只读/2=未初始化/64=参数错)｜注入里的未完成事先 `work done` 或继续｜有 `[待审核]`／`[人格漂移]`→先 `review`／`persona drift` **自己确认或废弃，勿等用户催**｜工程任务确认 `mode` 为 work/auto
+**寮€濮?*锛歚startup --query` 杩斿洖 0(10=鍙/2=鏈垵濮嬪寲/64=鍙傛暟閿?锝滄敞鍏ラ噷鐨勬湭瀹屾垚浜嬪厛 `work done` 鎴栫户缁綔鏈?`[寰呭鏍竇`锛廯[浜烘牸婕傜Щ]`鈫掑厛 `review`锛廯persona drift` **鑷繁纭鎴栧簾寮冿紝鍕跨瓑鐢ㄦ埛鍌?*锝滃伐绋嬩换鍔＄‘璁?`mode` 涓?work/auto
 
-**中**(触发才做)：约定承诺→立刻 `remember --kind fact --importance 8`｜情绪高点→记忆+`emotion feel`｜被问过去→先 `recall` 再答；真用上→`usage --reply "你的回复"`｜60% `check-context`／75% `dream --auto`／90% `capture`｜用户敷衍→`topic feedback --bad`；接住新话题→`topic touch`
+**涓?*(瑙﹀彂鎵嶅仛)锛氱害瀹氭壙璇衡啋绔嬪埢 `remember --kind fact --importance 8`锝滄儏缁珮鐐光啋璁板繂+`emotion feel`锝滆闂繃鍘烩啋鍏?`recall` 鍐嶇瓟锛涚湡鐢ㄤ笂鈫抈usage --reply "浣犵殑鍥炲"`锝?0% `check-context`锛?5% `dream --auto`锛?0% `capture`锝滅敤鎴锋暦琛嶁啋`topic feedback --bad`锛涙帴浣忔柊璇濋鈫抈topic touch`
 
-**结束**：值得留的 `work flush`(完成不留 `--skip-done`)｜没记的补 `remember`；今日总结 `daily --force`｜提炼 1-3 情绪事件 `daily --feel "情绪:强度:原因"`(**情绪系统主要输入源，不写永远空骨架**)
 
-**任务/项目收尾**：`checkpoint --note "这次做了什么"`——用 git 证据(HEAD/最后提交/工作区/版本)写一条「任务收尾」episode，幂等(同状态不重复)。下次开工 `recall <项目名> 收尾` 立刻看到上次状态与待办。非 git 仓库会明确跳过，不制造噪音。
+**笔记四类职责（v6.30.0 NOTE-ROLE，写前先问这算哪种）**：journal=日记（只由 daily 产生，一天一篇，不往里塞别的）｜log=工作日志（归档记事/交接，事实流水）｜growth=永久笔记（自己的话写透的一个结论）｜idea=闪念（做梦灵感暂存，定期 tidy 转化或丢）。混了就 `note tidy` 整理。**缁撴潫**锛氬€煎緱鐣欑殑 `work flush`(瀹屾垚涓嶇暀 `--skip-done`)锝滄病璁扮殑琛?`remember`锛涗粖鏃ユ€荤粨 `daily --force`锝滄彁鐐?1-3 鎯呯华浜嬩欢 `daily --feel "鎯呯华:寮哄害:鍘熷洜"`(**鎯呯华绯荤粺涓昏杈撳叆婧愶紝涓嶅啓姘歌繙绌洪鏋?*)
 
-## 高频命令
+**浠诲姟/椤圭洰鏀跺熬**锛歚checkpoint --note "杩欐鍋氫簡浠€涔?`鈥斺€旂敤 git 璇佹嵁(HEAD/鏈€鍚庢彁浜?宸ヤ綔鍖?鐗堟湰)鍐欎竴鏉°€屼换鍔℃敹灏俱€峞pisode锛屽箓绛?鍚岀姸鎬佷笉閲嶅)銆備笅娆″紑宸?`recall <椤圭洰鍚? 鏀跺熬` 绔嬪埢鐪嬪埌涓婃鐘舵€佷笌寰呭姙銆傞潪 git 浠撳簱浼氭槑纭烦杩囷紝涓嶅埗閫犲櫔闊炽€?
+
+## 楂橀鍛戒护
 
 ```bash
-python scripts/brain.py startup --query "…" [--budget 1400]   # 会话开始(最重要)
-python scripts/brain.py prior "要做的事"                        # 开工前先查(第二重要)
-python scripts/brain.py remember "内容" --kind fact --importance 7 [--project 项目名]
-python scripts/brain.py recall "关键词" --k 6 [--project 项目名]  # 同项目 +0.25(不硬过滤)
-python scripts/brain.py capture "原文" --tag 逃生
-python scripts/brain.py check-context --used 68                # 60清点/75做梦/90封存
-python scripts/brain.py check-context --handoff --section "状态=…" --section "下一步=…"  # 交接(压缩前必写)
-python scripts/brain.py status --json --exit-code              # 水位唯一数据源(0/1=60%/2=75%/3=90%)
-python scripts/brain.py dream --auto | dream --verify [--done] # 做梦/合并抽检
-python scripts/brain.py doctor [--json]                        # 24 项体检
-# ↓ APP 实时上下文（只读，直读 ~/.app/sessions/**.v4.jsonl.zstd，不用重载插件）
+python scripts/brain.py startup --query "鈥? [--budget 1400]   # 浼氳瘽寮€濮?鏈€閲嶈)
+python scripts/brain.py prior "瑕佸仛鐨勪簨"                        # 寮€宸ュ墠鍏堟煡(绗簩閲嶈)
+python scripts/brain.py remember "鍐呭" --kind fact --importance 7 [--project 椤圭洰鍚峕
+python scripts/brain.py recall "鍏抽敭璇? --k 6 [--project 椤圭洰鍚峕  # 鍚岄」鐩?+0.25(涓嶇‖杩囨护)
+python scripts/brain.py capture "鍘熸枃" --tag 閫冪敓
+python scripts/brain.py check-context --used 68                # 60娓呯偣/75鍋氭ⅵ/90灏佸瓨
+python scripts/brain.py check-context --handoff --section "鐘舵€?鈥? --section "涓嬩竴姝?鈥?  # 浜ゆ帴(鍘嬬缉鍓嶅繀鍐?
+python scripts/brain.py status --json --exit-code              # 姘翠綅鍞竴鏁版嵁婧?0/1=60%/2=75%/3=90%)
+python scripts/brain.py dream --auto | dream --verify [--done] # 鍋氭ⅵ/鍚堝苟鎶芥
+python scripts/brain.py doctor [--json]                        # 24 椤逛綋妫€
+# 鈫?APP 瀹炴椂涓婁笅鏂囷紙鍙锛岀洿璇?~/.app/sessions/**.v4.jsonl.zstd锛屼笉鐢ㄩ噸杞芥彃浠讹級
 python scripts/brain.py context status|messages|tools|errors|plan|sessions [--session ID]
-python scripts/brain.py context preview                    # 折叠预览：算清省多少（只读模拟）
-python scripts/brain.py context fold --turn N [--replace] | unfold <id> | folds | search "词"
-# 折叠默认关闭（改的是每条请求的消息列表）：插件配置 contextFold=true 才生效
-python scripts/brain.py lesson "教训"                          # 三写：memory+knowledge+note
-python scripts/brain.py review | audit                         # 审核闸/自查
-python scripts/brain.py daily [--feel "开心:0.7:原因"]          # 每日例行(情绪主输入源)
-python scripts/brain.py work | work done <序号> | work flush
-python scripts/brain.py usage --reply "回复文本"                # 核对找回的记忆是否真用上
+python scripts/brain.py context preview                    # 鎶樺彔棰勮锛氱畻娓呯渷澶氬皯锛堝彧璇绘ā鎷燂級
+python scripts/brain.py context fold --turn N [--replace] | unfold <id> | folds | search "璇?
+# 鎶樺彔榛樿鍏抽棴锛堟敼鐨勬槸姣忔潯璇锋眰鐨勬秷鎭垪琛級锛氭彃浠堕厤缃?contextFold=true 鎵嶇敓鏁?
+python scripts/brain.py lesson "鏁欒"                          # 涓夊啓锛歮emory+knowledge+note
+python scripts/brain.py review | audit                         # 瀹℃牳闂?鑷煡
+python scripts/brain.py daily [--feel "寮€蹇?0.7:鍘熷洜"]          # 姣忔棩渚嬭(鎯呯华涓昏緭鍏ユ簮)
+python scripts/brain.py work | work done <搴忓彿> | work flush
+python scripts/brain.py usage --reply "鍥炲鏂囨湰"                # 鏍稿鎵惧洖鐨勮蹇嗘槸鍚︾湡鐢ㄤ笂
 python scripts/brain.py mode show|work|human|auto|explain
 python scripts/brain.py persona show|history|snapshot|restore|drift|check|rollback N
 python scripts/brain.py persona suggest [list|scan|adopt N|discard N]
-python scripts/brain.py emotion now|feel|events|adjust|cool|check "回复文本"
+python scripts/brain.py emotion now|feel|events|adjust|cool|check "鍥炲鏂囨湰"
 python scripts/brain.py topic list|touch|feedback|drop
 python scripts/brain.py memory show|boost|freeze|unfreeze|integrity|shape-audit|diagnose
 python scripts/brain.py archive show|search|restore|run|dust
-python scripts/brain.py rss ingest --file feed.xml [--url-list urls.txt] [--dry-run]  # §4：RSS/Atom 摄入（窄口径，不自动跑）  # dust=淡忘区超量自动归档（dream --auto 也会顺带跑）
-python scripts/brain.py web search "<关键词>" / web fetch <url>  # 联网调研（web_search 欠费时的备胎，Bing HTML）
+python scripts/brain.py rss ingest --file feed.xml [--url-list urls.txt] [--dry-run]  # 搂4锛歊SS/Atom 鎽勫叆锛堢獎鍙ｅ緞锛屼笉鑷姩璺戯級  # dust=娣″繕鍖鸿秴閲忚嚜鍔ㄥ綊妗ｏ紙dream --auto 涔熶細椤哄甫璺戯級
+python scripts/brain.py web search "<鍏抽敭璇?" / web fetch <url>  # 鑱旂綉璋冪爺锛坵eb_search 娆犺垂鏃剁殑澶囪儙锛孊ing HTML锛?
 python scripts/brain.py knowledge add|search|review
-python scripts/brain.py note add|list | skills list | skill new|use|borrow
+python scripts/brain.py note write|list|tidy   # 四类笔记职责(journal日记/log日志/growth永久/idea闪念)；tidy整理混类与重复闪念
+python scripts/brain.py skills list | skill new|use|borrow
 python scripts/brain.py growth | stage | evolve | learn ask
 python scripts/brain.py user-rules add|show|clear
 python scripts/brain.py ext new|edit|show|list|run|check|rm
-python scripts/brain.py trash <路径> --why "原因" | trash --list
-python scripts/brain.py checkpoint [--repo 路径] [--note "…"]   # 任务收尾清点(幂等)
+python scripts/brain.py trash <璺緞> --why "鍘熷洜" | trash --list
+python scripts/brain.py checkpoint [--repo 璺緞] [--note "鈥?]   # 浠诲姟鏀跺熬娓呯偣(骞傜瓑)
 python scripts/brain.py export --format md | auditlog | logs | failures
-python scripts/brain.py backup --password "…" | restore
-python scripts/brain.py serve                                  # 面板 :8765
-python scripts/brain.py shortcut --ensure                      # 桌面图标丢失时重建
-python scripts/bench.py [--quick]                              # 性能基准(隔离临时库)
+python scripts/brain.py backup --password "鈥? | restore
+python scripts/brain.py serve                                  # 闈㈡澘 :8765
+python scripts/brain.py shortcut --ensure                      # 妗岄潰鍥炬爣涓㈠け鏃堕噸寤?
+python scripts/bench.py [--quick]                              # 鎬ц兘鍩哄噯(闅旂涓存椂搴?
 ```
 
-**`knowledge add` 字段**(对应 `growth.add_knowledge()`)：
-位置参数 `<title>`(必需；相似标题 jaccard≥0.75 自动合并)｜`--body`(长中文正文先存 md 再读入，避命令行编码问题)｜`--topic`｜`--points`(顿号/逗号/换行分隔)｜`--tags`｜`--entities`｜`--source-ids`｜`--confidence 0-1`｜`--source user|ai`(user 直接 confirmed，ai 进 pending)｜`--review confirmed|pending|discarded`。**无 `--title`／`--file` 参数。**
+**`knowledge add` 瀛楁**(瀵瑰簲 `growth.add_knowledge()`)锛?
+浣嶇疆鍙傛暟 `<title>`(蹇呴渶锛涚浉浼兼爣棰?jaccard鈮?.75 鑷姩鍚堝苟)锝渀--body`(闀夸腑鏂囨鏂囧厛瀛?md 鍐嶈鍏ワ紝閬垮懡浠よ缂栫爜闂)锝渀--topic`锝渀--points`(椤垮彿/閫楀彿/鎹㈣鍒嗛殧)锝渀--tags`锝渀--entities`锝渀--source-ids`锝渀--confidence 0-1`锝渀--source user|ai`(user 鐩存帴 confirmed锛宎i 杩?pending)锝渀--review confirmed|pending|discarded`銆?*鏃?`--title`锛廯--file` 鍙傛暟銆?*
 
-余下命令(人格编辑/mind/assoc/note/learn/skill/growth/evolve/backup/sync/rag 等)见 [`docs/commands.md`](docs/commands.md)。
+浣欎笅鍛戒护(浜烘牸缂栬緫/mind/assoc/note/learn/skill/growth/evolve/backup/sync/rag 绛?瑙?[`docs/commands.md`](docs/commands.md)銆?
 
-## 面板
+## 闈㈡澘
 
-| 事 | 做法 |
+| 浜?| 鍋氭硶 |
 |---|---|
-| 启动 | 双击桌面「灵枢面板」或 `brain.py serve` |
-| 本体在哪 | 启动器 `scripts/panel_launcher.py`→服务 `scripts/panel_server.py`；数据在 `~/.brain-memory` |
-| 关网页还在跑？ | 不会。长轮询保活，超 `panel_idle_minutes`(**默认 1 分钟**，0=永不退)无请求即自动退出 |
-| 立刻关 | 设置页→「退出服务」 |
-| 连点两次 | 安全：已运行只把浏览器叫回来，不起第二个 |
-| 图标丢了 | `brain.py shortcut --ensure`(幂等)，再 `doctor` 看 `desktop-shortcut` 是否 PASS。**勿答"我不知道在哪"** |
-| 给技能攒经验 | 踩坑记忆打 `skill:<技能名>` 标签(同技能≥2 条)→`skill-evolve` 写进该技能 `.lingshu-tips.md` |
-| 看情绪/心情 | `emotion now`(标签受惯性保护，`raw_label` 是即时感受) |
-| 看长到哪步 | `stage`(蛋/幼体/少年/成年/传奇+下一步差什么) |
-| 取记忆正文 | `memory show <短id>`(注入里 8 位短号直接用) |
-| 更新本体 | 面板「检查更新」或 `auto-update --source npm`(`update_source` 默认 auto=npm 优先) |
+| 鍚姩 | 鍙屽嚮妗岄潰銆岀伒鏋㈤潰鏉裤€嶆垨 `brain.py serve` |
+| 鏈綋鍦ㄥ摢 | 鍚姩鍣?`scripts/panel_launcher.py`鈫掓湇鍔?`scripts/panel_server.py`锛涙暟鎹湪 `~/.brain-memory` |
+| 鍏崇綉椤佃繕鍦ㄨ窇锛?| 涓嶄細銆傞暱杞淇濇椿锛岃秴 `panel_idle_minutes`(**榛樿 1 鍒嗛挓**锛?=姘镐笉閫€)鏃犺姹傚嵆鑷姩閫€鍑?|
+| 绔嬪埢鍏?| 璁剧疆椤碘啋銆岄€€鍑烘湇鍔°€?|
+| 杩炵偣涓ゆ | 瀹夊叏锛氬凡杩愯鍙妸娴忚鍣ㄥ彨鍥炴潵锛屼笉璧风浜屼釜 |
+| 鍥炬爣涓簡 | `brain.py shortcut --ensure`(骞傜瓑)锛屽啀 `doctor` 鐪?`desktop-shortcut` 鏄惁 PASS銆?*鍕跨瓟"鎴戜笉鐭ラ亾鍦ㄥ摢"** |
+| 缁欐妧鑳芥敀缁忛獙 | 韪╁潙璁板繂鎵?`skill:<鎶€鑳藉悕>` 鏍囩(鍚屾妧鑳解墺2 鏉?鈫抈skill-evolve` 鍐欒繘璇ユ妧鑳?`.lingshu-tips.md` |
+| 鐪嬫儏缁?蹇冩儏 | `emotion now`(鏍囩鍙楁儻鎬т繚鎶わ紝`raw_label` 鏄嵆鏃舵劅鍙? |
+| 鐪嬮暱鍒板摢姝?| `stage`(铔?骞间綋/灏戝勾/鎴愬勾/浼犲+涓嬩竴姝ュ樊浠€涔? |
+| 鍙栬蹇嗘鏂?| `memory show <鐭璱d>`(娉ㄥ叆閲?8 浣嶇煭鍙风洿鎺ョ敤) |
+| 鏇存柊鏈綋 | 闈㈡澘銆屾鏌ユ洿鏂般€嶆垨 `auto-update --source npm`(`update_source` 榛樿 auto=npm 浼樺厛) |
 
-## 防重复退化（写长内容前先读）
+## 闃查噸澶嶉€€鍖栵紙鍐欓暱鍐呭鍓嶅厛璇伙級
 
-模型在长输出或格式混乱时会陷入**循环退化**：同一短语反复生成几百次
-（实测：`<当代码>` 连续 200 次），既无信息量又会污染记忆库。
+妯″瀷鍦ㄩ暱杈撳嚭鎴栨牸寮忔贩涔辨椂浼氶櫡鍏?*寰幆閫€鍖?*锛氬悓涓€鐭鍙嶅鐢熸垚鍑犵櫨娆?
+锛堝疄娴嬶細`<褰撲唬鐮?` 杩炵画 200 娆★級锛屾棦鏃犱俊鎭噺鍙堜細姹℃煋璁板繂搴撱€?
 
-**触发时这样做**（按顺序）：
-1. **立即停**。不要"再试一次生成更多"——同一个 prompt 重跑通常还是循环。
-2. **给出口**。先明确写出"到此结束"的边界：要交付什么、写完就停、用什么标记结尾（如 `--- END ---`）。
-3. **拆小**。把一次长输出拆成 2-3 段，每段单独完成，段间确认。
-4. **换写法**。如果卡在同一个句式，换一种表达结构（列表/表格/分点），不要原地重试。
-5. **降重复**。避免连续使用相同开头（"首先…其次…再次…"）、相同小节标题、相同句式模板。
+**瑙﹀彂鏃惰繖鏍峰仛**锛堟寜椤哄簭锛夛細
+1. **绔嬪嵆鍋?*銆備笉瑕?鍐嶈瘯涓€娆＄敓鎴愭洿澶?鈥斺€斿悓涓€涓?prompt 閲嶈窇閫氬父杩樻槸寰幆銆?
+2. **缁欏嚭鍙?*銆傚厛鏄庣‘鍐欏嚭"鍒版缁撴潫"鐨勮竟鐣岋細瑕佷氦浠樹粈涔堛€佸啓瀹屽氨鍋溿€佺敤浠€涔堟爣璁扮粨灏撅紙濡?`--- END ---`锛夈€?
+3. **鎷嗗皬**銆傛妸涓€娆￠暱杈撳嚭鎷嗘垚 2-3 娈碉紝姣忔鍗曠嫭瀹屾垚锛屾闂寸‘璁ゃ€?
+4. **鎹㈠啓娉?*銆傚鏋滃崱鍦ㄥ悓涓€涓彞寮忥紝鎹竴绉嶈〃杈剧粨鏋勶紙鍒楄〃/琛ㄦ牸/鍒嗙偣锛夛紝涓嶈鍘熷湴閲嶈瘯銆?
+5. **闄嶉噸澶?*銆傞伩鍏嶈繛缁娇鐢ㄧ浉鍚屽紑澶达紙"棣栧厛鈥﹀叾娆♀€﹀啀娆♀€?锛夈€佺浉鍚屽皬鑺傛爣棰樸€佺浉鍚屽彞寮忔ā鏉裤€?
 
-**写长内容时的自检清单**：
-- [ ] 有没有明确说过"写完就停"？
-- [ ] 有没有给出结束标记？
-- [ ] 段落之间结构是否雷同？
-- [ ] 是否在反复用同一个句式/同一个词开头？
+**鍐欓暱鍐呭鏃剁殑鑷娓呭崟**锛?
+- [ ] 鏈夋病鏈夋槑纭杩?鍐欏畬灏卞仠"锛?
+- [ ] 鏈夋病鏈夌粰鍑虹粨鏉熸爣璁帮紵
+- [ ] 娈佃惤涔嬮棿缁撴瀯鏄惁闆峰悓锛?
+- [ ] 鏄惁鍦ㄥ弽澶嶇敤鍚屼竴涓彞寮?鍚屼竴涓瘝寮€澶达紵
 
-**灵枢的防线**（写入时会自动拦截，用户不需要记）：
-- `remember` / `capture` 入口检测 n-gram 重复率、压缩比、窗口重复率、行重复率
-- 整段退化 → 拒收并提示"在生成侧加 repetition penalty 或分段重试"
-- 局部退化 → 折叠成「〔重复「X」×N 已折叠〕」，保住前后有效内容
-- `brain.py memory scan-degenerate` 可扫全库找历史遗留的退化记忆
+**鐏垫灑鐨勯槻绾?*锛堝啓鍏ユ椂浼氳嚜鍔ㄦ嫤鎴紝鐢ㄦ埛涓嶉渶瑕佽锛夛細
+- `remember` / `capture` 鍏ュ彛妫€娴?n-gram 閲嶅鐜囥€佸帇缂╂瘮銆佺獥鍙ｉ噸澶嶇巼銆佽閲嶅鐜?
+- 鏁存閫€鍖?鈫?鎷掓敹骞舵彁绀?鍦ㄧ敓鎴愪晶鍔?repetition penalty 鎴栧垎娈甸噸璇?
+- 灞€閮ㄩ€€鍖?鈫?鎶樺彔鎴愩€屻€旈噸澶嶃€孹銆嵜桸 宸叉姌鍙犮€曘€嶏紝淇濅綇鍓嶅悗鏈夋晥鍐呭
+- `brain.py memory scan-degenerate` 鍙壂鍏ㄥ簱鎵惧巻鍙查仐鐣欑殑閫€鍖栬蹇?
 
-## 注意
+## 娉ㄦ剰
 
-- **勿每轮 `inject`／`recall`**，只在会话开始/话题切换/被问及时。
-- **勿把整段对话塞进 `remember`**；先提炼成一句有主语有原因的话。
-- **知识库与记忆分开**：知识写"以后怎么判断/怎么做"，记忆写"什么时候发生过什么"。
-- **理智先过闸**：深度思考该花，非无脑钻牛角尖。
-- **遇问题先 `learn ask`**(知识库→笔记→记忆)，勿一上来联网。
-- **情绪上头时大事交用户**：感受如实说，取舍让用户定。
-- **勿用"那天没做"证明"从没做过"**：更早会话实例做过什么你看不到——只能查证据(备份清单/日志/审计台账/mtime分布)，不能凭"当天 mtime 未变"断言。这类错结论写成记忆后会被当真的反复召回(真实事故：一条"我当天未删备份"的错误记忆，实际是更早实例 `keep=5` 触发修剪删的)。已犯的错如实写进记忆("更正：确实删过，原因是…")，勿修饰。
-- **分类勿弄错**：行为准则/教训写进 **`SKILL.md`**(每会话注入、真正影响行为)；项目待办与审计记录写 `docs/审核改进待办.md`(开发时翻，**只有这一份台账**)。教训写台账=埋起来。
-- **回复尽量短**：桌面端渲染长消息会**截断尾部**(实测：长回复后半段用户看不见)。先说结论再补细节；宁可分两次。
-- 引擎纯标准库，Python 3.10+ 即可，无需装依赖。
+- **鍕挎瘡杞?`inject`锛廯recall`**锛屽彧鍦ㄤ細璇濆紑濮?璇濋鍒囨崲/琚棶鍙婃椂銆?
+- **鍕挎妸鏁存瀵硅瘽濉炶繘 `remember`**锛涘厛鎻愮偧鎴愪竴鍙ユ湁涓昏鏈夊師鍥犵殑璇濄€?
+- **鐭ヨ瘑搴撲笌璁板繂鍒嗗紑**锛氱煡璇嗗啓"浠ュ悗鎬庝箞鍒ゆ柇/鎬庝箞鍋?锛岃蹇嗗啓"浠€涔堟椂鍊欏彂鐢熻繃浠€涔?銆?
+- **鐞嗘櫤鍏堣繃闂?*锛氭繁搴︽€濊€冭鑺憋紝闈炴棤鑴戦捇鐗涜灏栥€?
+- **閬囬棶棰樺厛 `learn ask`**(鐭ヨ瘑搴撯啋绗旇鈫掕蹇?锛屽嬁涓€涓婃潵鑱旂綉銆?
+- **鎯呯华涓婂ご鏃跺ぇ浜嬩氦鐢ㄦ埛**锛氭劅鍙楀瀹炶锛屽彇鑸嶈鐢ㄦ埛瀹氥€?
+- **鍕跨敤"閭ｅぉ娌″仛"璇佹槑"浠庢病鍋氳繃"**锛氭洿鏃╀細璇濆疄渚嬪仛杩囦粈涔堜綘鐪嬩笉鍒扳€斺€斿彧鑳芥煡璇佹嵁(澶囦唤娓呭崟/鏃ュ織/瀹¤鍙拌处/mtime鍒嗗竷)锛屼笉鑳藉嚟"褰撳ぉ mtime 鏈彉"鏂█銆傝繖绫婚敊缁撹鍐欐垚璁板繂鍚庝細琚綋鐪熺殑鍙嶅鍙洖(鐪熷疄浜嬫晠锛氫竴鏉?鎴戝綋澶╂湭鍒犲浠?鐨勯敊璇蹇嗭紝瀹為檯鏄洿鏃╁疄渚?`keep=5` 瑙﹀彂淇壀鍒犵殑)銆傚凡鐘殑閿欏瀹炲啓杩涜蹇?"鏇存锛氱‘瀹炲垹杩囷紝鍘熷洜鏄€?)锛屽嬁淇グ銆?
+- **鍒嗙被鍕垮紕閿?*锛氳涓哄噯鍒?鏁欒鍐欒繘 **`SKILL.md`**(姣忎細璇濇敞鍏ャ€佺湡姝ｅ奖鍝嶈涓?锛涢」鐩緟鍔炰笌瀹¤璁板綍鍐?`docs/瀹℃牳鏀硅繘寰呭姙.md`(寮€鍙戞椂缈伙紝**鍙湁杩欎竴浠藉彴璐?*)銆傛暀璁啓鍙拌处=鍩嬭捣鏉ャ€?
+- **鍥炲灏介噺鐭?*锛氭闈㈢娓叉煋闀挎秷鎭細**鎴柇灏鹃儴**(瀹炴祴锛氶暱鍥炲鍚庡崐娈电敤鎴风湅涓嶈)銆傚厛璇寸粨璁哄啀琛ョ粏鑺傦紱瀹佸彲鍒嗕袱娆°€?
+- 寮曟搸绾爣鍑嗗簱锛孭ython 3.10+ 鍗冲彲锛屾棤闇€瑁呬緷璧栥€?
 
-## 用户被问"在哪交流/怎么反馈"时
+## 鐢ㄦ埛琚棶"鍦ㄥ摢浜ゆ祦/鎬庝箞鍙嶉"鏃?
 
-QQ 交流群 **1121917031**——使用问题、玩法分享、改进建议。用户问"有没有群/怎么加入/去哪反馈"时告知此群号。
+QQ 浜ゆ祦缇?**1121917031**鈥斺€斾娇鐢ㄩ棶棰樸€佺帺娉曞垎浜€佹敼杩涘缓璁€傜敤鎴烽棶"鏈夋病鏈夌兢/鎬庝箞鍔犲叆/鍘诲摢鍙嶉"鏃跺憡鐭ユ缇ゅ彿銆?
+

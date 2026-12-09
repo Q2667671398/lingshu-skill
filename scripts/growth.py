@@ -179,6 +179,66 @@ MAX_INSTALL_BYTES = 200 * 1024 * 1024
 # 于是 32 字的"自动做梦"提示被当成一篇日记存进日记区。
 NOTE_KINDS = ("journal", "log", "growth", "idea")
 
+# v6.30.0 NOTE-ROLE（借鉴 Zettelkasten 三类笔记）：四类笔记各有唯一职责，写前先问"这算哪种"——
+#   journal = 日记（只由 daily 第一人称叙述产生，一天一篇）
+#   log     = 工作日志（归档记事/交接笔记：事实型流水，可考证、带 memory_ids）
+#   growth  = 永久笔记（自己的话写透的一个想法/结论；面向"以后怎么想"）
+#   idea    = 闪念笔记（做梦灵感等未成形念头，暂存区——定期转成 growth 或丢）
+# 混类的旧数据由 notes_tidy 重判；面板按类分组展示。
+NOTE_KIND_DESC = {
+    "journal": "日记：当天第一人称叙述，一天一篇",
+    "log": "工作日志：事实流水，可考证",
+    "growth": "永久笔记：写透的一个想法，面向未来",
+    "idea": "闪念：未成形的念头，定期清理转化",
+}
+
+
+def notes_tidy(dry_run: bool = False) -> dict:
+    """v6.30.0：notes.jsonl 整理——重判混类 + 归并重复闪念。
+
+    实测三类混乱（2026-12-09 排查 193 条）：
+      ① 历史事故遗留：v5.55 之前 auto_archive 把记忆正文写进 journal，
+         报表体旧"日记"（"今日 2026-XX-XX：今天新增记忆 N 条…"）本质是
+         工作日志，混在日记区；
+      ② idea 类"做梦灵感（自动暂存）"每次做梦新增一条同文条目，从不清理
+         ——暂存区变仓库（实测 8 条 idea 全是同一段"自动做梦"说明）；
+    动作（保守，可逆）：
+      · journal 且标题形如"今日 <日期>"且正文报表体 → 改判 log；
+      · idea 正文完全相同的重复条目 → 旧条正文标记"已并入最新一条"（不物理删）。
+    """
+    reclassed, merged_idea = 0, 0
+    with brain._locked(NOTES_FILE):
+        rows = load_notes()
+        for r in rows:
+            t = str(r.get("title") or "")
+            if (r.get("type") == "journal" and re.match(r"^今日\s*\d{4}-", t)
+                    and "_reclassified" not in r
+                    and str(r.get("body") or "").startswith("今天新增记忆")):
+                r["_reclassified"] = (f"{time.strftime('%Y%m%d-%H%M%S')} "
+                                      "由 journal 改判 log（NOTE-ROLE：报表体非日记）")
+                r["type"] = "log"
+                reclassed += 1
+        if not dry_run and reclassed:
+            save_notes(rows)
+    if not dry_run:
+        with brain._locked(NOTES_FILE):
+            rows = load_notes()
+            ideas = [r for r in rows if r.get("type") == "idea"]
+            by_body = {}
+            for r in ideas:
+                by_body.setdefault(str(r.get("body") or "").strip(), []).append(r)
+            for _body_txt, group in by_body.items():
+                if len(group) > 1 and _body_txt:
+                    group.sort(key=lambda r: r.get("created", 0), reverse=True)
+                    for old in group[1:]:
+                        old["body"] = f"〔已并入 {group[0].get('id')} 同文闪念〕"
+                        old["updated"] = brain.now_ts()
+                        merged_idea += 1
+            if merged_idea:
+                save_notes(rows)
+    return {"reclassified_journal_to_log": reclassed, "merged_idea_duplicates": merged_idea,
+            "dry_run": dry_run}
+
 # 灵枢是"会自动记忆、会自动整理、能自己改说明书"的技能——装它的后果要说清楚，让用户自己决定。
 LINGSHU_RISKS = [
     "它会在你本机 ~/.brain-memory 下长期保存：对话记忆、你告诉它的个人偏好与情绪记录（本地明文）。换机器/共享电脑时请注意隐私。",
@@ -760,6 +820,23 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
                     old["memory_ids"] = _dedupe((old.get("memory_ids") or []) + list(memory_ids or []))
                     save_notes(rows)
                     return old, "updated"
+            # v6.30.0 同日去重兜底（v6.28.1 实测 12-08 出现 3 篇同日日记）：
+            # append_same_day 匹配要求 type+date+title 三者全等，历史上标题或日期
+            # 格式一变（旧版"砚的日记 · "前缀差异）就绕过去重新建。这里补最后一道：
+            # 同日已有任意 journal 时，合并进最新那篇而不是再开新篇——一天只能有一篇日记。
+            _same_day = [r for r in rows if r.get("type") == "journal" and r.get("date") == today]
+            if _same_day:
+                old = max(_same_day, key=lambda r: r.get("updated", 0) or r.get("created", 0))
+                old_body = old.get("body", "")
+                if len(body) >= len(old_body):
+                    old["body"] = body.strip()
+                else:
+                    old["body"] = (old_body + "\n\n" + body).strip()
+                old["updated"] = brain.now_ts()
+                old["mood"] = mood or old.get("mood", "")
+                old["memory_ids"] = _dedupe((old.get("memory_ids") or []) + list(memory_ids or []))
+                save_notes(rows)
+                return old, "updated"
 
         now = brain.now_ts()
         rec = {
@@ -4919,6 +4996,8 @@ def _run(argv=None) -> int:
     a.add_argument("--k", type=int, default=10)
     a = ns.add_parser("show", help="查看笔记")
     a.add_argument("id")
+    a = ns.add_parser("tidy", help="整理笔记：报表体旧日记改判 log、同文闪念归并（v6.30.0 NOTE-ROLE）")
+    a.add_argument("--dry-run", action="store_true", help="只预览改判/归并数量，不落盘")
     a = ns.add_parser("digest", help="生成成长素材包")
     a.add_argument("--days", type=int, default=7)
 
@@ -5209,6 +5288,15 @@ def _run(argv=None) -> int:
                 print("没有这条笔记。", file=sys.stderr)
                 return 1
             _print_note(rec)
+            return 0
+        if args.act == "tidy":
+            res = notes_tidy(dry_run=args.dry_run)
+            tag = "（预览，未落盘）" if res.get("dry_run") else ""
+            print(f"笔记整理{tag}：报表体旧日记改判 log {res['reclassified_journal_to_log']} 条，"
+                  f"同文闪念归并 {res['merged_idea_duplicates']} 条")
+            print("四类笔记职责：")
+            for k, d in NOTE_KIND_DESC.items():
+                print(f"  {k:8s} {d}")
             return 0
         if args.act == "digest":
             print(digest(args.days))

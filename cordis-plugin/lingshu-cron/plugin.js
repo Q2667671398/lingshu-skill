@@ -29,6 +29,8 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+// v6.29.2：面板服务托管——DSH 起来时后台拉面板，DSH 退时跟着退（桌面快捷方式老路不变）
+import { ensurePanelService, stopPanelService } from '../panel-host.js'
 
 export const name = 'dsh-lingshu-cron'
 
@@ -57,6 +59,17 @@ const DEFAULTS = {
   systemOverheadTokens: 18000, // system prompt + 工具 schema 的固定开销（不进 messages，v3.23）
   contextLimit: 131072,   // 模型上下文窗口 token 数（估算分母；宿主给 usage 时用宿主值）
   waterCheckTurns: 10,    // 每 N 轮做一次「软自检」：估算没到阈值也提醒 AI 自查（v3.23）
+  // ── v6.29.0（LS3-215）长上下文退化防线 ──────────────────────────────
+  // 早期预警线（%）。为什么要在 45% 就说话：实测"后半段反复重复"并不是快到窗口上限
+  // 才出现——长上下文本身就抬高了重复概率（上下文里的重复模式会把同 token 概率推高，
+  // induction head 锁到短后缀后自激）。等到 90% 才喊停，模型已经在复读了。
+  // 45% 起只追加**一行行为约束**（控长度/先结论/禁复读/拆段），不是命令式压缩。
+  waterEarly: 45,
+  // 回复预算（字符）：只在 pct ≥ waterEarly 时随提醒下发；低于该线完全不注入。
+  replyBudgetChars: 600,
+  // 退化自愈：检测上一条 assistant 回复是否已陷入重复，命中就注入纠正指令（默认开）。
+  // 纯本地字符串统计，不发网络、不写库；每会话最多 3 次，防自己变成噪音源。
+  loopGuard: true,
   reviewCacheMs: 30000,   // review --json 结果缓存时长（pre-step 每步都跑，别真跑）
   pruneInjected: false,   // v3.59：默认**不清理**已注入的旧消息。
                           // 为什么反过来了：提示词缓存从请求开头逐项匹配，删掉历史中段的
@@ -575,6 +588,21 @@ export function apply(ctx, config) {
   }
   globalThis.__lingshuCronApplied = true
   const cfg = mergeConfig(config)
+
+  // v6.29.2（用户需求）：DSH 启动 → 面板服务后台自动拉起（不弹浏览器）；
+  // DSH 退出 → 跟着退。桌面快捷方式路径不变（launcher 自己探测+开浏览器）。
+  // fire-and-forget + 全路径 fail-open：面板起不来绝不影响灵枢本体与宿主。
+  try {
+    ensurePanelService({ python: cfg.python || '', panelPort: cfg.panelPort || 8765 })
+      .then((r) => { try { ctx.logger?.info?.(`[lingshu-cron] 面板托管: ${r}`) } catch {} })
+      .catch(() => {})
+  } catch {}
+  try { process.once('exit', stopPanelService) } catch {}
+  try {
+    for (const sig of ['SIGINT', 'SIGTERM']) {
+      process.once(sig, () => { try { stopPanelService() } catch {} })
+    }
+  } catch {}
 
   const turns = new Map()   // agent -> 本会话轮次
   const running = new Set() // 防并发：同名任务进行中就不重入
@@ -1133,23 +1161,56 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
    * 这是**唯一能拿到真实上下文用量**的来源：pre-step 的 messages 只有本轮几条，
    * 靠它算字符永远是猜。返回 {pct, tokens, window} 或 null（不可用/过期）。
    */
-  function _readTokenMeter(ttlSec = 300) {
-    try {
-      const raw = JSON.parse(
-        readFileSync(join(memoryHome(), '.context-pressure.json'), 'utf8'))
-      if (!raw || raw.available !== true) return null
-      const pct = Number(raw.pct)
-      if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null
-      const ts = Number(raw.ts)
-      if (Number.isFinite(ts) && Date.now() / 1000 - ts > ttlSec) return null
-      return {
-        pct: Math.min(100, Math.round(pct)),
-        tokens: Number(raw.pressure_tokens) || null,
-        window: Number(raw.context_window) || null,
+  /**
+   * 读准确水位。优先当前会话，其次最新的未过期样本。
+   *
+   * 为什么不能只看 `.context-pressure.json`：v5.68 起 startup 采集器改成
+   * **按会话隔离**写入 `.context-pressure-<sid>.json`，那个全局文件从此不再更新。
+   * 只读它必然永远过期 → ttl 判无效 → 退回 chars 估算（实测报 14% 而真实 67.7%，
+   * 低估近 5 倍，会害 AI 在该做梦时以为还有余量）。这里扫目录取最新的，兼容两种。
+   */
+  function _readTokenMeter(ttlSec = 300, sessionId = '') {
+    const dir = memoryHome()
+    const nowSec = Date.now() / 1000
+    const parse = (file) => {
+      try {
+        const raw = JSON.parse(readFileSync(file, 'utf8'))
+        if (!raw || raw.available !== true) return null
+        const pct = Number(raw.pct)
+        if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null
+        const ts = Number(raw.ts)
+        if (Number.isFinite(ts) && nowSec - ts > ttlSec) return null
+        return {
+          pct: Math.min(100, Math.round(pct)),
+          tokens: Number(raw.pressure_tokens) || null,
+          window: Number(raw.context_window) || null,
+          ts: Number.isFinite(ts) ? ts : 0,
+        }
+      } catch {
+        return null
       }
-    } catch {
-      return null
     }
+
+    // 1) 当前会话专属样本（sid 与采集器同一套归一化：非字母数字下划线转 _，取末 40 位）
+    if (sessionId) {
+      const sid = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+      const hit = parse(join(dir, `.context-pressure-${sid}.json`))
+      if (hit) return hit
+    }
+
+    // 2) 扫所有样本，取最新且未过期的那份（多会话并行时也能用上真值）
+    let best = null
+    try {
+      for (const f of readdirSync(dir)) {
+        if (!f.startsWith('.context-pressure') || !f.endsWith('.json')) continue
+        const hit = parse(join(dir, f))
+        if (hit && (!best || hit.ts > best.ts)) best = hit
+      }
+    } catch { /* 目录读不了就用兜底 */ }
+
+    // 3) 最后才是旧全局文件（兼容老版本采集器）
+    if (!best) best = parse(join(dir, '.context-pressure.json'))
+    return best
   }
 
   function estimateWater(agent, decision) {
@@ -1157,7 +1218,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       // ★ 真值优先：APP tokenMeter 给的 pct 是它自己按真实 token 计量的，
       //   比"数本轮消息字符"准得多（实测 65.7% vs 估算 14%）。
       //   拿到就直接用，估算只做兜底（审计：水位长期被判低 4 倍以上）。
-      const _tm = _readTokenMeter()
+      const _tm = _readTokenMeter(300, agent?.session?.id ?? agent?.session ?? '')
       if (_tm) {
         return { pct: _tm.pct, source: 'token-meter',
                  chars: null, tokens: _tm.tokens,
@@ -1263,6 +1324,117 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
     } catch { return null }
   }
 
+  // ── v6.29.0（LS3-215）长上下文退化守卫（纯 JS、零依赖、不落库） ────────
+  //
+  // 为什么放在 JS 侧：Python 侧读会话要 zstandard（第三方），而灵枢是纯标准库定位，
+  // 这个环境里 zstandard 并不存在；而 pre-step 的 decision.messages 里**本来就有**
+  // 完整的对话（含上一条 assistant 回复），进程内算一遍是最便宜、最可靠的口径。
+  //
+  // 判据与 Python 侧 memory.max_repetition_ratio / _is_degenerate_loop 保持一致：
+  //   ① 抽象重复：n∈{2,4,6,8} 里最高频 n-gram 占比（分母含全部 gram；正常中文 <0.02，
+  //      退化 >0.10）——与 Python 同口径，阈值 0.10；
+  //   ② 显式循环：同一 1~40 字单元连续重复 ≥20 次（如 `<当代码>`×200）；
+  //   ③ 整行复读：同一行占比 ≥50%（模型卡在同一句时最典型）。
+  // 短文本（<60 字符）一律不判——与 Python 侧 _is_degenerate_loop 同线。
+  const LOOP_MIN_CHARS = 60
+
+  /** 合法重复（数字/版本号/纯标点/结构符号）不进重复统计，防版本号列表误报。 */
+  function isLegitGram(g) {
+    const s = String(g || '')
+    if (!s.trim()) return true
+    if (/^[0-9.\-]+$/.test(s)) return true                    // 版本号/小数/日期
+    if (/^[\s\p{P}\p{S}]+$/u.test(s)) return true             // 纯标点/符号/空白
+    if (/^[ \t\n\-/\\|*#`_~>]+$/.test(s)) return true         // markdown/路径结构噪声
+    return false
+  }
+
+  /** 多信号退化签名；返回 {isLoop, ratio, unit, lineRep, reason}。 */
+  function loopSignature(text) {
+    const s = String(text || '').trim()
+    const out = { isLoop: false, ratio: 0, unit: '', lineRep: 0, reason: '' }
+    if (s.length < LOOP_MIN_CHARS) return out
+    let ratio = 0
+    let unit = ''
+    for (const n of [2, 4, 6, 8]) {
+      if (s.length < n * 4) continue
+      const counts = new Map()
+      let total = 0
+      for (let i = 0; i + n <= s.length; i += 1) {
+        const g = s.slice(i, i + n)
+        counts.set(g, (counts.get(g) || 0) + 1)
+        total += 1
+      }
+      if (!total) continue
+      let top = 0
+      let topG = ''
+      for (const [g, c] of counts) {
+        if (c > top && !isLegitGram(g)) { top = c; topG = g }
+      }
+      const r = top / total
+      if (r > ratio) { ratio = r; unit = topG }
+    }
+    // 显式循环：同一单元连续重复 ≥20 次（从短到长试探，同 Python 判据 2）
+    let consecutive = 0
+    const probeMax = Math.min(40, Math.floor(s.length / 20) + 1)
+    for (let u = 1; u <= probeMax; u += 1) {
+      const unitTry = s.slice(0, u)
+      if (!unitTry.trim()) continue
+      let times = 0
+      let pos = 0
+      while (pos + u <= s.length && s.slice(pos, pos + u) === unitTry) {
+        times += 1
+        pos += u
+      }
+      if (times >= 20) { consecutive = times; break }
+    }
+    let lineRep = 0
+    const lines = s.split('\n').map((x) => x.trim()).filter(Boolean)
+    if (lines.length >= 5) {
+      const lc = new Map()
+      for (const l of lines) lc.set(l, (lc.get(l) || 0) + 1)
+      let top = 0
+      for (const c of lc.values()) if (c > top) top = c
+      lineRep = top / lines.length
+    }
+    const strong = []
+    if (ratio > 0.10) strong.push(`n-gram 重复 ${(ratio * 100).toFixed(0)}%（「${unit.slice(0, 12)}」）`)
+    if (consecutive >= 20) strong.push(`同一单元连续重复 ${consecutive} 次`)
+    if (lineRep >= 0.5) strong.push(`同一行重复 ${(lineRep * 100).toFixed(0)}%`)
+    out.ratio = Math.round(ratio * 1000) / 1000
+    out.unit = unit
+    out.lineRep = Math.round(lineRep * 1000) / 1000
+    if (strong.length) {
+      out.isLoop = true
+      out.reason = strong.join('；')
+    }
+    return out
+  }
+
+  /** 一条消息里的纯文本（只认 text part，工具调用/结果不算）。 */
+  function textOfMessage(m) {
+    const parts = Array.isArray(m?.content) ? m.content : []
+    let text = ''
+    for (const c of parts) {
+      if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
+        text += (text ? '\n' : '') + c.text
+      }
+    }
+    return text
+  }
+
+  /** 取最后一条真实 assistant 文本（跳过灵枢自己注入的消息）。 */
+  function lastAssistantText(msgs) {
+    if (!Array.isArray(msgs)) return ''
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i]
+      if (m?.role !== 'assistant') continue
+      if (m?.source?.name && LINGSHU_SOURCES.has(m.source.name)) continue
+      const t = textOfMessage(m)
+      if (t.trim()) return t
+    }
+    return ''
+  }
+
   // 注入类：只在 enter 分支追加消息，有内容才注，缓存 review 查询
   ctx.on('agent/pre-step', async (payload, next) => {
     let decision
@@ -1362,6 +1534,62 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       const waterArmed = waterAutoCfg.autoDream === true || waterAutoCfg.autoCapture === true
       const est = (cfg.waterGuard || waterArmed) ? estimateWater(agent, decision) : null
       const pct = est && Number.isFinite(est.pct) ? est.pct : null
+
+      // ── v6.29.0（LS3-215）① 退化自愈 ② 早期省上下文 ──────────────────
+      // 两件事都只追加**一条短提醒**，不落库、不改历史（避免自己成为新的重复源）。
+      try {
+        const _msgs = Array.isArray(decision.messages) ? decision.messages : []
+        const st0 = waterState.get(agent) || { max: 0, softAt: -1, lastPct: null }
+        // ① 退化自愈：上一条 assistant 回复已经在复读 → 纠正本轮写法。
+        //    只在**新出现**一段退化文本时提醒（同文本不重复提），每会话封顶 3 次。
+        if (cfg.loopGuard) {
+          const lastText = lastAssistantText(_msgs)
+          if (lastText) {
+            const sig = loopSignature(lastText)
+            const key = sig.isLoop ? `${lastText.length}:${lastText.slice(0, 40)}` : ''
+            if (sig.isLoop && key !== st0.loopKey && (st0.loopCount || 0) < 3) {
+              st0.loopKey = key
+              st0.loopCount = (st0.loopCount || 0) + 1
+              waterState.set(agent, st0)
+              try {
+                appendFileSync(join(memoryHome(), '_loop-guard.jsonl'),
+                  JSON.stringify({ ts: Math.floor(Date.now() / 1000), ratio: sig.ratio,
+                    line_rep: sig.lineRep, len: lastText.length, reason: sig.reason }) + '\n',
+                  'utf8')
+              } catch { /* 记账失败不影响纠正 */ }
+              return {
+                ...decision,
+                messages: [..._msgs, notice(
+                  `【灵枢·自愈】上一条回复已陷入重复退化（${sig.reason}）——重复会自我强化，越写越偏。\n`
+                  + '本轮不要续写那一段：先用一句话说清它想表达什么，再换个结构（短要点/表格）重给要点，≤300 字。\n'
+                  + '需要留住的结论先 `remember` 记一条，别靠上下文硬记。')],
+              }
+            }
+            if (!sig.isLoop && st0.loopKey) {
+              st0.loopKey = ''
+              waterState.set(agent, st0)
+            }
+          }
+        }
+        // ② 早期省上下文：跨过 waterEarly 只提醒一次（60% 以上交给既有的水位守卫）。
+        if (cfg.waterGuard && pct != null) {
+          const early = Math.max(0, Number(cfg.waterEarly) || 0)
+          if (early > 0 && pct >= early && pct < 60 && st0.earlyAt !== true) {
+            st0.earlyAt = true
+            waterState.set(agent, st0)
+            const budget = Math.max(120, Number(cfg.replyBudgetChars) || 600)
+            decision = {
+              ...decision,
+              messages: [..._msgs, notice(
+                `【灵枢·省上下文】上下文已约 ${pct}%（早期线 ${early}%）。从本轮起换"省上下文"写法：\n`
+                + `① 先结论，再补必要细节，默认 ≤${budget} 字；\n`
+                + '② 要写长就拆成几步，说"继续"再写下一段——别一次倾泻（长输出最容易复读）；\n'
+                + '③ 禁止重复同一句式/同一小节标题；发现自己开始复读就立刻停，改成短要点；\n'
+                + '④ 里程碑/约定用 `remember` 落盘，别靠上下文硬记（滚出去就没了）。')],
+            }
+          }
+        }
+      } catch { /* 守卫异常绝不能拖住 pre-step */ }
 
       // 1) 水位自动执行（v3.44，默认全关）：放在 review 之前判定——review 有待确认时
       //    会提前 return，不能让它挡掉「75% 该做梦 / 90% 该逃生」的自动动作。
