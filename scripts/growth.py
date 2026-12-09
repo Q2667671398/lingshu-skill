@@ -15,17 +15,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import http.client
 import json
 import os
 import subprocess
-import tarfile
 import re
 import shutil
 import sys
 import threading
 import time
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -1233,8 +1230,10 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
 
 import json as _json
-import urllib.request as _urlreq
-import urllib.parse as _urlparse
+# v6.28.5：urllib.request / urllib.parse 从模块顶层移除。urllib.request 会级联拖进
+# http.client(17.6ms) + email(10.5ms) + ssl(3.3ms)，冷启动平白多 ~30ms，而只有
+# 真正联网下载（_remote_api / _fetch_gitee_zip_source / _fetch_tree_source）时才需要。
+# 三个函数各自按需导入，见各函数体内的 `import urllib.request as _urlreq`。
 
 
 def _remote_cache_dir() -> Path:
@@ -1288,6 +1287,12 @@ def _remote_api(url: str, host: str = "") -> object:
     也没用，直接抛带 token 设置提示的友好错误。其余 4xx/5xx 属于远端明确拒绝
     （风控/权限），重试无意义，直接抛给上层走降级链路。
     """
+    # v6.28.5：网络相关模块改为函数内按需导入（原来在模块顶层）。
+    # urllib.request 会级联拖进 http.client + email + ssl ≈ 30ms 冷启动开销，
+    # 只有真要联网时才需要。
+    import http.client
+    import urllib.request as _urlreq
+
     headers = {"User-Agent": "lingshu-updater", "Accept": "application/json"}
     token = _remote_token(host)
     if token and host == "gitee":
@@ -1390,6 +1395,7 @@ def _fetch_gitee_zip_source() -> Path:
     import zipfile
     import tempfile
     from uuid import uuid4
+    import urllib.request as _urlreq   # v6.28.5：按需导入，见 L1233 处说明
     cache = _remote_cache_dir()
     # staging 带进程+随机后缀：多进程（面板+CLI）同时拉取时互不踩踏，
     # 用完即删（成功时被 rename 走，失败时 finally 清理）
@@ -1892,6 +1898,7 @@ def _fetch_tree_source(api_base: str, branch: str, label: str, host: str,
     expected_sha 非空时写入 .lingshu-sha 标记，供下次秒级缓存命中。
     """
     import base64
+    import urllib.parse as _urlparse   # v6.28.5：按需导入，URL 编码用
     cache = _remote_cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
     # staging 路径带进程唯一后缀：_remote_lock 只是线程锁，跨不了进程。两个
@@ -2090,6 +2097,9 @@ def npm_latest(force: bool = False, timeout: int = 20, retries: int = 1) -> dict
       重试一次能把"偶发 403"变成"真 403 才失败"，用户感知好一截。
     - User-Agent 带版本号 + 仓库地址——npm 能统计真实下载来源。
     """
+    # v6.28.5：urllib.request 改为函数内按需导入（只在真发网络请求时才需要）
+    import urllib.request
+
     cache_p = _npm_meta_cache_path()
     if not force:
         try:
@@ -2140,6 +2150,9 @@ def npm_latest(force: bool = False, timeout: int = 20, retries: int = 1) -> dict
 
 def _safe_extract_tgz(tgz_path: Path, dest: Path) -> Path:
     """解包 npm tarball，只取 package/ 下的内容，且**逐条防路径穿越**。"""
+    # v6.28.5：tarfile 改为函数内按需导入（模块顶层导入要多花 ~3ms 且大部分命令用不到）
+    import tarfile
+
     dest.mkdir(parents=True, exist_ok=True)
     root = None
     with tarfile.open(tgz_path, "r:gz") as tf:
@@ -2179,6 +2192,9 @@ def _lingshu_npm_source(force: bool = False) -> tuple[Path, str]:
       是常见情况，重试一次能把"偶发网络抖动"变成"真失败才抛"；
     - User-Agent 与 npm_latest 统一（带版本号 + 仓库地址）。
     """
+    # v6.28.5：urllib.request 改为函数内按需导入（只在真要下载 tarball 时才需要）
+    import urllib.request
+
     meta = npm_latest(force=force)
     if not meta.get("ok"):
         raise KeyError(f"npm 版本查询失败：{meta.get('error')}")
