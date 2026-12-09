@@ -56,30 +56,30 @@ window.__ModuleLoader__.load({
     })
 
     function usePanelHealth(panelUrl) {
+      // v6.30.7：探测改用 **img 探针**——跨源图片加载不受 CORS 约束、不触发
+      // connect-src 预检（GUI 页面对跨源 fetch 有多层限制，实测 fetch 路线
+      // 在 DSH 桌面端永远失败；图标能渲染说明只有网络层被卡）。
+      // icon.png 是面板服务的静态路由，加载成功=服务在线。
       const [state, setState] = React.useState({ checking: true, ok: false, port: null })
       const aliveRef = React.useRef(true)
       React.useEffect(() => {
         aliveRef.current = true
         let timer = null
-        const check = async () => {
+        const check = () => {
           if (!aliveRef.current) return
-          let ok = false
-          let port = null
-          try {
-            const ctrl = new AbortController()
-            const t = setTimeout(() => ctrl.abort(), PING_TIMEOUT_MS)
-            const r = await fetch(panelUrl + '/api/ping', { signal: ctrl.signal })
-            clearTimeout(t)
-            if (r.ok) {
-              const d = await r.json().catch(() => null)
-              ok = Boolean(d && (d.app || d.port))
-              port = (d && d.port) || null
-            }
-          } catch { /* 离线：正常态 */ }
-          if (aliveRef.current) {
-            setState({ checking: false, ok, port })
+          let settled = false
+          const img = new Image()
+          const finish = (ok) => {
+            if (settled || !aliveRef.current) return
+            settled = true
+            img.onload = img.onerror = null
+            setState({ checking: false, ok, port: ok ? 8765 : null })
             timer = setTimeout(check, ok ? ONLINE_POLL_MS : OFFLINE_POLL_MS)
           }
+          img.onload = () => finish(true)
+          img.onerror = () => finish(false)
+          setTimeout(() => finish(false), PING_TIMEOUT_MS)
+          img.src = panelUrl + '/icon.png?t=' + Date.now()
         }
         check()
         return () => { aliveRef.current = false; if (timer) clearTimeout(timer) }
