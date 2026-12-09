@@ -4622,7 +4622,26 @@ function switchTab(tab){
   // 诊断页有两张随时间变化的卡：体检结果 + 数据目录位置，进页面时一起刷（以前只刷体检，
   // 数据目录卡靠一段 class 判断写错的 MutationObserver，永远停在「加载中…」）
   if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey(); loadIcon(); }
-  if (tab === "persona") { loadSnapshots(); loadPersonaSuggest(); }  // 切到人格页时顺手刷快照列表与画像归纳建议
+  // v6.28.4：切到人格页时**立刻**用缓存数据补一次渲染。
+  // 以前 renderPersonaEditor 只在 renderOverview 里调（L2862），而 renderOverview
+  // 只在首次加载和 30 秒轮询时跑。于是「切到人格页」什么都不渲染，看到的是上一次
+  // 概览留下的空表单，要等下一轮轮询（2~3 秒甚至更久）或切回概览再切过来才有内容。
+  // 现在优先用 S.ov.persona 同步渲染（零网络延迟）；S.ov 还没到时给加载提示并触发刷新。
+  if (tab === "persona") {
+    const _p = (S.ov && S.ov.persona) || null;
+    if (_p) {
+      try { renderPersonaEditor(_p); } catch (e) { console.error("人格页即时渲染:", e); }
+    } else {
+      ["pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes",
+       "pf-cur", "pf-reason"].forEach(id => {
+        const el = $(id);
+        if (el && !el.value) el.placeholder = "加载中…";
+      });
+      try { loadWS(); } catch (e) { /* 触发一次拉取，回来后 renderOverview 会填上 */ }
+    }
+    loadSnapshots();
+    loadPersonaSuggest();
+  }
   // 概览/心情/梦 三页的数据都在 overview 里（心情与六欲是按时间衰减的活数值）。
   // 以前只靠 30 秒轮询 + document.hidden 跳过，切过去可能看到最多 30 秒前的旧值。
   if (["overview", "emotion", "dream"].includes(tab)) refreshOverviewOnce();

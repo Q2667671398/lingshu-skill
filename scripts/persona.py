@@ -1697,6 +1697,35 @@ _DRIFT_MAX_STEP = 2          # 每次调整最多 ±2
 _DRIFT_GATE = 2              # 四维倾向累计 |倾向|≥2 才真正写 mood_note
 
 
+def _evolve_trait(traits: dict, name: str, cur, delta: int, why: str,
+                  now: int, p: dict, audit_log) -> bool:
+    """v6.28.4：让一个性格特质缓慢生长（每天最多 ±1，且必须带真实信号）。
+
+    性格是稳的——不像内驱那样天天动。所以：
+      · 只有 delta 非 0 才动（信号不够就不动，宁可不长）
+      · 单次最多 ±1，上下限 0~100
+      · 每次变动都写 history，可回滚、可追溯
+    traits 的条目是 {"value": n, "why": "", "evidence": []} 结构（v2.57 起）；
+    兼容裸数字的旧结构。
+    """
+    if not delta or not isinstance(cur, dict):
+        return False
+    try:
+        old = int(cur.get("value", 0))
+    except (TypeError, ValueError):
+        return False
+    new = max(0, min(100, old + int(delta)))
+    if new == old:
+        return False
+    cur["value"] = new
+    cur["why"] = why
+    p.setdefault("history", []).append({
+        "ts": now, "field": f"traits.{name}.value", "from": old, "to": new,
+        "why": f"性格缓慢演化：{why}", "source": "drift"})
+    audit_log("ai", "trait_evolve", f"traits.{name}", f"{old}→{new}（{why}）")
+    return True
+
+
 def daily_drift(days: int = 1) -> dict:
     """每日静默 persona drift：扫最近 N 天记忆文本的情感倾向 + 高频 tags 微调人格。
 
@@ -1829,6 +1858,122 @@ def daily_drift(days: int = 1) -> dict:
                 save_persona(p)
         except Exception as _e:
             log_event("persona", f"内驱演化失败（不影响其他）：{_e}", level="warn")
+
+        # —— v6.28.4：人格"长出"补完（LS3-PERSONA-GROW）——
+        # 用户反馈：drives 在动，但 traits / likes / dislikes / identity 从初识后就没再变过，
+        # 「人格长出」等于只有内驱在长、性格和喜恶是死的。这里补三块，都遵循同一原则：
+        #   **只用可追溯到记忆库的真实信号，每天最多动一点点，全程留 history 痕迹。**
+        # 宁可长得慢，也不能凭空编性格——那是幻觉沉淀，比不长更糟。
+        try:
+            import re as _re2
+            nonlocal_applied = [False]   # 本块改过任何东西就置 True（决定要不要 save）
+
+            # ① 喜欢/讨厌：从记忆里找用户表达偏好的句子。
+            # 注意必须排除否定式（"不喜欢" 不能算进 likes），否则会学反。
+            # ⚠ 字符类**不能**排除 \s：中英混排里 "喜欢用 Python 写脚本" 的空格
+            #   会把匹配截断在「用」（1 字，过不了 2 字门槛），实测就是这么漏的。
+            #   改为只以标点/换行为终止符，允许短语内部有空格。
+            _LIKE_PAT = _re2.compile(
+                r"(?:^|[，。；！\s])(?:我|俺|咱)?(?:比较|特别|很|超|挺)?喜欢\s*"
+                r"([^，。；！、,\n]{2,20})")
+            _DISLIKE_PAT = _re2.compile(
+                r"(?:^|[，。；！\s])(?:我|俺|咱)?(?:比较|特别|很|超)?"
+                r"(?:不喜欢|讨厌|烦|受不了|别用|不要用)\s*([^，。；！、,\n]{2,20})")
+            _neg_spans = []
+            for _t in texts:
+                for _m in _DISLIKE_PAT.finditer(_t):
+                    _neg_spans.append(_m.span(1))
+            _likes_seen, _dislikes_seen = [], []
+            for _t in texts:
+                for _m in _LIKE_PAT.finditer(_t):
+                    _s = _m.span(1)
+                    # 落在否定式里的不算喜欢（"不喜欢 X" 被误判成 "喜欢 X"）
+                    if any(_a <= _s[0] and _s[1] <= _b for _a, _b in _neg_spans):
+                        continue
+                    _w = _m.group(1).strip()
+                    if 2 <= len(_w) <= 14:
+                        _likes_seen.append(_w)
+                for _m in _DISLIKE_PAT.finditer(_t):
+                    _w = _m.group(1).strip()
+                    if 2 <= len(_w) <= 14:
+                        _dislikes_seen.append(_w)
+
+            def _bump_list(key: str, seen: list) -> None:
+                """把学到的好恶写进人格。
+
+                门槛说明：原来要求「同名出现 ≥2 次」，实测行不通——真实对话里用户
+                很少把同一个偏好说两遍，「我不喜欢 emoji」说一次就该记住。所以降到
+                1 次，但加强噪声过滤：太短/太长、纯代词疑问词、以"这个/那个/什么"开头
+                的一律不收；每轮最多加 2 条，防止一次灌太多。
+                """
+                from collections import Counter as _C
+                _NOISE = ("什么", "怎么", "这个", "那个", "这样", "那样", "的话",
+                          "时候", "东西", "事情", "一个", "一下", "我们", "你们",
+                          "他们", "自己", "感觉", "觉得")
+                cur = p.setdefault(key, [])
+                cur_txt = {str(c.get("text") if isinstance(c, dict) else c) for c in cur}
+                added = 0
+                for word, cnt in _C(seen).most_common(8):
+                    if added >= 2:            # 每轮最多加 2 条
+                        break
+                    w = str(word).strip()
+                    if len(w) < 2 or len(w) > 20:
+                        continue
+                    if w in cur_txt:
+                        continue
+                    if any(w.startswith(x) for x in _NOISE):
+                        continue
+                    if len(cur) >= 12:        # 列表上限，防无限膨胀
+                        break
+                    cur.append({"text": w, "why": f"近{days}天提到 {cnt} 次",
+                                "at": now})
+                    cur_txt.add(w)
+                    p.setdefault("history", []).append({
+                        "ts": now, "field": f"{key}[]", "from": "", "to": w,
+                        "why": f"人格自然成长：近{days}天提到 {cnt} 次", "source": "drift"})
+                    audit_log("ai", "persona_grow", key, f"新增 {w}（{cnt} 次）")
+                    nonlocal_applied[0] = True
+                    added += 1
+
+            _bump_list("likes", _likes_seen)
+            _bump_list("dislikes", _dislikes_seen)
+
+            # ② traits 缓慢演化：比 drives 慢一个量级（这里每天最多 ±1，且要连续同向才动）。
+            #    信号沿用 drives 那套词，但门槛更高——性格是稳的，不该天天变。
+            #    门槛取 3（不是 5）：一天内 3 次探索/严谨类表达已经是明确倾向了，
+            #    取 5 在真实使用里几乎撞不到，等于特质永远不长。
+            _tr = p.setdefault("traits", {})
+            _tr_cur = _tr.get("好奇")
+            _tr_rea = _tr.get("理智")
+            if _evolve_trait(_tr, "好奇", _tr_cur, 1 if _explore_n >= 3 else 0,
+                             f"近{days}天探索类请求 {_explore_n} 条", now, p, audit_log):
+                nonlocal_applied[0] = True
+            if _evolve_trait(_tr, "理智", _tr_rea, 1 if (_corr_n >= 2 or _rigor_n >= 3) else 0,
+                             f"近{days}天纠正 {_corr_n} / 严谨 {_rigor_n} 条", now, p, audit_log):
+                nonlocal_applied[0] = True
+
+            # ③ 身份自生成：初识只给了名字、身份一直空，就按长期高频主题自己写一个。
+            #    ⚠ 基数必须用**全库累计条数**，不能用 recent（最近 1 天）——
+            #    真实用户一天很难攒到 20 条记忆，用 recent 判会导致身份永远不生成（实测踩到）。
+            #    另外要求有稳定 top_tags：没有主题就不知道该把自己认成什么，宁可不写。
+            _ident = p.setdefault("identity", {})
+            _total_mems = len(_mem.load_all())
+            if not str(_ident.get("身份") or "").strip() and _total_mems >= 40 and top_tags:
+                _top3 = [t for t, _ in top_tags[:3]]
+                _role = "专注于" + "、".join(_top3) + "的协作伙伴"
+                _ident["身份"] = _role
+                p.setdefault("history", []).append({
+                    "ts": now, "field": "identity.身份", "from": "", "to": _role,
+                    "why": f"长期相处后自己认定：累计 {_total_mems} 条记忆的高频主题是 "
+                           f"{'、'.join(_top3)}", "source": "self-generated"})
+                audit_log("ai", "persona_grow", "identity.身份", _role)
+                nonlocal_applied[0] = True
+
+            if nonlocal_applied[0]:
+                save_persona(p)
+                applied = True
+        except Exception as _e:
+            log_event("persona", f"人格成长补完失败（不影响其他）：{_e}", level="warn")
         return {
             "days": days, "memories": len(recent),
             "emotion_hits": hits, "positive": positive, "negative": negative,
