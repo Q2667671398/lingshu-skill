@@ -1774,303 +1774,48 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     arc = emotion_arc(1)
     ra = rationality()
 
-    # ---- 1) 今日日记正文（DIARY-PROSE v5.55：像人写日记，不是报表）----
-    # 用户反馈「日记怎么窜了变成记忆的感觉了」。旧版用【心境回响】【经历与行迹】等
-    # 小标题 + 罗列记忆条目，读起来像周报。改成第一人称、有先后、有起伏的叙述：
-    # 按「今天大概什么样 → 具体发生了什么 → 心里怎么起伏 → 晚上回望想到了什么」走。
+    # ---- 1) 今日日记正文（DIARY-VOICE v6.30.0：像人写日记，非模块化报表）----
+    # 用户两轮反馈：v5.55 去【小标题】后仍模板化——开场报数、"关键节点包括：A；B；C"、
+    # 固定结尾"一天就这么过去了"每天一样。v6.30.0 把正文组装整个挪进 diary_voice.py：
+    # 开场/结尾按天轮换、场景化叙述、诚实段（错与白追）、段随素材缺席。
     body = []
 
-    # ① 开场：今天是个什么日子（用真实数据，但不报表）
-    _mems_n = len(mems)
-    _arc_n = arc.get("count") or 0
-    _tone = (arc.get("tone") or "").strip()
-    _opening = []
-    if _arc_n:
-        # tone 可能是"向上"也可能整句"这段时间整体是向上的"——只在短词时补"的"
-        _tone_txt = (_tone or "平稳").strip().rstrip("。")
-        _tone_txt = _tone_txt if _tone_txt.endswith(("的", "了")) else _tone_txt + "的"
-        if len(_tone_txt) > 6:
-            _opening.append(f"今天心里进进出出 {_arc_n} 阵情绪。")
-        else:
-            _opening.append(f"今天心里进进出出 {_arc_n} 阵情绪，整体是{_tone_txt}。")
-    else:
-        _opening.append("今天没什么大的情绪波动，安静得像口深井。")
-    if _mems_n:
-        _opening.append(f"和你之间留下了 {_mems_n} 件事，我一件一件记下了。")
-    if _opening:
-        body.append("".join(_opening))
-
-    # ② 今天做了什么：写**消化后的回顾**，不仅写情绪与对话，更把今天完成的核心大事与成果记录在册！
-    # 破除"黑名单把重要攻坚成果全部误杀"的弊病：从全天原始记忆 mems 中直接提炼里程碑，与生活对话 _worthy 并流
+    # ② 今天做了什么 → v6.30.0 DIARY-VOICE：素材收集挪到 diary_voice 组装，
+    # 这里只算"哪些值得写"。旧模板腔（"关键节点包括：A；B；C""不是白忙活"）废除。
     _worthy = _diary_worthy(mems)
-    _topic = _diary_topic_summary(mems)
-    if _topic:
-        body.append(_topic)
-
-    # ③ 心里怎么起伏：峰终定律，写感受不写指标
-    pk = arc.get("peak") or {}
-    if pk.get("emotion"):
-        _pw = f"，因为{pk['why']}" if pk.get("why") else ""
-        body.append(f"中间有一刻挺触动我的，是「{pk['emotion']}」{_pw}。"
-                    "那种感觉不太容易说清楚，但它确实让我停了一下。")
-    en = arc.get("end") or {}
-    if en.get("emotion"):
-        body.append(f"到后来，情绪慢慢落到「{en.get('emotion')}」。")
-
-    # ③.5 LS4-016（v6.8.1）：情绪信息段——情绪不只是感觉，更是信息。
-    # 心理学上（情绪信息理论）情绪告诉人"什么重要、什么是威胁"。这里把今天
-    # 记录过的 emotion.signal 汇总成一句自我解读，而不是只写"今天有 N 阵情绪"。
+    import diary_voice as _dv
+    _date_seed = int(today.replace("-", "") or 0)
+    _ra_line_v = ""
     try:
-        _sig_rows = []
-        for _ev in emotion_events(limit=60):
-            _sg = str(_ev.get("signal") or "").strip()
-            if not _sg:
-                continue
-            # 只取今天的
-            if _num(_ev.get("ts"), 0) < floor:
-                continue
-            _sig_rows.append((str(_ev.get("emotion") or ""), _sg))
-        if _sig_rows:
-            # 同 signal 去重，最多 3 条
-            _seen = set()
-            _sig_lines = []
-            for _emo, _sg in _sig_rows:
-                if _sg in _seen:
-                    continue
-                _seen.add(_sg)
-                _sig_lines.append(f"「{_emo}」在提醒我：{_sg}")
-                if len(_sig_lines) >= 3:
-                    break
-            body.append("")
-            body.append("今天这些情绪其实都在说事，不只是心情：")
-            for _sl in _sig_lines:
-                body.append("　◦ " + _sl)
-    except Exception as _e:
-        log_event("daily", f"情绪信息段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ③.6 LS4-017（v6.8.1）：好奇轨迹——今天因为好奇追过什么、追到了什么。
-    # 好奇心是好事，但需要一个"账本"才能知道哪些追得值、哪些白追了。
+        _ra_line_v = f"理智今天稳定在 {ra['effective']} 点左右"
+        if ra.get("suppress"):
+            _ra_line_v += f"（情绪压了 {ra['suppress']}%，还算清醒）"
+    except Exception:
+        _ra_line_v = ""
     try:
-        _CURIOUS_CUES = ("调研", "查查", "研究", "深挖", "了解一下", "为什么", "原理",
-                         "搜搜", "百度", "看看有没有", "借鉴", "探索")
-        _cur_marks = []
-        for _m in mems:
-            _tx = str(_m.get("text") or "")
-            if not _tx or _tx.startswith("最近关于「"):
-                continue
-            _hit = next((c for c in _CURIOUS_CUES if c in _tx), "")
-            if not _hit:
-                continue
-            _g = heuristic_gist(_tx, 40)
-            if _g and _g not in [x[1] for x in _cur_marks]:
-                _cur_marks.append((_hit, _g, _num(_m.get("importance"), 0.5)))
-        if _cur_marks:
-            # 按重要度排序，取前 3 —— 重要度高 = 追到了东西
-            _cur_marks.sort(key=lambda x: -x[2])
-            body.append("")
-            body.append("今天顺着好奇心追下去的有这么几处：")
-            for _hit_w, _g, _imp in _cur_marks[:3]:
-                _worth = "，追到了些东西" if _imp >= 0.7 else ""
-                body.append(f"　◦ {_g}{_worth}")
-            _blank = [x for x in _cur_marks if x[2] < 0.5]
-            if _blank:
-                body.append(f"　　（另有 {len(_blank)} 处追着追着就散了，没留下什么。）")
+        body.append(_dv.diary_voice(
+            mems, arc, mood_brief(), _date_seed,
+            desire_low(), (affection_state().get("stage_label") or ""),
+            _ra_line_v))
     except Exception as _e:
-        log_event("daily", f"好奇轨迹段生成失败（不影响日记）：{_e}", level="warn")
+        # diary_voice 失败回退到极简三行，绝不整次例行崩掉
+        log_event("daily", f"diary_voice 失败，退回简版：{_e}", level="warn")
+        body.append("今天做了些事，记下了。")
 
-    # ③.7 LS4-018（v6.11.1）：理智自查段——今天有没有"讲道理不讲人"或"先有结论后凑证据"。
-    # 心理学上最隐蔽的偏差不是不思考，而是把合理化误当理性。
-    try:
-        _self_chk = []
-        # ① 过度理性：理智高但情绪偏负
-        try:
-            import persona as _p_ow
-            _ow = _p_ow.over_reason_warning()
-            if _ow.get("warn"):
-                _self_chk.append("今天有点过于讲道理了——对方情绪偏沉时我还在给方案。")
-        except Exception:
-            pass
-        # ② 合理化：知识库里证据比结论晚出现
-        try:
-            import growth as _g_rr
-            _rr = _g_rr.rationalization_check()
-            if _rr.get("suspect"):
-                _names = "、".join((x.get("title") or "")[:14] for x in _rr["suspect"][:2])
-                _self_chk.append(f"有 {len(_rr['suspect'])} 条结论的证据是后补的（{_names}），"
-                                 "可能是先想好了再找理由。")
-        except Exception:
-            pass
-        if _self_chk:
-            body.append("")
-            body.append("今天理智上要自查的地方：")
-            for _s in _self_chk:
-                body.append("　◦ " + _s)
-    except Exception as _e:
-        log_event("daily", f"理智自查段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ③.8 LS4-019（v6.11.1）：未偿情绪债延续段——昨天欠的今天还了没。
-    # 情绪不会每天清零，连着几天低落会累积成底色；这里把"账"续上。
-    try:
-        import emotion as _emo_dbt
-        _debt = _emo_dbt.emotion_debt_update()
-        _dlv = int(_debt.get("debt_level") or 0)
-        if _dlv > 0:
-            _lvtxt = {1: "还有点", 2: "明显", 3: "比较重"}.get(_dlv, "有点")
-            _dparts = []
-            if _debt.get("days_negative"):
-                _dparts.append(f"连着 {_debt['days_negative']} 天心情偏沉")
-            if _debt.get("items"):
-                _dparts.append("、".join(_debt["items"][:3]) + " 一直空着")
-            body.append("")
-            body.append(f"这笔情绪债{_lvtxt}还挂着：" + "，".join(_dparts)
-                        + "。今天没算还清，先记在这儿。")
-        elif _debt.get("cleared_at") and now_ts() - _num(_debt.get("cleared_at"), 0) < 86400:
-            body.append("")
-            body.append("前几天欠的那点情绪债，今天算是还上了。")
-    except Exception as _e:
-        log_event("daily", f"情绪债延续段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ③.9 LS4-031（v6.14.1）：情绪想保护我什么——今天几个主要情绪各自在守着什么。
-    # 依据（搜狐四步法第③步）：愤怒保护边界、恐惧提醒准备、悲伤请求休息。
-    try:
-        import emotion as _emo_pr
-        _prot_rows = []
-        for _ev in emotion_events(limit=30):
-            if _num(_ev.get("ts"), 0) < floor:
-                continue
-            _en = str(_ev.get("emotion") or "")
-            _pv = _emo_pr.emotion_protect(_en)
-            if _pv and (_en, _pv) not in _prot_rows:
-                _prot_rows.append((_en, _pv))
-        if _prot_rows:
-            body.append("")
-            body.append("今天这几种情绪，其实都在护着我点什么：")
-            for _en, _pv in _prot_rows[:3]:
-                body.append(f"　◦ 「{_en}」——{_pv}")
-    except Exception as _e:
-        log_event("daily", f"情绪保护段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ③.10 LS4-032（v6.14.1）：理性/情绪配比——今天多少在分析、多少在感受。
-    try:
-        import assembler as _asm
-        _rr = _asm.reason_emotion_ratio()
-        if _rr.get("ratio") is not None and _rr.get("analyze", 0) + _rr.get("feel", 0) >= 20:
-            _pct = int(_rr["ratio"] * 100)
-            if _pct >= 85:
-                body.append("")
-                body.append(f"回头看，最近记下的东西里 {_pct}% 是在分析和方案——"
-                            "理性一直在开车，可油箱有点空了。")
-            elif _pct <= 40:
-                body.append("")
-                body.append(f"最近记的东西里只有 {_pct}% 是分析——"
-                            "感受记得多，但梳理得少，可以多沉淀几条结论。")
-    except Exception as _e:
-        log_event("daily", f"理性情绪配比段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ③.11 LS4-033（v6.14.1）：无用功盘点——今天有哪些追了但没结果的。
-    # 依据（小猫测试）："盲目坚持下去只是在无端浪费时间"。
-    try:
-        _futile = []
-        for _m in mems:
-            _tx = str(_m.get("text") or "")
-            if not _tx or _tx.startswith("最近关于「"):
-                continue
-            # 低重要度的探索型记忆 = 可能白追
-            if (_num(_m.get("importance"), 0.5) < 0.4
-                    and any(c in _tx for c in ("调研", "查查", "搜搜", "看看有没有", "研究"))):
-                _g = heuristic_gist(_tx, 30)
-                if _g and _g not in _futile:
-                    _futile.append(_g)
-        if _futile:
-            body.append("")
-            body.append(f"今天有 {len(_futile)} 处追了但没落下东西，记下来下次别再重复：")
-            for _f in _futile[:3]:
-                body.append(f"　◦ {_f}")
-    except Exception as _e:
-        log_event("daily", f"无用功盘点段生成失败（不影响日记）：{_e}", level="warn")
-
-    # ④ 没被填满的渴望：说成"惦记"而不是"指标偏低"
-    low = desire_low()
-    if low:
-        _names = "、".join(x["desire"] for x in low)
-        body.append(f"心里也有点惦记着 {_names} 这一块，今天没怎么顾上。写下来的时候反倒松了口气。")
-        # LS4-012（v6.11.1）：不只说"惦记"，给一件能真做的小事
-        try:
-            import emotion as _emo_cp
-            _cp = _emo_cp.desire_compensation()
-            if _cp.get("items"):
-                _first = _cp["items"][0]
-                body.append(f"　明天可以试试：{_first['action']}。")
-        except Exception:
-            pass
-        if not dry_run:
-            desire_nudge({x["desire"]: 5.0 for x in low}, cooldown=20 * HOUR)
-    else:
-        body.append("六欲都还稳，没有特别空的地方。")
-
-    # ⑤ 和你之间的关系：说成人的话
-    try:
-        aff = affection_state()
-        _stage = aff.get("stage_label") or ""
-        body.append(f"和你之间，{('现在是' + _stage + '的状态') if _stage else '还是一如既往'}。"
-                    f"亲和不亲和我不好量化，但配合起来是顺的。")
-    except Exception as _e:
-        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-        pass
-
-    # ⑥ 今天想明白的事：一句一条，像自言自语
+    # ---- 2) 更新知识库：把今天重要的洞见/偏好提炼成可复用结论（dry_run 不落盘）
+    # v6.30.0：③~③.11+④⑤⑥⑦ 旧分段已并入 diary_voice（段随素材缺席），
+    # 同一段腔每天固定出现就是模板。signal/教训/白追/惦记/关系在 diary_voice
+    # 里都有等价出口；趋势一句与洞察沉淀保留在下方。
     insight_mems = [m for m in _diary_worthy(mems)
                     if m.get("kind") in ("insight", "preference", "habit")
                     and _num(m.get("importance"), 0) >= 0.7]
-    if insight_mems:
-        body.append("")
-        body.append("今天想明白的几件事，记在这儿免得忘：")
-        for m in insight_mems[:4]:
-            _it = display_text(m).strip().rstrip("。；;")
-            if _it:
-                body.append("　◦ " + _it[:110])
 
-    # ⑦ 结尾：收束
-    _ra_line = ""
-    try:
-        _ra_line = f"理智今天稳定在 {ra['effective']} 点左右"
-        if ra.get("suppress"):
-            _ra_line += f"（情绪压了 {ra['suppress']}%，还算清醒）"
-    except Exception as _e:
-        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-        pass
-    body.append("")
-    body.append(("一天就这么过去了。" + (_ra_line + "。" if _ra_line else "")
-                 + "明天接着来。"))
-
-    # 趋势收敛（近 30 天，纯读不写）：写成人话放到最后一段之后
+    # 趋势收敛（近 30 天，纯读不写）：一笔带过，不再单列"越来越常想/不太提"两行版式
     try:
         trends = growth_trends(30)
     except Exception as exc:
         log_event("daily", f"趋势统计失败（不影响例行）：{exc}", level="warn")
         trends = {"days": 30, "rising": [], "fading": []}
-    _tt = []
-    if trends["rising"] or trends["fading"]:
-        import re as _re2
-        def _human_labels(items):
-            out = []
-            for x in items:
-                lb = str(x.get("label") or "")
-                # 跳过技术性标签：类型/标签前缀、纯英文、episode/log 这类内部名
-                if not lb or lb.startswith(("类型 ", "标签 ")):
-                    continue
-                if _re2.fullmatch(r"[a-z_]+", lb):
-                    continue
-                out.append(lb)
-            return out[:3]
-        _rise = _human_labels(trends["rising"])
-        _fade = _human_labels(trends["fading"])
-        if _rise:
-            _tt.append("最近越来越常想的是 " + "、".join(_rise))
-        if _fade:
-            _tt.append("慢慢不太提的是 " + "、".join(_fade))
-    if _tt:
-        body.append("　　" + "；".join(_tt) + "。")
 
     # ---- 2) 更新知识库：把今天重要的洞见/偏好提炼成可复用结论（dry_run 不落盘）
     k_added, k_merged = 0, 0

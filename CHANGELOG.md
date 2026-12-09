@@ -1,5 +1,90 @@
 # 更新日志
 
+
+## v6.30.0（2026-12-09）
+
+### 日记去模板化（DIARY-VOICE）+ 笔记四类职责（NOTE-ROLE）——用户反馈"日记太模块化不像人写的、笔记作用模糊、本地笔记有点乱"
+
+- **日记**：新增 \scripts/diary_voice.py\。调研 Q Diary / Lana Blakely memoir journaling /
+  Storyworthy 后重写正文组装：一天只写**一个**写透的真时刻（不再"关键节点包括：A；B；C"）、
+  峰值情绪有真事才写、诚实段（错/白追，有才写）、零碎一句话带过（工程流水/系统提醒滤掉）、
+  开场结尾按日期轮换（告别"一天就这么过去了"每天一句）、段随素材缺席不硬凑。
+  daily() 里 ③~③.11+④⑤⑥⑦ 十一个固定分段全部废除，信息源在 diary_voice 有等价出口。
+- **笔记职责**：四类各有唯一职责——journal=日记（只由 daily 产生，一天一篇）/
+  log=工作日志（归档记事、交接，事实流水）/ growth=永久笔记（写透的结论）/
+  idea=闪念（做梦灵感暂存）。新增 \
+ote tidy\：报表体旧日记改判 log、
+  同文闪念归并（实测 8 条"做梦灵感"并成 1 条）。write_note 补同日去重兜底
+  （v6.28.1 实测 12-08 出现 3 篇同日日记——标题格式一变就绕过了三字段匹配）。
+- 版本门三处 version 同步 6.30.0；E 盘开发副本同补丁。## v6.29.3（2026-12-09）
+
+### 面板托管补强：看门狗 + 心跳保活（用户反馈：侧栏仍偶发"面板未在运行"）
+
+- **看门狗**：`startPanelWatchdog()`——DSH 存续期间每 30s 探活，托管面板中途死了
+  （panel_idle_minutes 空闲自退 / 被误杀）自动重拉，**免重启 DSH**；间隔可配
+  `panelWatchdogMs`（≤0 关闭）。
+- **心跳副作用**：ping 本身刷新面板活动时间戳，托管模式下 `panel_idle_minutes=1`
+  的空闲自退不会再在"侧栏还没打开"时误杀面板。
+- **退避**：起不来（无 python / server 缺失）时 10 分钟内不空转重试。
+- **快照三档标签映射修复**（同日情绪排查的后续）：`daily_drift` 心情快照把
+  mood_now 的 13 档标签（愉快/平和/低落）直接喂给 `feel()`，但这三个不在 48
+  情绪名表里 → ValueError「没有这种情绪：愉快」，快照在这三档上必失败。
+  现按坐标就近映射：愉快→开心、平和→满足、低落→失落。
+- 双副本同步：`C:\Users\Administrator\.dsh\...\lingshu-skill` 与
+  `E:\丁厚同\文档\程序\灵枢-skill`（开发副本）同一补丁，node --check + py_compile 均过。
+
+## v6.30.0（2026-12-09）
+
+### 面板随 DSH 启停（用户需求：DSH 用灵枢时后台自动起面板，关 DSH 面板跟着关）
+
+- **托管拉起**：cron 插件挂载时调 `ensurePanelService()`——先 `/api/ping` 探测
+  （已是灵枢就复用，桌面快捷方式先起过也不冲突），没在跑才 spawn
+  `panel_server.py --no-browser`（后台、隐藏窗口、不弹浏览器）。
+- **跟随退出**：`process.once('exit'/SIGINT/SIGTERM)` → `stopPanelService()`
+  只杀**自己拉起的**子进程（桌面 launcher 起的不归插件管）；面板自身
+  `panel_idle_minutes` 空闲自退继续兜底（宿主被强杀时的残留会自然退场）。
+- **降级**：面板起不来只记一行日志，绝不影响灵枢本体；新增
+  `cordis-plugin/panel-host.js`（零依赖，pingPanel/ensurePanelService/stopPanelService）。
+- 桌面快捷方式路径**不变**：panel_launcher 仍是"探测→已在跑只开浏览器→没跑才起服务"。
+- 验证：`tests/test_panel_host.py` 源码契约 2/2；node 实测 pingPanel 死端口 false /
+  活端口 true（真面板进程上验证）。
+
+## v6.29.1（2026-12-09）
+
+### DSH 左侧栏「灵枢」面板入口（借鉴 dsh-fish-soul / Mebular）
+
+DSH Web 界面左侧栏新增「灵枢」入口，点开即见灵枢面板，不再依赖单独浏览器窗口：
+
+- **注册契约**（app.asar 反编译 + 两插件源码双重确认）：`sidebar.panellist` 注册
+  `{id, order, label}` 出左侧栏入口；`sidebar.panel.icon`（Factory 槽）注册同 id 图标；
+  `main`（keyed 槽，宿主 `renderSlot('main', {}, {entryKey})` 消费）注册同 key 面板。
+- **面板内容 v1**：iframe 嵌入本机面板服务（默认 `http://127.0.0.1:8765`，Mebular
+  同款模式）。`/api/ping` 免鉴权探活（2.5s 超时）：在线 → 嵌入；离线 → 显示
+  「未在运行 + 启动指引 + 重新检测」，每 15s 自动重试，绝不白屏。
+- **降级**：`inject: ['slots']`、纯 React createElement、不依赖宿主 primitives、
+  异常 fail-open（槽崩溃只崩自身有边界，不拖垮宿主）。
+- 新增 `client.js`（client 模块）；package.json 加 `./client` 导出与 `dsh.client` 节。
+
+## v6.29.0（2026-12-09）
+
+### 长上下文退化防线（LS3-215）：治"后半段反复重复输出"
+
+用户实测：会话上下文过长时，后半段反复陷入重复输出（同一短语/同一小节复读）。
+调研结论（arXiv 2512.04419 / 2505.13514 等）：重复不是快到窗口上限才发生——
+**上下文里的重复模式本身会把同 token 的生成概率推高**（induction head 锁到短后缀
+后自激），等 90% 水位才喊停时模型已经在复读了。三层防线：
+
+| 层 | 触发 | 动作 |
+|---|---|---|
+| ① 退化自愈（cron 插件） | 上一条 assistant 回复命中退化签名（n∈{2,4,6,8} 最高频 n-gram 占比>10%／同单元连续≥20 次／同一行占比≥50%，与 Python 侧 loop_signature 同口径） | 本轮注入"灵枢·自愈"纠正：不要续写那段，换结构重给要点 ≤300 字；每会话封顶 3 次，事件落 `_loop-guard.jsonl` |
+| ② 早期省上下文（cron 插件 + 注入侧） | 水位过 `early_threshold`（默认 **45%**，比 60% 清点线更早） | 注入"省上下文"写法：先结论、默认 ≤`reply_budget_chars`(600) 字、长内容拆步、禁复读；每会话一次 |
+| ③ 配置单源（core.DEFAULT_CONFIG） | — | `early_threshold=0.45` / `reply_budget_chars=600` / `loop_guard=True`，与插件侧 `waterEarly/replyBudgetChars/loopGuard` 对应 |
+
+JS 侧纯本地字符串统计，零网络零依赖；判据与 Python 侧 `max_repetition_ratio` /
+`_is_degenerate_loop` 逐条对齐（含合法重复排除：版本号/纯标点/markdown 结构噪声）。
+node 实测 7 项行为用例全过（正常回复/代码块/CHANGELOG 不误报，整段复读/显式循环/
+整行复读抓得住）；`tests/test_loop_guard.py` 4 项源码契约+配置测试全过。
+
 ## v6.28.5（2026-12-09）
 
 ### 启动链路懒加载：growth.py 少加载 5 个重模块

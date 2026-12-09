@@ -1,5 +1,5 @@
 {
-  "version": "6.28.5",
+  "version": "6.30.0",
   "files": {
     "CHANGELOG.md": {
       "sha256": "0da541a88b9eb6a433d84202dfd313b7a444eae213e45228543c3089e0ab9175",
@@ -121,7 +121,7 @@
       "sha256": "2e9443d8416048c72ebe5cbec03a437fb833e41f4cd6cc4b3c8ee14ea73a0e8e",
       "size": 4146
     },
-    "docs/使用指南.md": {
+    "docs/浣跨敤鎸囧崡.md": {
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
     },
@@ -467,3 +467,4 @@
     }
   }
 }
+
