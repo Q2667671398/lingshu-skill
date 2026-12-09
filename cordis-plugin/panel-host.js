@@ -17,7 +17,7 @@
 //
 // 零外部依赖：node:child_process + node:http。
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,13 +49,15 @@ export function pingPanel(port = PANEL_PORT_DEFAULT, timeoutMs = PING_TIMEOUT_MS
   })
 }
 
-/** 从 skill 目录里找 python 可执行文件（与插件既有 findPythonExe 同策略，独立实现防循环依赖）。 */
+/** 从 skill 目录里找 python 可执行文件（与插件既有 findPythonExe 同策略，独立实现防循环依赖）。
+ * v6.30.3 修复：本文件是 ESM，顶层 require 不存在——原 findPython 里 require('node:child_process')
+ * 必抛 ReferenceError 被吞，所有候选全灭 → 恒 'unavailable'。这是 DSH 宿主（纯 ESM）里
+ * 托管从未生效的第二处真凶（手动 node -e 是 CJS 环境测不出来）。spawnSync 改为顶部 ESM 导入。 */
 function findPython(cfgPython) {
   if (cfgPython && existsSync(cfgPython)) return cfgPython
   for (const cand of ['python.exe', 'python3.exe', 'python']) {
     try {
       // spawnSync 只为探测存在性：PATH 上第一个能跑的就是它
-      const { spawnSync } = require('node:child_process')
       const r = spawnSync(cand, ['--version'], { timeout: 3000, stdio: 'ignore' })
       if (r.status === 0) return cand
     } catch { /* 下一个候选 */ }

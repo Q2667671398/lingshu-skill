@@ -1,6 +1,24 @@
 # 更新日志
 
 
+## v6.30.3（2026-12-10 00:56）
+
+### 面板托管第二处真凶：ESM 里用 require（严重）
+
+- panel-host.js 是 ESM，findPython 内 \equire('node:child_process')\ 必抛 ReferenceError 被吞 → 所有 python 候选探测全灭 → 恒 \unavailable\。DSH 宿主纯 ESM 环境；手动 node -e 是 CJS 测不出来（v6.30.2 修复后自测能过、宿主里仍不生效的原因）。
+- 修复：spawnSync 改为顶部 ESM 导入。真 ESM(.mjs) 实测：ping before false → ensure **started** → ping after **true**，DSH 内链路首次端到端打通。
+- 教训入库（mistake）：测插件环境代码必须用与宿主相同的模块体系。
+
+## v6.30.2（2026-12-10）
+
+### 🚨 面板托管从未生效的真凶：panel-host.js 路径越级（严重）
+
+- **症状**：DSH 侧栏永远显示「面板服务没有响应」；v6.29.2/3 的托管/看门狗全部返回 \unavailable\。
+- **根因**：\ensurePanelService\ 用 \join(here,'..','..','scripts')\ 从 cordis-plugin/ 上**两级**找 panel_server.py——上两级越过包根，解析成 \
+ode_modules/scripts/panel_server.py\（不存在）→ 恒 unavailable。逐行打点复现坐实。
+- **修复**：改 \join(here,'..','scripts')\（上一级=包根）；cwd 同步改。实测修复后返回 \started\、面板正常监听 8765。
+- 与并行实例的 v6.29.4（growth 拆分重落地）合流；版本门三处+lite/tiny 已同步 6.30.2。
+
 ## v6.29.4（2026-12-10 凌晨）
 
 ### LS3-192 growth.py 拆分重落地（与并行实例的 v6.30.0 合流）+ 三个真 bug
@@ -38,7 +56,23 @@
   禁写系统 Temp 的环境问题）。
 - growth.py 5811 → 2226 行（技能链 ~3586 行入 growth_skills.py 3815 行）。
 
-## v6.30.0（2026-12-09）
+
+## v6.30.2（2026-12-10）
+
+### 🚨 面板托管从未生效的真凶：panel-host.js 路径越级（严重，务必更新）
+
+- **症状**：DSH 侧栏永远显示「面板服务没有响应」；v6.29.2/v6.29.3 的托管/看门狗
+  全部返回 \unavailable\。
+- **根因**：\ensurePanelService\ 用 \join(here,'..','..','scripts')\ 从
+  \cordis-plugin/\ 上**两级**找 panel_server.py——但 panel-host.js 就在
+  \<包根>/cordis-plugin/\ 下，上两级越过包根，解析成
+  \
+ode_modules/scripts/panel_server.py\（不存在）→ \existsSync=false\
+  → 恒 unavailable。逐行打点复现坐实（server exists: false → child closed: 2）。
+- **修复**：改 \join(here,'..','scripts')\（上一级=包根）；cwd 同步改。
+  实测修复后 ensure 返回 \started\、面板正常监听 8765。
+- 教训入册：路径拼接必须跟真实目录结构核对，"上两级"这类直觉在 cordis-plugin
+  子目录层级上必错。## v6.30.0（2026-12-09）
 
 ### 日记去模板化（DIARY-VOICE）+ 笔记四类职责（NOTE-ROLE）——用户反馈"日记太模块化不像人写的、笔记作用模糊、本地笔记有点乱"
 
