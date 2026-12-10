@@ -354,7 +354,11 @@ function renderGraph(){
   const nodes = GRAPH.data.nodes, edges = GRAPH.data.edges;
   // 层筛选：选定层之外全部隐藏（边两端都可见才画）；人格星核是放射中心，始终显示
   const visible = GRAPH.layerFilter
-    ? nodes.map((n, i) => (n.layer === GRAPH.layerFilter || n.layer === "persona" ? i : -1)).filter(i => i >= 0)
+    ? nodes.map((n, i) => {
+        if (n.layer === "persona") return i;              // 星核常显
+        if (GRAPH.layerFilter === "pin") return n.pinned ? i : -1;   // 永久=跨层标记
+        return n.layer === GRAPH.layerFilter ? i : -1;
+      }).filter(i => i >= 0)
     : null;
   const visSet = visible ? new Set(visible) : null;
   const proj = GRAPH.pos.map(project);

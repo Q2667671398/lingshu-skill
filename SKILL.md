@@ -1,7 +1,7 @@
 ---
 name: lingshu
 title: 灵枢
-version: 6.31.7
+version: 6.31.8
 description: 类脑持久记忆/人格/成长。跨会话记住事情、长出人格、上下文将满时做梦整理。用户提记忆/记住/上次/人格/设定/性格/知识�?笔记/日志/成长/自我进化/工作记忆，或新会话需恢复关系上下文时用。纯本地零依赖�?
 ---
 
@@ -329,6 +329,9 @@ python scripts/brain.py archive show|search|restore|run|dust
 python scripts/brain.py rss ingest --file feed.xml [--url-list urls.txt] [--dry-run]  # §4：RSS/Atom 摄入（窄口径，不自动跑）  # dust=淡忘区超量自动归档（dream --auto 也会顺带跑）
 python scripts/brain.py web search "<关键�?" / web fetch <url>  # 联网调研（web_search 欠费时的备胎，Bing HTML�?
 python scripts/brain.py knowledge add|search|review
+python scripts/brain.py memory pin <id>      # 置顶为永久记忆——**只 pin 值得永久的**：约定/重大决定/核心偏好/根因结论。
+                                             # 判断标准（Zettelkasten 口径）：写透了的一个想法、半年后还有用的结论。
+                                             # 不 pin：一次性过程细节、报错现场、临时状态、普通事件。
 python scripts/brain.py note write|list|tidy   # ����ʼ�ְ��(journal�ռ�/log��־/growth����/idea����)��tidy�����������ظ�����
 python scripts/brain.py skills list | skill new|use|borrow
 python scripts/brain.py growth | stage | evolve | learn ask

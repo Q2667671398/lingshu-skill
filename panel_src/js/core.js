@@ -2442,7 +2442,7 @@ document.addEventListener("click", async (e) => {
       if (!m) { toast("数据已变化，请刷新", true); return; }
       busy(pin);
       await api("/api/memory", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: pin.dataset.pin, pinned: !m.pinned})});
-      toast(m.pinned ? "已取消置顶" : "已置顶，不会淡忘");
+      toast(m.pinned ? "已取消置顶" : "已置顶为永久记忆（不会淡忘/归档/回收）——只 pin 约定、重大决定、核心偏好这类半年后还有用的结论");
       load();
     }
     if (fg) {
@@ -4635,3 +4635,55 @@ $("upd-apply").addEventListener("click", async () => {
 // 开面板 1.2s 后自动查一次（避开启动时的并发请求高峰）
 setTimeout(() => checkUpdate(true), 1200);
 
+
+// ── v6.31.6 UI 设置记忆：面板记住用户的选择 ─────────────────────────
+// 筛选下拉（层/状态/重要性/标签/时间/排序）与图谱设置（层/布局/配色/密度/
+// 节点数/邻居阶数）写 localStorage（key: ls-ui-v1），下次打开自动恢复。
+// 恢复发生在控件已就绪后；变更监听用事件委托，控件增减不用改这里。
+(function rememberUiSettings(){
+  const KEY = "ls-ui-v1";
+  // 需要记忆的控件 id 清单（下拉/输入类）。图谱 canvas 相关的非常量设置由
+  // graph.js 自己的持久化负责，这里只管 select/input。
+  const IDS = ["layerFilter","pendingFilter","impFilter","emoFilter","tagFilter",
+               "timeFilter","sortFilter","graph-layer","graph-layout",
+               "graph-color","graph-density","graph-limit","graph-neighbors"];
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; }
+  }
+  function save(id, value) {
+    try {
+      const all = load();
+      if (value === "" || value == null) delete all[id];   // 恢复默认的就不存
+      else all[id] = value;
+      localStorage.setItem(KEY, JSON.stringify(all));
+    } catch { /* 隐私模式等 localStorage 不可用：静默 */ }
+  }
+  function restore() {
+    const all = load();
+    let n = 0;
+    for (const id of IDS) {
+      const el = document.getElementById(id);
+      if (!el || all[id] === undefined) continue;
+      // 只恢复存在的 option，避免后端枚举变化后选到无效值
+      if (el.tagName === "SELECT" && el.querySelector('option[value="' + CSS.escape(all[id]) + '"]') === null) continue;
+      el.value = all[id];
+      el.dispatchEvent(new Event("change", { bubbles: true }));  // 让既有监听器刷新数据
+      n++;
+    }
+    if (n) console.info("[lingshu] 已恢复 " + n + " 项面板设置");
+  }
+  function bind() {
+    for (const id of IDS) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.addEventListener("change", () => save(id, el.value));
+    }
+    // DOM 就绪后恢复一次（core.js 在 body 尾部执行，此处 DOM 已可用）
+    restore();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bind);
+  } else {
+    bind();
+  }
+})();
