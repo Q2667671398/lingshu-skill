@@ -1,6 +1,34 @@
 # 更新日志
 
 
+## v6.31.4（2026-12-10）
+
+### 测试文件统一收进 `测试/`，不进仓库、不进 npm 包
+
+根目录累计堆了 **520 个 `_tmp_*.py`** 一次性调试脚本，`tests/` 里 142 个用例与产品代码混在同一棵树里。
+
+- 新建 **`测试/`**：`测试/tests/`（单元测试）、`测试/tmp脚本/`（一次性脚本）、
+  `测试/run_tests.py`（统一入口，从 `scripts/` 迁入）。
+- `.gitignore` 增加 **`/测试/`** ——该目录不进 git、不进 npm 包
+  （`package.json` 的 `files` 白名单本就不含它）。
+- 从 git 索引移除 `tests/`（`git rm -r --cached`）。
+
+**迁移时修掉的路径问题**（否则测试全挂）：
+
+| 问题 | 数量 | 修法 |
+|---|---|---|
+| `Path(__file__).resolve().parent.parent` 少了层级 | 85 文件 / 87 处 | 改 `parents[2]` |
+| `.mjs` 里 `import '../cordis-plugin/...'` | 3 处 | 改 `../../` |
+| `run_tests.py` 的 `TESTS` 路径 | 1 处 | 改 `Path(__file__).parent / "tests"` |
+
+验证：`测试/run_tests.py emotion` **6/6**、`memory` **10/10** 通过。
+
+顺带修掉之前遗漏的：面板窄列紧凑样式只改了 `assets/panel.html` 成品、没进
+`panel_src/styles/base.css` 源码，导致 `test_p23_panel_linkage` 的
+「panel.html 与源码不一致」失败。已把样式回填源码并用 `scripts/panel_build.py`
+重建，该用例 **7/7** 通过。
+
+---
 ## v6.31.3（2026-12-10）
 
 ### SKILL-tiny 措辞修正
