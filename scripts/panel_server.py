@@ -408,6 +408,12 @@ def filtered_memories(url) -> tuple[list, int]:
     sort = one("sort", "created")
     # pending=1：只看待审核的记忆（概览页「待审核」区块跳转过来就是带这个参数）
     only_pending = one("pending", "") == "1"
+    # v6.31.6：pinned=1 只看永久记忆（置顶）；layer=pin 兼容旧前端写法。
+    # 「永久记忆」不是一层，而是 pinned 标记（不衰减/不归档/不淡忘/不合并/不回收），
+    # 所以单独给它一个筛选维度，而不是塞进 layer 枚举里。
+    only_pinned = one("pinned", "") == "1" or layer == "pin"
+    if layer == "pin":
+        layer = ""
     limit = _int_param(url, "limit", 200, 1, 500)
 
     def num(key: str, default: float) -> float:
@@ -429,6 +435,8 @@ def filtered_memories(url) -> tuple[list, int]:
     rows = []
     for m in brain.load_all() + brain.load_archive():
         if layer and m.get("layer") != layer:
+            continue
+        if only_pinned and not m.get("pinned"):
             continue
         if only_pending and m.get("review") != "pending":
             continue
