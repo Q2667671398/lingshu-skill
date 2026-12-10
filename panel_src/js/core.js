@@ -4658,19 +4658,33 @@ setTimeout(() => checkUpdate(true), 1200);
       localStorage.setItem(KEY, JSON.stringify(all));
     } catch { /* 隐私模式等 localStorage 不可用：静默 */ }
   }
-  function restore() {
-    const all = load();
-    let n = 0;
-    for (const id of IDS) {
-      const el = document.getElementById(id);
-      if (!el || all[id] === undefined) continue;
-      // 只恢复存在的 option，避免后端枚举变化后选到无效值
-      if (el.tagName === "SELECT" && el.querySelector('option[value="' + CSS.escape(all[id]) + '"]') === null) continue;
-      el.value = all[id];
-      el.dispatchEvent(new Event("change", { bubbles: true }));  // 让既有监听器刷新数据
-      n++;
+  async function restore() {
+    // v6.31.9：整体 try/catch——恢复逻辑任何一处异常都不能中断页面渲染
+    //（实测：恢复出的筛选值让列表为空时，用户会以为面板坏了）。
+    try {
+      const all = load();
+      let n = 0;
+      for (const id of IDS) {
+        const el = document.getElementById(id);
+        if (!el || all[id] === undefined) continue;
+        // 只恢复存在的 option，避免后端枚举变化后选到无效值
+        if (el.tagName === "SELECT" && el.querySelector('option[value="' + CSS.escape(all[id]) + '"]') === null) continue;
+        // 层筛选恢复成 pin（★永久）时检查库里有没有 pinned 记忆：
+        // 没有就别恢复——否则列表永远空，看起来像面板坏了（实测踩过）。
+        if (id === "layerFilter" && all[id] === "pin") {
+          try {
+            const has = await api("/api/memories?layer=pin&limit=1").then(a => Array.isArray(a) && a.length > 0).catch(() => true);
+            if (!has) { delete all[id]; save(id, ""); continue; }
+          } catch { /* 探测失败：保守起见仍然恢复 */ }
+        }
+        el.value = all[id];
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        n++;
+      }
+      if (n) console.info("[lingshu] 已恢复 " + n + " 项面板设置");
+    } catch (e) {
+      console.warn("[lingshu] 恢复面板设置失败（已跳过，不影响使用）:", e);
     }
-    if (n) console.info("[lingshu] 已恢复 " + n + " 项面板设置");
   }
   function bind() {
     for (const id of IDS) {
