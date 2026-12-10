@@ -281,9 +281,12 @@
      头部与卡片更贴近，避免窄列下显得松散/偏。 */
   @media(max-width:980px){
     aside{padding:9px 10px;gap:8px}
-    .brand{padding:0;gap:0}
+    .brand{padding:0;gap:6px}
     .brand .orb{width:24px;height:24px}
-    .brand>div,.brand .ver{display:none}
+    /* v6.31.7：之前把 .brand>div 整个隐藏导致侧栏里连「灵枢」名字都消失。
+       收窄只藏副标题(small)和版本徽章，名字必须保留。 */
+    .brand small,.brand .ver{display:none}
+    .brand>div{font-size:13px}
     nav button{padding:7px 9px}
     main{padding:14px 14px 44px}
     header{margin-bottom:16px;gap:10px}
