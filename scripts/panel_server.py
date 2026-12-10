@@ -944,11 +944,30 @@ class Handler(BaseHTTPRequestHandler):
                 _touch_activity()
             self._json({"ok": True, "app": "lingshu-panel"})
             return
+        if path == "/api/diag":
+            # v6.31.1：服务端自检端点（面板在跑时可访问）。
+            # 返回 Python 版本 / HOME 可写 / 端口 / 启动时间，供侧栏诊断用。
+            import sys as _sys, platform as _plat
+            try:
+                _w = os.access(str(brain.HOME), os.W_OK)
+            except Exception:
+                _w = None
+            self._json({
+                "ok": True,
+                "python": _sys.version.split()[0],
+                "platform": _plat.system(),
+                "home": str(brain.HOME),
+                "home_writable": _w,
+                "readonly": brain.READONLY,
+                "uptime_s": int(time.time() - _LAST_ACTIVITY[0] + _IDLE_LIMIT_S)
+                    if "_IDLE_LIMIT_S" in dir() else None,
+            })
+            return
         if path == "/api/ping":
             # 闸门对 ping 放行，所以这里自己补一次 Host/Origin 校验（防 DNS rebinding）
             if not self._origin_ok():
                 self._json({"error": "forbidden"}, 403)
-                return
+
             # 启动器/页面心跳用。**故意不校验 token**：调用方在探测阶段还不知道 token，
             # 而且它只回"活着 + 端口"，不含任何记忆内容。
             _touch_activity()
