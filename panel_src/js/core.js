@@ -241,6 +241,24 @@ function renderOverview(){
     : (ov.emotion_arc && ov.emotion_arc.count
         ? `最近 ${ov.emotion_arc.days} 天 ${ov.emotion_arc.count} 次情绪波动`
         : "");
+  // v6.32.2：显示"上次情绪高点"——让「平静」有来处，不再是"没情绪"的感觉。
+  // 数据源 emotion_arc.peak（最近7天强度最大的一次），当前强度高于峰值40%时不重复显示。
+  try {
+    const pkEl = $("p-mood-peak");
+    if (pkEl) {
+      const arc = ov.emotion_arc || {};
+      const pk = arc.peak || {};
+      if (pk.emotion && pk.ts && !actTop) {
+        const dt = Math.floor((Date.now() / 1000 - pk.ts) / 3600);
+        const ago = dt >= 24 ? Math.floor(dt / 24) + " 天前" : dt + " 小时前";
+        const why = pk.why ? " · " + String(pk.why).slice(0, 40) : "";
+        pkEl.textContent = `上次情绪高点：${ago} ${pk.emotion} ${Math.round((pk.intensity || 0) * 100)}%${why}`;
+        pkEl.style.display = "";
+      } else {
+        pkEl.style.display = "none";
+      }
+    }
+  } catch (e) {}
 
   // PE-06: 概览页 24h 迷你情绪色条
   const barWrap = $("p-mood-bar-wrap"), barEl = $("p-mood-bar");
