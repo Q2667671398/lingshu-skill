@@ -21,7 +21,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const PANEL_PORT_DEFAULT = 8765
@@ -30,6 +31,23 @@ const PING_TIMEOUT_MS = 1500
 let managedChild = null
 let watchdogTimer = null
 let lastUnavailableAt = 0   // 起不来（无 python 等）时的退避：10 分钟内不再空转重试
+
+/**
+ * v6.31.1：托管失败留痕——写 ~/.dsh/lingshu-diag.json。
+ * 侧栏离线页读同一份文件，把"为什么起不来"变成可操作提示
+ * （最常见：没装 Python / 端口被占 / 数据目录不可写）。
+ * 写失败静默：诊断本身绝不能成为新的失败源。
+ */
+function diag(kind, detail) {
+  try {
+    const base = process.env.APP_DSH || join(homedir(), '.dsh')
+    writeFileSync(join(base, 'lingshu-panel-diag.json'), JSON.stringify({
+      ts: new Date().toISOString(),
+      kind,
+      detail: detail && typeof detail === 'object' ? detail : { message: String(detail ?? '') },
+    }, null, 2), 'utf8')
+  } catch { /* 诊断写不进去也不影响主流程 */ }
+}
 
 /** 探测面板是否已在跑（/api/ping 免鉴权，只回 app/port/pid）。 */
 export function pingPanel(port = PANEL_PORT_DEFAULT, timeoutMs = PING_TIMEOUT_MS) {
@@ -75,13 +93,25 @@ export async function ensurePanelService(cfg = {}) {
     const port = Number(cfg.panelPort) || PANEL_PORT_DEFAULT
     if (await pingPanel(port)) return 'attached'
     const python = findPython(cfg.python)
-    if (!python) return 'unavailable'
+    if (!python) {
+      // v6.31.1：托不起面板时写诊断，侧栏据此给出可操作的排查提示，
+      // 而不是甩一句"没响应"——别人装包后最常见的失败就是没装 Python。
+      diag('panel-no-python', {
+        hint: '未在 PATH 上找到 python.exe。灵枢面板需要 Python 3。',
+        tried: ['python.exe', 'python3.exe', 'python'],
+        configured: cfg.python || null,
+      })
+      return 'unavailable'
+    }
     // v6.30.2 修复：panel-host.js 在 cordis-plugin/ 下（<包根>/cordis-plugin/panel-host.js），
     // 上**一级**是包根——原写 '..','..' 两级越过了 lingshu-skill 目录，
     // 解析成 <node_modules>/scripts/panel_server.py（不存在）→ 恒 'unavailable'，
     // 面板托管从上线起就从未真正拉起过（DSH 挂载路径与脚本同驻包根下才侥幸可用）。
     const server = join(here, '..', 'scripts', 'panel_server.py')
-    if (!existsSync(server)) return 'unavailable'
+    if (!existsSync(server)) {
+      diag('panel-no-script', { hint: '包内缺少 scripts/panel_server.py，安装可能不完整。', server })
+      return 'unavailable'
+    }
     managedChild = spawn(python, [server, '--no-browser'], {
       cwd: join(here, '..'),
       env: { ...process.env, LINGSHU_PANEL_MANAGED: '1' },
@@ -93,7 +123,13 @@ export async function ensurePanelService(cfg = {}) {
     for (let i = 0; i < 12; i += 1) {
       await new Promise((r) => setTimeout(r, 500))
       if (await pingPanel(port)) return 'started'
-      if (!managedChild || managedChild.exitCode !== null) return 'unavailable'
+      if (!managedChild || managedChild.exitCode !== null) {
+        diag('panel-start-failed', {
+          hint: 'python 已找到但面板服务未能常驻——常见原因：8765 端口被占、数据目录不可写、Python 版本过低。',
+          python, exitCode: managedChild ? managedChild.exitCode : null,
+        })
+        return 'unavailable'
+      }
     }
     return 'started' // 起了但慢：交给看门狗/侧栏探活兜底
   } catch { return 'unavailable' }

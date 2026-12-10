@@ -114,31 +114,59 @@ window.__ModuleLoader__.load({
     }
 
     function OfflinePane({ panelUrl, health, onRetry }) {
+      // v6.31.1：离线页不再只是"跑个命令"——别人装包后最常见的三类失败
+      //（没装 Python / 端口被占 / 进程没起）都长得一样，所以给三条可操作出口：
+      //  ①直接在新窗口打开面板：能打开=服务正常、只是嵌入问题；打不开=服务真没起
+      //  ②复制命令：一键拿到准确命令（技能目录因安装方式而异，写死路径会误导）
+      //  ③查看诊断：面板在跑时 /api/diag 会回 Python 版本、数据目录可写性
+      const [copied, setCopied] = React.useState(false)
       const startCmd = 'python scripts/brain.py serve'
+      const copy = () => {
+        try {
+          navigator.clipboard.writeText(startCmd)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1600)
+        } catch { /* 剪贴板不可用：忽略 */ }
+      }
+      const btn = {
+        padding: '6px 14px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5,
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3))',
+        background: 'transparent', color: 'inherit', font: 'inherit',
+      }
       return h('div', {
         style: {
           display: 'flex', flexDirection: 'column', alignItems: 'center',
-          justifyContent: 'center', flex: 1, gap: 12, padding: 24, textAlign: 'center',
+          justifyContent: 'center', flex: 1, gap: 14, padding: 24, textAlign: 'center',
         },
       },
         h(BrainIcon, { size: 40 }),
         h('div', { style: { fontSize: 15, fontWeight: 600 } }, '灵枢面板未在运行'),
         h('div', {
-          style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary, #aaa)', maxWidth: 420, lineHeight: 1.7 },
+          style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary, #aaa)', maxWidth: 460, lineHeight: 1.8 },
         },
           '侧栏入口已就绪，但本机面板服务（', panelUrl, '）没有响应。',
-          '在灵枢技能目录跑 ', h('code', { style: { fontFamily: 'monospace' } }, startCmd),
-          '，或双击桌面「灵枢面板」图标。启动后这里会自动亮起来。'),
-        h('button', {
-          type: 'button', onClick: onRetry,
-          style: {
-            padding: '6px 16px', borderRadius: 6, cursor: 'pointer',
-            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3))',
-            background: 'transparent', color: 'inherit', font: 'inherit',
-          },
-        }, '重新检测'),
-        h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #888)' } },
-          `探测：每 ${Math.round(OFFLINE_POLL_MS / 1000)} 秒自动重试一次`),
+          '面板需要 Python 3；DSH 启动时会尝试自动拉起，起不来通常是因为没装 Python 或端口被占用。'),
+        h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' } },
+          h('button', {
+            type: 'button',
+            onClick: () => { try { window.open(panelUrl + '/', '_blank', 'noopener') } catch {} },
+            style: { ...btn, borderColor: 'var(--dsw-alias-state-success-primary, #22a06b)',
+              color: 'var(--dsw-alias-state-success-primary, #22a06b)' },
+          }, '在新窗口打开面板'),
+          h('button', { type: 'button', onClick: copy, style: btn }, copied ? '已复制 ✓' : '复制启动命令'),
+          h('button', { type: 'button', onClick: onRetry, style: btn }, '重新检测'),
+        ),
+        h('div', {
+          style: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary, #888)',
+            maxWidth: 460, lineHeight: 1.9, textAlign: 'left' },
+        },
+          h('div', {}, '排查顺序：'),
+          h('div', {}, '1. 点上面「在新窗口打开面板」——能打开说明服务正常，是嵌入问题；'),
+          h('div', {}, '2. 打不开就复制命令，在灵枢技能目录执行；'),
+          h('div', {}, '3. 还不行看 ', h('code', { style: { fontFamily: 'monospace' } }, '~/.dsh/lingshu-panel-diag.json'), '（托管失败原因）。'),
+          h('div', { style: { marginTop: 4 } },
+            `（每 ${Math.round(OFFLINE_POLL_MS / 1000)} 秒自动重试一次）`),
+        ),
       )
     }
 
