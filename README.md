@@ -2,7 +2,7 @@
 
 > 名字取自《黄帝内经》：**算力给思考，人格给灵魂，记忆给生命。**
 
-> 当前版本 **v6.31.1**（变更见 [CHANGELOG.md](CHANGELOG.md)）
+> 当前版本 **v6.31.2**（变更见 [CHANGELOG.md](CHANGELOG.md)）
 
 > 🔁 **双仓库镜像**：GitHub（主）与 Gitee（镜像）保持同步——[gitee.com/htmcwy_0/lingshu-skill](https://gitee.com/htmcwy_0/lingshu-skill)。灵枢的更新检查会探测两边最新提交，**谁更新就自动从谁拉取**；任一边不可达（Gitee 匿名风控 / GitHub 限额）时走另一边兜底。
 
@@ -208,12 +208,16 @@
 | **自定义面板与市场** | 按 `docs/panel-api.md` 自己写面板，可发布到云端市场 |
 | **全局错误兜底** | 前端任何未捕获异常 / Promise 拒绝都落到控制台 + toast 提示，**不会静默白屏**（点了没反应却查不出原因的那种） |
 | **图标与快捷方式** | 桌面「灵枢面板」一键静默启动（自绘图标，多尺寸 ico） |
+| **DSH 左侧栏入口** | DSH 侧栏有「灵枢」脑图标入口，点开就是面板；DSH 启动自动后台拉起面板、退出跟着退，**不用手动开浏览器** |
+| **托管看门狗** | 面板中途死掉 30 秒内自动重拉；心跳探活让空闲自退不再误杀托管面板 |
+| **起不来能诊断** | 失败原因写 `~/.dsh/lingshu-panel-diag.json`（无 Python / 包缺脚本 / 启动失败），`/api/diag` 返回 Python 版本与数据目录可写性，侧栏离线页给「新窗口打开 / 复制命令 / 重新检测」三出口 |
+| **窄列自适应** | 嵌进 DSH 侧栏（窄列）时自动收边距、只留图标、不缩字号，长串强制断行不横向溢出 |
 
 ### 十一、生态与集成
 
 | 能力 | 说明 |
 |---|---|
-| **cordis 三插件** | `lingshu-startup`（启动注入）、`lingshu-cron`（轮次/天级静默任务）、`lingshu-im`（IM 桥接） |
+| **cordis 插件** | `lingshu-startup`（启动注入）、`lingshu-cron`（轮次/天级静默任务 + 面板托管）、`lingshu-im`（IM 桥接）、`lingshu-guard`（群聊鉴权）；`panel-host.js` 负责面板进程启停与看门狗 |
 | **AstrBot 桥** | 群聊/私聊记忆接入，含群友隐私保护 |
 | **多群隔离** | `channel/group_id/user` 三元组：同一用户跨群共享画像，群内话题按群隔离 |
 | **主人鉴权** | `owners/admins` 白名单，非主人只能用只读工具 |
@@ -1566,10 +1570,15 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 ├── docs/
 │   ├── mechanics.md        # 机制详解（做梦/情绪/知识库/技能/人格规则…）按需 Read
 │   ├── commands.md         # 完整命令速查 + 可视化面板 + 故障排查 FAQ
+│   ├── sidebar.md          # DSH 侧栏面板：部署/白屏排障/link 开发法
+│   ├── recovery.md         # 记忆库损坏或误删后的恢复步骤
+│   ├── panel-api.md        # 自定义面板开发规范
 │   └── models.md           # 模型分级降档 + 幻觉防护三道闸 + 如何更新灵枢
 ├── CHANGELOG.md            # 变更历史
 ├── start-panel.bat         # 一键启动可视化面板
+├── client.js               # DSH 侧栏入口/图标/面板容器（dsh.client 声明）
 ├── cordis-plugin/          # DSH/Cordis 插件（一个插件一个子目录）
+│   ├── panel-host.js       # 面板进程启停 + 看门狗 + 失败诊断
 │   └── lingshu-startup/    # 会话启动自动跑 startup 并注入上下文
 ├── assets/
 │   └── panel.html          # 可视化面板前端（单文件，无依赖）

@@ -251,6 +251,28 @@ python <插件目录>/engine/scripts/panel_server.py --no-browser
 **Q：情绪曲线和实际感觉对不上？**
 "此刻心情"是按强度 × 半衰期（默认 6h）叠加出来的，峰值过了自然回落；要看每天的真实最高点用 `emotion arc`（峰终口径）。方向反了，多半是 `emotion feel` 的情绪名选错了——`emotion list` 看全表。判错还能 `emotion adjust <序号>` 微调，不用整条删。
 
+**Q：DSH 左侧栏的「灵枢」显示「面板未在运行」？**
+
+先点侧栏里那个 **「在新窗口打开面板」**：能打开说明服务正常、只是 iframe 嵌入问题；
+打不开说明面板进程没起。起不来的原因看 `~/.dsh/lingshu-panel-diag.json`
+（`panel-no-python` / `panel-no-script` / `panel-start-failed` 三类），
+面板在跑时可访问 `curl http://127.0.0.1:8765/api/diag` 自检。
+**完整排查见 [docs/sidebar.md](sidebar.md)。**
+
+**Q：侧栏点开是白屏（面板服务明明在跑）？**
+
+iframe 要连过三道关卡，少一条就白屏：① `frame-ancestors` 必须含 **`dsh-app:`**
+（DSH 桌面端父页面是 Electron 自定义协议，不是 http 源）；
+② 本机 Origin 放行 + 回显 `Access-Control-Allow-Origin` + `do_OPTIONS` 204；
+③ 探测走 `new Image()` 加载 `/icon.png`（跨源 `fetch` 在 DSH 桌面端会被页面层拦）。
+详见 [docs/sidebar.md](sidebar.md)。
+
+**Q：改了 `node_modules/lingshu-skill` 里的代码，重启就没了？**
+
+pnpm 会按 lockfile 覆盖。**别改 node_modules**——把 profile 的 `package.json` 写成
+`"lingshu-skill": "link:<开发副本绝对路径>"`，`pnpm install` 后建软链，
+改动即时生效且永不被冲掉。见 [docs/sidebar.md](sidebar.md) 第五节。
+
 **Q：哪些场景别用灵枢？**
 纯一次性聊天、只想要临时算力不需要记忆、宿主不支持执行脚本、用户明确只想要"记一句话"但不想建库——这些场合灵枢是负担，直接不用。
 

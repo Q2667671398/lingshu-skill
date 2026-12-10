@@ -1,7 +1,7 @@
 ---
 name: lingshu
 title: 灵枢
-version: 6.31.1
+version: 6.31.2
 description: 类脑持久记忆/人格/成长。跨会话记住事情、长出人格、上下文将满时做梦整理。用户提记忆/记住/上次/人格/设定/性格/知识�?笔记/日志/成长/自我进化/工作记忆，或新会话需恢复关系上下文时用。纯本地零依赖�?
 ---
 
@@ -363,6 +363,28 @@ python scripts/bench.py [--quick]                              # 性能基准(�
 | 看长到哪�?| `stage`(�?幼体/少年/成年/传奇+下一步差什�? |
 | 取记忆正�?| `memory show <短id>`(注入�?8 位短号直接用) |
 | 更新本体 | 面板「检查更新」或 `auto-update --source npm`(`update_source` 默认 auto=npm 优先) |
+
+## DSH 侧栏面板（v6.31.x）
+
+DSH 左侧栏有个「灵枢」入口（脑图标），点开直接是面板，不用再单独开浏览器。
+
+| 事 | 做法 |
+|---|---|
+| 入口从哪来 | 包根 `client.js` 声明 `dsh.client.platform=web`；注册 `sidebar.panellist`（**组件即图标本体**）+ `main`（key 与入口 id 一致） |
+| 面板怎么起 | cron 插件挂载时 `ensurePanelService()` 后台 spawn `panel_server.py --no-browser`；DSH 退出跟着退 |
+| 为啥不会中途死掉 | 看门狗每 30s ping 探活：死了自动重拉；ping 本身即心跳，`panel_idle_minutes` 自退不再误杀托管面板 |
+| 探测为什么用图片 | 侧栏探测走 `new Image()` 加载 `/icon.png`——`fetch` 跨源在 DSH 桌面端会被页面层拦；跨源图片不受 CORS 限制 |
+| 起不来怎么办 | ①面板写 `~/.dsh/lingshu-panel-diag.json`（三类失败：无 python / 包缺脚本 / 启动失败）②`/api/diag` 返回 Python 版本、数据目录可写性 ③侧栏离线页给「在新窗口打开/复制命令/重新检测」三出口 |
+| 装到别的机器 | `npm i lingshu-skill` 即含全部修复；需机器有 Python 3（灵枢本就需要） |
+
+**排障铁律**：改 `node_modules` 里的灵枢**一定会被 pnpm 覆盖**（profile lockfile 锁版本）。
+本地开发请把 profile 的 `package.json` 写成
+`"lingshu-skill": "link:<开发副本绝对路径>"`，`pnpm install` 后建软链，改动即时生效且永不被冲掉。
+
+**iframe 三条必过关卡**（少一条就白屏）：
+① `frame-ancestors` 必须含 **`dsh-app:`**（DSH 桌面端父页面是 Electron 自定义协议，不是 http 源）；
+② 本机 Origin 放行（GUI 端口每次重启都变）+ 回显 `Access-Control-Allow-Origin` + `do_OPTIONS` 204；
+③ 面板端口未被占，且 `/icon.png` 可访问。
 
 ## 防重复退化（写长内容前先读）
 
