@@ -282,6 +282,7 @@
     .hero .name{font-size:21px}
     .mood-big{font-size:32px}
   }
+
   /* v6.31.0 — 嵌入 DSH 侧栏（窄列）紧凑模式。
      面板原本按整页设计，嵌进侧栏后左右留白和品牌文字吃掉大量宽度，
      顶栏也偏高。这里只做"收窄不缩字"：品牌只留图标、边距收紧、
@@ -680,21 +681,14 @@
       <div class="card hidden" id="kg-tidy" style="margin-bottom:14px">
         <h2>待整理的知识</h2>
         <div id="kg-tidy-info" class="sub"></div>
-        <!-- v6.28.3：原来是让用户手写 apply.json（{"merge":[...],"update":[...]}），
-             正常人根本写不出来。现在拆成三块可视化操作，JSON 由前端自己拼。
-             原始 JSON 折叠成「高级模式」，留给要精细控制的人。 -->
-        <div id="kg-tidy-visual" style="margin-top:12px"></div>
-        <div class="row" style="margin-top:12px">
-          <span class="sub" id="kg-plan-summary">还没有要应用的整理动作。</span>
+        <div class="field" style="margin-top:10px">
+          <label>填写 apply.json（合并 / 更新 / 新建 / 删除）</label>
+          <textarea id="kg-apply" rows="12" spellcheck="false"></textarea>
+        </div>
+        <div class="row">
+          <span class="sub">合并后旧条目会删除，正文、要点与标签取并集。</span>
           <button type="button" class="btn" id="kg-btn-apply">应用整理</button>
         </div>
-        <details style="margin-top:12px">
-          <summary class="sub" style="cursor:pointer">高级模式：直接编辑 apply.json</summary>
-          <div class="field" style="margin-top:8px">
-            <label>改完记得点上面的「应用整理」（这里的内容会被可视化操作覆盖）</label>
-            <textarea id="kg-apply" rows="12" spellcheck="false"></textarea>
-          </div>
-        </details>
       </div>
       <div id="kg-list"></div>
     </section>
@@ -3732,83 +3726,14 @@ function renderKnowledge(rows){
   if (tidy && !tidy.applied_at) {
     $("kg-tidy").classList.remove("hidden");
     $("kg-tidy-info").textContent = `任务 ${tidy.task_id} · 相似簇 ${(tidy.clusters || []).length} · 无标签 ${(tidy.untagged || []).length} · 无主题 ${(tidy.no_topic || []).length}`;
-    renderKgTidy(tidy);
+    if (!$("kg-apply").value.trim()) {
+      $("kg-apply").value = JSON.stringify({
+        task_id: tidy.task_id, merge: [], update: [], create: [], delete: [], note: ""
+      }, null, 2);
+    }
   } else {
     $("kg-tidy").classList.add("hidden");
   }
-}
-
-// v6.28.3：知识整理的可视化操作。
-// 以前这里只给一个 textarea 让用户手写 apply.json（{"merge":[{"ids":[...]}]...}）——
-// 普通人根本写不出来，等于这个功能对用户不可用。现在按后端 apply_schema 拆成：
-//   ① 相似簇 → 一键「合并成一条」
-//   ② 无标签/无主题/过短 → 勾选 + 填一个值，批量补
-// 每做一个动作就 push 进 KG_PLAN，并同步写回 textarea（高级模式仍可手改）。
-let KG_PLAN = null;
-
-function kgSyncJSON(){
-  if (!KG_PLAN) return;
-  // 只把可视化产生的动作写进 textarea；用户手改过就不覆盖
-  const ta = $("kg-apply");
-  if (ta && !ta.dataset.touched) {
-    ta.value = JSON.stringify(KG_PLAN, null, 2);
-  }
-  const n = (KG_PLAN.merge || []).length + (KG_PLAN.update || []).length;
-  const s = $("kg-plan-summary");
-  if (s) s.textContent = n ? `已排好 ${n} 个整理动作，点右边「应用整理」生效。`
-                           : "还没有要应用的整理动作。";
-}
-
-function renderKgTidy(tidy){
-  const box = $("kg-tidy-visual");
-  if (!box) return;
-  KG_PLAN = { task_id: tidy.task_id, merge: [], update: [], create: [], delete: [], note: "" };
-  const parts = [];
-
-  const clusters = tidy.clusters || [];
-  if (clusters.length) {
-    parts.push(`<div class="sub" style="margin:10px 0 6px">① 这些条目在讲同一件事，可以合并成一条</div>`);
-    clusters.forEach((c, ci) => {
-      const items = (c.texts || []).map(t =>
-        `<div style="padding:4px 0;border-top:1px solid var(--line)">
-           <b>${esc(t.title || "(无标题)")}</b>
-           <div class="sub" style="margin-top:2px">${esc((t.body || "").slice(0, 120))}${(t.body || "").length > 120 ? "…" : ""}</div>
-           ${(t.tags || []).length ? `<div class="sub">标签：${esc(t.tags.join("、"))}</div>` : ""}
-         </div>`).join("");
-      parts.push(`
-        <div class="card" style="margin-bottom:8px;padding:10px">
-          <div class="sub">相似簇 ${ci + 1} · ${(c.ids || []).length} 条</div>
-          ${items}
-          <div class="row" style="margin-top:8px">
-            <button type="button" class="btn" data-kg-merge="${ci}">合并成一条</button>
-            <span class="sub">合并后保留第一条的正文，其余正文/要点/标签取并集</span>
-          </div>
-        </div>`);
-    });
-  }
-
-  const bulk = [
-    ["untagged", "② 没有标签的条目", "要补的标签（逗号分隔）", "tags"],
-    ["no_topic", "③ 没有主题的条目", "要设的主题", "topic"],
-  ];
-  bulk.forEach(([key, label, ph, field]) => {
-    const rows = tidy[key] || [];
-    if (!rows.length) return;
-    parts.push(`<div class="sub" style="margin:12px 0 6px">${label}（${rows.length} 条）</div>`);
-    parts.push(rows.map(r =>
-      `<label class="sub" style="display:flex;gap:6px;align-items:center;padding:2px 0">
-         <input type="checkbox" data-kg-bulk="${key}" value="${esc(r.id)}">
-         <span>${esc(r.title || "(无标题)")}</span>
-       </label>`).join(""));
-    parts.push(`<div class="row" style="margin-top:6px">
-        <input class="search" data-kg-bulkval="${key}" placeholder="${ph}">
-        <button type="button" class="ghost" data-kg-bulkapply="${key}|${field}">批量补上</button>
-      </div>`);
-  });
-
-  if (!parts.length) parts.push(`<div class="sub">这条知识库挺整齐，没什么要整理的。</div>`);
-  box.innerHTML = parts.join("");
-  kgSyncJSON();
 }
 
 function renderNotes(rows){
@@ -4648,26 +4573,7 @@ function switchTab(tab){
   // 诊断页有两张随时间变化的卡：体检结果 + 数据目录位置，进页面时一起刷（以前只刷体检，
   // 数据目录卡靠一段 class 判断写错的 MutationObserver，永远停在「加载中…」）
   if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey(); loadIcon(); }
-  // v6.28.4：切到人格页时**立刻**用缓存数据补一次渲染。
-  // 以前 renderPersonaEditor 只在 renderOverview 里调（L2862），而 renderOverview
-  // 只在首次加载和 30 秒轮询时跑。于是「切到人格页」什么都不渲染，看到的是上一次
-  // 概览留下的空表单，要等下一轮轮询（2~3 秒甚至更久）或切回概览再切过来才有内容。
-  // 现在优先用 S.ov.persona 同步渲染（零网络延迟）；S.ov 还没到时给加载提示并触发刷新。
-  if (tab === "persona") {
-    const _p = (S.ov && S.ov.persona) || null;
-    if (_p) {
-      try { renderPersonaEditor(_p); } catch (e) { console.error("人格页即时渲染:", e); }
-    } else {
-      ["pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes",
-       "pf-cur", "pf-reason"].forEach(id => {
-        const el = $(id);
-        if (el && !el.value) el.placeholder = "加载中…";
-      });
-      try { loadWS(); } catch (e) { /* 触发一次拉取，回来后 renderOverview 会填上 */ }
-    }
-    loadSnapshots();
-    loadPersonaSuggest();
-  }
+  if (tab === "persona") { loadSnapshots(); loadPersonaSuggest(); }  // 切到人格页时顺手刷快照列表与画像归纳建议
   // 概览/心情/梦 三页的数据都在 overview 里（心情与六欲是按时间衰减的活数值）。
   // 以前只靠 30 秒轮询 + document.hidden 跳过，切过去可能看到最多 30 秒前的旧值。
   if (["overview", "emotion", "dream"].includes(tab)) refreshOverviewOnce();
@@ -6380,65 +6286,15 @@ $("kg-btn-tidy").addEventListener("click", async () => {
 });
 $("kg-btn-apply").addEventListener("click", async () => {
   let parsed;
-  const raw = $("kg-apply").value.trim();
-  try { parsed = raw ? JSON.parse(raw) : (KG_PLAN || {}); }
+  try { parsed = JSON.parse($("kg-apply").value); }
   catch (e) { toast("JSON 格式不对：" + e.message, true); return; }
-  if (!parsed || !parsed.task_id) { toast("还没有整理动作，先在上面选一下", true); return; }
   try {
     const r = await post("/api/knowledge", {action: "tidy/apply", result: parsed});
     const a = r.applied;
     toast(`整理完成：合并 ${a.merged} 组，更新 ${a.updated}，新建 ${a.created}，删除 ${a.deleted}`);
     $("kg-apply").value = "";
-    $("kg-apply").dataset.touched = "";
-    KG_PLAN = null;
     await loadWS();
   } catch (e) { console.error("应用知识整理:", e); toast(e.message, true); }
-});
-// v6.28.3：可视化操作的事件委托（相似簇合并 / 批量补标签主题）
-$("kg-tidy-visual").addEventListener("click", (ev) => {
-  const t = ev.target.closest("button");
-  if (!t || !KG_PLAN) return;
-  const ci = t.dataset.kgMerge;
-  if (ci !== undefined) {
-    const c = (S.ws.tidy.clusters || [])[+ci];
-    if (!c) return;
-    const first = (c.texts || [])[0] || {};
-    // 合并：保留第一条作 base，其余由后端取并集
-    KG_PLAN.merge.push({
-      ids: c.ids || [], title: first.title || "",
-      topic: first.topic || "", body: first.body || "",
-      points: first.points || [], tags: first.tags || [], entities: []
-    });
-    t.disabled = true;
-    t.textContent = "已排入合并";
-    kgSyncJSON();
-    toast(`已排入合并：${(c.ids || []).length} 条 → 1 条`);
-    return;
-  }
-  const spec = t.dataset.kgBulkapply;
-  if (spec) {
-    const [key, field] = spec.split("|");
-    const input = document.querySelector(`[data-kg-bulkval="${key}"]`);
-    const val = (input && input.value || "").trim();
-    if (!val) { toast("先填要补的内容", true); return; }
-    const picked = [...document.querySelectorAll(`[data-kg-bulk="${key}"]:checked`)].map(x => x.value);
-    if (!picked.length) { toast("先勾选要处理的条目", true); return; }
-    const value = field === "tags" ? val.split(/[,，]/).map(s => s.trim()).filter(Boolean) : val;
-    picked.forEach(id => {
-      const op = { id };
-      op[field] = value;
-      KG_PLAN.update.push(op);
-    });
-    t.disabled = true;
-    t.textContent = `已排入 ${picked.length} 条`;
-    kgSyncJSON();
-    toast(`已排入更新：${picked.length} 条`);
-    return;
-  }
-});
-// 用户手改 textarea 后，不再被可视化操作覆盖
-$("kg-apply").addEventListener("input", () => {
-  $("kg-apply").dataset.touched = "1";
 });
 $("kg-btn-search").addEventListener("click", async () => {
   const q = $("kg-search").value.trim();
@@ -7957,17 +7813,6 @@ setTimeout(() => checkUpdate(true), 1200);
     if (!box || !Array.isArray(rows)) return false;
     opts = opts || {};
     var chunk = opts.chunk || CHUNK;
-    // v6.28.3 修：旧 observer 必须整体作废，不能复用。
-    // 原实现把 observer 缓存在 box._lsObserver 上、只在首次创建，
-    // 于是它的回调闭包**永久绑定第一次 render 的 more/sentinel**。
-    // 第二次 render 时 box.innerHTML="" 清掉了旧 sentinel，而 observer 回调
-    // 仍然调旧的 more() 去 insertBefore 那个已脱离 DOM 的节点 →
-    //   NotFoundError: Failed to execute 'insertBefore' on 'Node'
-    // 这是"切页签再切回来 / 刷新列表"时控制台必现的报错。
-    if (box._lsObserver) {
-      box._lsObserver.disconnect();
-      box._lsObserver = null;
-    }
     box.innerHTML = "";
     var i = 0, sentinel = document.createElement("div");
     sentinel.className = "ls-more";
@@ -7975,9 +7820,6 @@ setTimeout(() => checkUpdate(true), 1200);
     box.appendChild(sentinel);
 
     function more() {
-      // 双重保险：异步回调可能晚于下一次重建到达，届时 sentinel 已不在这个 box 里。
-      // 不守卫的话 insertBefore 依然会抛，observer 回调里的异常没人接。
-      if (!sentinel.parentNode || sentinel.parentNode !== box) return;
       if (i >= rows.length) { sentinel.textContent = ""; return; }
       var frag = document.createDocumentFragment();
       var end = Math.min(i + chunk, rows.length);
@@ -7990,10 +7832,12 @@ setTimeout(() => checkUpdate(true), 1200);
       sentinel.textContent = i < rows.length ? "继续滚动加载…（" + i + "/" + rows.length + "）" : "";
     }
 
-    // 每轮新建 observer：回调闭包天然绑定本轮的 more/sentinel，不会串代。
-    box._lsObserver = new IntersectionObserver(function (es) {
-      if (es[0] && es[0].isIntersecting) more();
-    }, { rootMargin: "600px" });
+    if (!box._lsObserver) {
+      box._lsObserver = new IntersectionObserver(function (es) {
+        if (es[0] && es[0].isIntersecting) more();
+      }, { rootMargin: "600px" });
+    }
+    box._lsObserver.disconnect();
     box._lsObserver.observe(sentinel);
     more();
     return true;
