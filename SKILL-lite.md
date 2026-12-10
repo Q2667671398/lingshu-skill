@@ -1,7 +1,7 @@
 ---
 name: lingshu-lite
 title: 灵枢-lite
-version: 6.31.1
+version: 6.31.2
 description: 灵枢记忆系统的精简版说明书，给 3B 以下本地小模型或第一次用的人。只保留最有用的核心：分层记忆（含冷热自动归档）、模糊回忆、工作记忆、人格初识；砍掉高风险自动能力（自动做梦合并、自动情绪评估、自动提炼知识库）——小模型做这些容易把幻觉固化落盘。当用户提到"记住这个""你还记得吗""你记得什么""上下文快满了"且宿主是小模型时使用。
 ---
 
@@ -54,6 +54,12 @@ python scripts/brain.py trash "<路径>" --why "为什么待删"
 ## 记不住规则？那就更少
 
 还嫌多，就用同目录 [SKILL-tiny.md](SKILL-tiny.md)，只有 `remember / recall / startup` 三件套。
+
+## 面板
+
+浏览器面板 `brain.py serve`（默认 127.0.0.1:8765）；装了 DSH 的话左侧栏有「灵枢」入口，
+DSH 启动会后台自动拉起面板、退出跟着退，不用手动开。起不来先看
+`~/.dsh/lingshu-panel-diag.json`，或用 `/api/diag` 自检。
 
 ## 数据与文件
 

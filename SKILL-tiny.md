@@ -1,7 +1,7 @@
 ---
 name: lingshu-tiny
 title: 灵枢-tiny
-version: 6.31.1
+version: 6.31.2
 description: 灵枢记忆系统的最小试用版说明书。只剩三件事：startup 带回上次的记忆、remember 记下值得记的、recall 想不起来时捞回来。给第一次接触灵枢的人或最小模型：先跑通这三条拿到真实收益，再决定要不要升级完整版。当用户提到"记住这个""你还记得吗"且你不想背整套机制时使用。
 ---
 
@@ -37,6 +37,10 @@ python scripts/brain.py recall "<关键词或一句话>"
 
 - 目录默认 `~/.brain-memory/`，只读降级时 `startup` / `recall` 仍可用。
 - 这版是"感受一下",想要跨会话的人格、情绪、知识库，升级完整版再看。
+
+## 面板
+
+`brain.py serve` 开浏览器面板；装了 DSH 左侧栏有「灵枢」入口，DSH 启动会自动拉起。
 
 ## 交流
 
