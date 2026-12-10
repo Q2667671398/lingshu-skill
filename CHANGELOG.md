@@ -1,6 +1,44 @@
 # 更新日志
 
 
+## v6.31.0（2026-12-10）
+
+### DSH 侧栏「灵枢」整条链路打通 + 面板窄列紧凑化
+
+这一版把"DSH 左侧栏里点灵枢、看到面板"从**从来没能跑通**修到可用。
+调试过程中暴露的是**六层独立故障叠加**，任何一层不通都是"侧栏没反应"：
+
+1. **pnpm 覆盖补丁（根因中的根因）**：profile 的 lockfile 锁 `lingshu-skill@6.7.1`，
+   每次依赖一致性检查/`pnpm install` 都把 node_modules 还原成 6.7.1，
+   冲掉本地全部修复（6.7.1 连 `client.js`、`cordis-plugin/panel-host.js` 都没有）。
+   → profile 改为 `"lingshu-skill": "link:E:/…/灵枢-skill"`（照 `dsh-danger-guard` 先例），
+   开发副本改动立即生效且永不被覆盖。
+2. **panel-host 路径越级**：`join(here,'..','..','scripts')` 越过包根，解析到
+   `node_modules/scripts/panel_server.py`（不存在）→ 托管恒 `unavailable`。
+3. **ESM 里的 require**：`findPython()` 用 `require('node:child_process')`，
+   在纯 ESM 宿主里必抛 ReferenceError 被吞 → python 探测全灭。改顶部 import。
+4. **Origin 白名单 403 + 零 CORS**：侧栏 fetch 带 `Origin: http://127.0.0.1:<GUI端口>`，
+   旧代码只认面板自己的 8765 → 403；且无 CORS 头，跨源读不到响应。
+   放行 loopback 任意端口 Origin（Host 校验不变，DNS rebinding 照拒）+ 回显 ACAO + `do_OPTIONS`。
+5. **CSP frame-ancestors**：面板 HTML 只允许 `'self'`；后续又发现**父页面是
+   `dsh-app://app`**（Electron 自定义协议），不是 http 源——必须显式放行 `dsh-app:`。
+6. **探测方式**：GUI 页面对跨源 fetch 有额外限制，改为 **img 探针**（`new Image()`
+   加载 `/icon.png`，跨源图片不受 CORS/connect-src 约束），onload=在线/onerror=离线。
+
+顺带：
+- **侧栏图标**：`sidebar.panellist` 注册的组件**就是图标本体**（宿主 `PanelIcon` 工厂
+  `renderSlot(…, {size, active}, {only: id})` 渲染它）。旧代码写 `() => null`，
+  所以只有文字没图标；另注册的 `sidebar.panel.icon` 是宿主自有 factory，第三方注册无效。
+- **面板托管看门狗**：DSH 存续期间每 30s ping 探活，面板死了自动重拉；
+  ping 本身即心跳，`panel_idle_minutes` 自退不再误杀托管面板；起不来按 10 分钟退避。
+- **窄列紧凑样式**：面板原按整页设计，嵌入侧栏后品牌两行文字+版本徽章+大留白
+  吃掉宽度、顶栏偏高。≤980px 只留 24px 图标、隐藏品牌文字与版本号、
+  `aside` 9px / `main` 14px（≤640px 再收到 10px）、导航按钮收窄、
+  长串 `overflow-wrap:anywhere` 防横向溢出。**不缩字号**。
+- 另修 `growth_skills._ucf()` 无限递归（`if _ucf() is None` 自调用）——
+  面板"启动时更新检测失败"的根因。
+
+---
 ## v6.30.7（2026-12-10 01:40）
 
 ### 侧栏探测改 img 探针——绕开 GUI 页面对跨源 fetch 的所有限制（第五处）
@@ -20,7 +58,8 @@ ew Image()\ 加载 \/icon.png\（跨源图片不受 CORS/connect-src 约束）�
 
 ### 侧栏图标缺失真凶：panellist 的组件写成 () => null（对照 asar 源码确认）
 
-- 解包 app.asar 对照 \dsh-client-ui-sidebar/PanelIcon.tsx\：宿主用 \enderSlot('sidebar.panellist', {size, active}, {only: id})\ 渲染**panellist 注册时的组件**——它就是图标本体（ PluginsPanelIcon 即此模式）。灵枢旧写法注册 \() => null\，另注册的 \sidebar.panel.icon\ 是宿主自有 factory，第三方注册无效 → 侧栏只剩文字没图标（实测）。
+- 解包 app.asar 对照 \dsh-client-ui-sidebar/PanelIcon.tsx\：宿主用 \
+enderSlot('sidebar.panellist', {size, active}, {only: id})\ 渲染**panellist 注册时的组件**——它就是图标本体（ PluginsPanelIcon 即此模式）。灵枢旧写法注册 \() => null\，另注册的 \sidebar.panel.icon\ 是宿主自有 factory，第三方注册无效 → 侧栏只剩文字没图标（实测）。
 - 修复：panellist 组件直接给 BrainIcon，删掉无效的 sidebar.panel.icon 注册。
 - 另确认：client bundle 走 \/plugins??…&rev=\ combo 长缓存，改 client.js 后需刷新页面/重启 DSH 才拿到新 bundle。
 
