@@ -1,0 +1,130 @@
+// 灵枢 · 面板服务托管（Node 侧，供 cordis 插件调用）
+//
+// 用户需求（2026-12-09）：DSH 启动（灵枢插件挂载）→ 面板服务后台自动起来；
+// DSH 退出 → 面板跟着退。桌面快捷方式的老路（panel_launcher 自己拉服务+开浏览器）不变。
+//
+// 设计：
+//   · spawn 面板服务（python scripts/panel_server.py 直接跑，绕过 launcher 的浏览器弹窗），
+//     detached=false → 挂在 DSH 进程下；显式监听宿主 exit/签名 时 kill。
+//   · 单实例：起之前先 GET /api/ping，已经是灵枢就跳过（桌面快捷方式先起过也不冲突）。
+//   · 环境变量 LINGSHU_PANEL_MANAGED=1 标记"宿主托管"，面板侧可据此区分来源
+//     （桌面 launcher 起的不带这个标记，行为不变）。
+//   · v6.29.3 看门狗：DSH 存续期间低频 ping——面板中途死掉（空闲自退/被误杀）自动重拉，
+//     免重启 DSH；ping 本身就是面板心跳，panel_idle_minutes 自退不再误杀托管面板。
+//     起不来（无 python）时按 10 分钟退避，不空转。借鉴 VS Code sidecar 的"宿主在、进程在"。
+//   · 任何异常 fail-open：面板起不来绝不能拖垮插件/宿主——所有路径 try/catch。
+//   · panel_idle_minutes 继续生效：宿主被强杀时 kill 不到的残留进程，靠这个自然退场。
+//
+// 零外部依赖：node:child_process + node:http。
+
+import { spawn } from 'node:child_process'
+import http from 'node:http'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const PANEL_PORT_DEFAULT = 8765
+const PING_TIMEOUT_MS = 1500
+
+let managedChild = null
+let watchdogTimer = null
+let lastUnavailableAt = 0   // 起不来（无 python 等）时的退避：10 分钟内不再空转重试
+
+/** 探测面板是否已在跑（/api/ping 免鉴权，只回 app/port/pid）。 */
+export function pingPanel(port = PANEL_PORT_DEFAULT, timeoutMs = PING_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (ok) => { if (!settled) { settled = true; try { req.destroy() } catch {} ; resolve(ok) } }
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/ping', timeout: timeoutMs }, (res) => {
+      let body = ''
+      res.on('data', (c) => { body += c; if (body.length > 512) req.destroy() })
+      res.on('end', () => {
+        try { done(Boolean(JSON.parse(body).app)) } catch { done(false) }
+      })
+      res.on('error', () => done(false))
+    })
+    req.on('timeout', () => done(false))
+    req.on('error', () => done(false))
+  })
+}
+
+/** 从 skill 目录里找 python 可执行文件（与插件既有 findPythonExe 同策略，独立实现防循环依赖）。 */
+function findPython(cfgPython) {
+  if (cfgPython && existsSync(cfgPython)) return cfgPython
+  for (const cand of ['python.exe', 'python3.exe', 'python']) {
+    try {
+      // spawnSync 只为探测存在性：PATH 上第一个能跑的就是它
+      const { spawnSync } = require('node:child_process')
+      const r = spawnSync(cand, ['--version'], { timeout: 3000, stdio: 'ignore' })
+      if (r.status === 0) return cand
+    } catch { /* 下一个候选 */ }
+  }
+  return null
+}
+
+/**
+ * 宿主启动时调：面板已在跑 → 不动；没在跑 → 后台拉起并记句柄。
+ * 返回 'attached'（已在跑）/ 'started'（拉起）/ 'unavailable'（没 python）。
+ * 绝不抛异常。
+ */
+export async function ensurePanelService(cfg = {}) {
+  try {
+    const port = Number(cfg.panelPort) || PANEL_PORT_DEFAULT
+    if (await pingPanel(port)) return 'attached'
+    const python = findPython(cfg.python)
+    if (!python) return 'unavailable'
+    const server = join(here, '..', '..', 'scripts', 'panel_server.py')
+    if (!existsSync(server)) return 'unavailable'
+    managedChild = spawn(python, [server, '--no-browser'], {
+      cwd: join(here, '..', '..'),
+      env: { ...process.env, LINGSHU_PANEL_MANAGED: '1' },
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    managedChild.on('error', () => { managedChild = null }) // 起失败不拖宿主
+    // 就绪探测：最多等 6s（冷启动 import 链约 1-2s）
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setTimeout(r, 500))
+      if (await pingPanel(port)) return 'started'
+      if (!managedChild || managedChild.exitCode !== null) return 'unavailable'
+    }
+    return 'started' // 起了但慢：交给看门狗/侧栏探活兜底
+  } catch { return 'unavailable' }
+}
+
+/**
+ * 启动看门狗（v6.29.3，幂等）：intervalMs<=0 关闭。unref 不阻止宿主退出；
+ * stopPanelService 里一并清掉。任何异常 fail-open。
+ */
+export function startPanelWatchdog(cfg = {}) {
+  try {
+    if (watchdogTimer) return
+    const intervalMs = Number(cfg.panelWatchdogMs === undefined ? 30000 : cfg.panelWatchdogMs)
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0) return
+    watchdogTimer = setInterval(async () => {
+      try {
+        if (lastUnavailableAt && Date.now() - lastUnavailableAt < 600000) return // 退避中
+        if (!(await pingPanel(Number(cfg.panelPort) || PANEL_PORT_DEFAULT))) {
+          const r = await ensurePanelService(cfg)
+          if (r === 'unavailable') lastUnavailableAt = Date.now()
+          else lastUnavailableAt = 0
+        }
+      } catch { /* 看门狗一轮失败不影响下一轮 */ }
+    }, intervalMs)
+    if (watchdogTimer.unref) watchdogTimer.unref()
+  } catch { /* fail-open */ }
+}
+
+/** 宿主退出时调：只杀自己拉起的那个子进程（桌面 launcher 起的不归我们管），并停看门狗。 */
+export function stopPanelService() {
+  try {
+    if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null }
+  } catch { /* 退出路径不抛 */ }
+  try {
+    if (managedChild && managedChild.exitCode === null) {
+      managedChild.kill()
+    }
+  } catch { /* 退出路径不抛 */ }
+  managedChild = null
+}
