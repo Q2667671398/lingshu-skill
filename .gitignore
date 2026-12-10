@@ -114,3 +114,7 @@ dist/
 #  测试/tests/      单元测试
 #  测试/tmp脚本/     一次性调试脚本
 /测试/
+
+# temp artifacts (v6.31.6)
+CON
+help_all.txt
