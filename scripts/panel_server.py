@@ -676,8 +676,16 @@ class Handler(BaseHTTPRequestHandler):
             # http://127.0.0.1:<GUI端口> 嵌面板，'self' 只认 8765 自己 → 侧栏里
             # iframe 被 CSP 整个拒绝 → 图标在、点进去空白（实测坐实）。
             # 安全边界：恶意网站不是本机 http 源，host 校验 + 本机源白名单照样挡。
-            _co = self._cors_origin()
-            _fa = "'self' http://127.0.0.1:* http://localhost:*" if _co else "'self'"
+            # v6.30.8 真因：**iframe 导航请求不带 Origin 头**——之前按 Origin
+            # 决定 frame-ancestors，iframe 永远拿到 'self' → 被 CSP 拒 → 白屏。
+            # 现在**无条件**放行本机 http 源（端口每次重启都变，必须用通配）。
+            # 风险控制：面板 API 仍需 token；点击劫持面限于本机回环页面。
+            # v6.30.9 真因（用户控制台实证）：DSH 桌面端父页面是
+            # **dsh-app://app**（Electron 自定义协议），不是 http://127.0.0.1:*！
+            # 所以 frame-ancestors 必须放行 `dsh-app:` 这个 scheme，
+            # 否则 iframe 永远被拒 → 白屏。
+            _fa = ("'self' dsh-app: http://127.0.0.1:* http://localhost:* "
+                   "http://[::1]:*")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'unsafe-inline'; "
                              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "

@@ -282,6 +282,32 @@
     .hero .name{font-size:21px}
     .mood-big{font-size:32px}
   }
+  /* v6.31.0 — 嵌入 DSH 侧栏（窄列）紧凑模式。
+     面板原本按整页设计，嵌进侧栏后左右留白和品牌文字吃掉大量宽度，
+     顶栏也偏高。这里只做"收窄不缩字"：品牌只留图标、边距收紧、
+     头部与卡片更贴近，避免窄列下显得松散/偏。 */
+  @media(max-width:980px){
+    aside{padding:9px 10px;gap:8px}
+    .brand{padding:0;gap:0}
+    .brand .orb{width:24px;height:24px}
+    .brand>div,.brand .ver{display:none}
+    nav button{padding:7px 9px}
+    main{padding:14px 14px 44px}
+    header{margin-bottom:16px;gap:10px}
+    .hero{padding:16px 18px}
+    .metrics{gap:14px}
+  }
+  @media(max-width:640px){
+    main{padding:10px 10px 36px}
+    .hero{padding:14px}
+    .kgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  /* 窄列防横向溢出：长串（路径/哈希/URL）一律可断行 */
+  @media(max-width:980px){
+    main{overflow-x:hidden}
+    .mem,.card,.kcell,.statline{min-width:0}
+    .mem .txt,.card{overflow-wrap:anywhere}
+  }
 
     .kg-title{margin:2px 0 6px;font-size:15px;font-weight:600}
     .kgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
