@@ -6327,6 +6327,7 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
     return {
         "nodes": [{"id": m["id"], "gist": m.get("gist") or heuristic_gist(m.get("text", "")),
                    "kind": m.get("kind", ""), "layer": m.get("layer", "hippo"),
+                   "pinned": bool(m.get("pinned")),   # v6.31.6：图谱「★永久」筛选依赖此字段
                    "importance": _num(m.get("importance"), 0.5),
                    "emotion": m.get("emotion", ""),
                    "recency": round(retention(m), 2),
