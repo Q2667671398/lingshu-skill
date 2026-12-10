@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """DIARY-VOICE（v6.30.0）：日记去模板化。
 
-调研结论（2026-12-09，Q Diary / Lana Blakely memoir journaling / Storyworthy）：
-人写的日记不是"段落+要点列表"，而是——
-  ① 挑 1-2 个当天真正有分量的**时刻**写成小场景（有细节、有原话、有氛围），
-     不是罗列"关键节点包括：A；B；C"；
-  ② 事件后面立刻跟"我怎么想的"（反思层），事件只是引子；
-  ③ 诚实，包括不体面的部分（烦躁、白追、没做完），不是"一件一件都扎实落了地"；
-  ④ 其余的小事一句话带过，甚至不提；
-  ⑤ 没有固定小标题，段落随内容起伏。
+调研结论（两轮，2026-12-09/10）：
+第一轮 Q Diary / Lana Blakely memoir journaling / Storyworthy——
+  ① 挑 1-2 个当天真正有分量的**时刻**写成小场景；② 事件后跟反思层；
+  ③ 诚实包括不体面；④ 小事一句话带过；⑤ 无固定小标题。
+第二轮拆 dsh-fish-soul（"大肥鱼"）的日记 prompt 原文（lib/prompts.js diary 段），
+四条铁律直接吸收：
+  A. "像跟自己说话"——口语、有情绪温度，不汇报流水账；
+  B. "每次换着挑，别全用；没感觉就不硬写"——素材挑选有舍有得；
+  C. "不要任何关于「写日记」这件事本身的说明"——结尾不写"记到这儿/明天见"，
+     直接停在内容上（此前的固定结尾池整个废除，用户抓到"先这样，明天见"反复出现）；
+  D. "不要用「今天」开头的套话开头"——开场改日期行起笔（X月X日 周X）。
 
 机器凑不出感官细节，能做的是：给足真实素材（原话、峰值情绪、教训、白追），
 让叙述从素材里长出来，并**砍掉所有固定腔**（"绕不开的核心重心""不是白忙活"
@@ -22,19 +25,22 @@ from memory import heuristic_gist, display_text
 
 
 # 段落骨架候选（每天按素材随机取一种，避免连续几天同构）
-_OPENERS = [
-    "把今天摊开看，", "回头想想今天，", "今天过得不声不响，",
-    "今天的事不算多，", "记今天。",
-]
-_CLOSERS = [
-    "就记到这儿。", "先这样，明天见。", "今天写完了，心里踏实些。",
-    "合上今天，睡了。", "记完这一笔，今天就真的过去了。",
-]
-_NEUTRAL_CLOSERS = [
-    "没什么波澜的一天，也记一笔。", "平平的一天，写下来反倒有点印象了。",
-    "今天就先记到这儿。",
-]
+# v6.31.b：开场池废除（fish 规则：不要用套话开头）。开场由日期+星期生成，
+# 自然、每天不同，且与结尾的 "%H:%M 记" 呼应成"日记本"的真实感。
+import time as _t
+_WK = "一二三四五六日"
+def _date_line(ts=None):
+    lt = _t.localtime()
+    return "%d月%d日 周%s" % (lt.tm_mon, lt.tm_mday, _WK[lt.tm_wday])
+# v6.31.a：结尾池废除——固定池再大也会轮回来（用户抓到"先这样，明天见"反复出现）。
+# 人写日记的结尾是由当天内容自然收住的：写完最后一件事就停笔，
+# 顶多带一句时间/天气/状态，而不是每次都用同款告别语。
 
+
+_OPENERS_TAIL = [
+    "摊开看有些事值得记。", "有几件事留在脑子里。", "夜里的记性比白天好。",
+    "写下来的才算数。", "睡前把白天捋一捋。",
+]
 
 def _pick(seq, seed):
     """按日期做种子的伪随机——同一天重编结果稳定，不同天结构不同。"""
@@ -84,7 +90,10 @@ def _scene_from_events(mems: list) -> str:
         r"|\bTypeError\b|\bError\b|\bcommit\b|\bnpm\b|\bgit\b|浏览器控制台"
         r"|content-script|node_modules|provider|baseUrl|webhook|endpoint"
         r"|\bDOM\b|Exception|Traceback|\bThe node before|harness)", re.I)
-    _NOISE = re.compile(r"^(?:The node before|又重复了|怎么不会停止|[AB）)]\s|.{0,2}\s*[AB][（(])")  # 报错残句/选项残句
+    _NOISE = re.compile(
+        r"^(?:The node before|又重复了|怎么不会停止|[AB）)]\s|.{0,2}\s*[AB][（(]"
+        r"|a later semantic summary|Vision Router|trusted execution metadata"
+        r"|Failed to load resource|\[已收到图片|attachment id|sha256:)")  # 系统注入/报错/图片附件残句
     scored = []
     for m in mems:
         txt = str(m.get("text") or "").strip()
@@ -93,8 +102,10 @@ def _scene_from_events(mems: list) -> str:
         bare = re.sub(r"^(?:user|assistant|system|human|ai)\s*[：:]\s*", "", txt).strip()
         if _NOISE.match(bare):
             continue
-        if _ENG.search(bare):
-            continue          # 工程流水不配当"今天的场景"——无论长短（v6.30.1）
+        # v6.31.b：mistake（踩坑教训）是人的层面的内容——哪怕带技术词也保留，
+        # 它正是日记里"今天哪里翻了车"的诚实素材（fish 规则：诚实包括不体面）。
+        if str(m.get("kind")) != "mistake" and _ENG.search(bare):
+            continue
         # "user：" 开头的短句是用户的点题/追问，不是"事"——降权进零碎区
         imp = _num(m.get("importance"), 0.5)
         score = imp
@@ -166,9 +177,15 @@ def _one_liners(mems: list, exclude_texts: set) -> str:
         if _ENG.search(bare):
             continue
         g = heuristic_gist(bare, 26)
-        if g:
-            rest.append(g)
-    # 去重后最多 3 条，合成一句；与场景重复的不再出现；
+        if not g:
+            continue
+        # 系统注入/报错文本不是"生活零碎"（v6.31.b：与 _scene 的黑名单同口径）
+        if re.search(r"Vision Router|semantic summary|attachment id|sha256:|trusted execution", g, re.I):
+            continue
+        # 纯用户短句（"更新说明啥的 然后推送吧"）没有信息量，跳过
+        if len(bare) < 20 and re.match(r"^(更新|继续|推送|可以了|还是有问题|改一下|修一下|试试)", bare):
+            continue
+        rest.append(g)
     # 残句（"移""B 然后你看看…"）与水位提醒这类系统消息不过滤就成噪声——加系统噪声滤网
     seen, uniq = set(), []
     for g in rest:
@@ -198,9 +215,10 @@ def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
     每段都可能缺席——缺了就让它缺，不硬凑。
     """
     body = []
-    opener = _pick(_OPENERS, date_seed)
-    # 开场不报数（"沉淀了 N 件事"是报表腔）——直接进事
-    body.append((opener + ("有些事值得记。" if mems else "其实没什么事，也写两句。")).strip())
+    # v6.31.b：开场=日期行（像手写日记本的自然起笔），不再从套话池里挑
+    body.append(_date_line())
+    if mems:
+        body.append(_pick(_OPENERS_TAIL, date_seed))
 
     peak_txt = _scene_from_peak(arc.get("peak") or {})
     scene_txt = _scene_from_events(mems)
@@ -234,7 +252,15 @@ def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
     if aff_stage:
         body.append(f"和你之间，{aff_stage}——不新不旧，是处出来的。")
 
-    body.append(_pick(_CLOSERS if mems else _NEUTRAL_CLOSERS, date_seed + 1))
+    # v6.31.a：结尾不再用固定句式池——由当天素材自然收束。
+    # 有事可写：以"今日一笔 + 时间戳"收；无事：以安静的短句收。
+    if mems:
+        # v6.31.b（借鉴 dsh-fish-soul 日记 prompt）："不要任何关于写日记这件事本身的说明"
+        # ——所以结尾不写"记到这儿/明天见"这种给日记收尾的话，直接停在内容上。
+        import time as _t
+        body.append(_t.strftime("%H:%M 记"))
+    else:
+        body.append(_pick(_NEUTRAL_CLOSERS, date_seed + 1))
     if ra_line:
         body.append("　　（" + ra_line + "）")
     return "\n\n".join(p for p in body if p and p.strip())
