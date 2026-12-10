@@ -795,7 +795,12 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
                     # DIARY-EVOLVE（v5.97）：更新当天的日记。如果最新重编的篇幅更丰富（涵盖了全天后续发生的大事），
                     # 用最新重编的正文直接替换，而不是简单地在末尾重复追加一段开场白与结尾！
                     old_body = old.get("body", "")
-                    if len(body) >= len(old_body) or "关键节点包括" in body:
+                    # v6.32.1：新版日记（日期行起笔，如"12月10日 周四"）直接替换旧正文——
+                    # 旧版格式（"把今天摊开看"开场+"先这样，明天见"结尾）比新版长，
+                    # 按"谁长用谁"会永远走追加分支，一天叠出三段重复（实测）。
+                    import re as _re
+                    _new_fmt = bool(_re.match(r"^\d{1,2}月\d{1,2}日 周", body.strip()))
+                    if _new_fmt or len(body) >= len(old_body):
                         old["body"] = body.strip()
                     else:
                         old["body"] = (old_body + "\n\n" + body).strip()
@@ -813,7 +818,9 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
             if _same_day:
                 old = max(_same_day, key=lambda r: r.get("updated", 0) or r.get("created", 0))
                 old_body = old.get("body", "")
-                if len(body) >= len(old_body):
+                import re as _re2
+                _new_fmt2 = bool(_re2.match(r"^\d{1,2}月\d{1,2}日 周", body.strip()))
+                if _new_fmt2 or len(body) >= len(old_body):
                     old["body"] = body.strip()
                 else:
                     old["body"] = (old_body + "\n\n" + body).strip()
