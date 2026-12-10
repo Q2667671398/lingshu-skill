@@ -1,0 +1,71 @@
+{
+  "name": "lingshu-skill",
+  "version": "6.30.1",
+  "description": "Brain-inspired persistent memory, persona and growth system for AI coding agents. Local-only, zero-dependency Python. Requires Python 3.10+.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Q2667671398/lingshu-skill.git"
+  },
+  "homepage": "https://github.com/Q2667671398/lingshu-skill#readme",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "SKILL.md",
+    "SKILL-lite.md",
+    "SKILL-tiny.md",
+    "README.md",
+    "CHANGELOG.md",
+    "manifest.json",
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "start-panel.bat",
+    "assets/",
+    "docs/",
+    "cordis-plugin/",
+    "scripts/",
+    "!scripts/_*",
+    "!scripts/_scratch/**",
+    "!**/_tmp*",
+    "!**/_tmp*/**",
+    "!scripts/astrbot_plugin_lingshu/engine/scripts/_*"
+  ],
+  "scripts": {
+    "prepack": "python scripts/npm_prepack.py",
+    "postpublish": "python scripts/autotag.py"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^0.2.0-rc.1 || ^0.2.1-alpha.3 || ^0.2.1-rc.1 || ^0.2.1-rc.2 || ^0.2.1-rc.3"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "dsh",
+    "deepseek",
+    "coding-agent",
+    "plugin",
+    "memory",
+    "persona"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
+}
+
