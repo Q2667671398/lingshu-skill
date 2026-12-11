@@ -1,25 +1,25 @@
 {
-  "version": "6.32.9",
+  "version": "6.32.10",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "4bd2f5838797a07f9aa5faa79e81cd53d4b3bf373da90dcfebb017489293fe04",
-      "size": 594632
+      "sha256": "e0d6cebdaac78eff6aeecc6ff70ed49cb15a057b36a4b954f5b8079643b42883",
+      "size": 596349
     },
     "README.md": {
-      "sha256": "bf88420ef0c61e1d066ebe8be79f6f9945d18e123e3ca9c55d60e3f0502649d8",
-      "size": 121301
+      "sha256": "a6f0aedd17f01193ceda9a69b3b9cc84781fbf3c4d27dc18b7462ab94657ffa3",
+      "size": 121302
     },
     "SKILL-lite.md": {
-      "sha256": "b08756351895bf494d684e98eb23a62ca87cbc6796268270bc1dd363c163d088",
-      "size": 4869
+      "sha256": "e4dd43599984de1a4dfae5054308fecde2706f0b0145ab6359bfdc08437d5245",
+      "size": 4870
     },
     "SKILL-tiny.md": {
-      "sha256": "92f8a98e95e73688884a7d3f5e87985602bb0c796044a792daaf970a8d6a2096",
-      "size": 2438
+      "sha256": "d422eadee4b4c4e67b061384cd89e8d5467d7de7ae57670fbe8d3836b6d779db",
+      "size": 2439
     },
     "SKILL.md": {
-      "sha256": "4f92067e8397649ad17178e5ec103010764d4a3e4b7b566430be2cf850296510",
-      "size": 31037
+      "sha256": "81ec1832aff70f7c899e729d191da5cac4e29c1e1018cfc79f4702523ba3dfea",
+      "size": 31038
     },
     "assets/lingshu-icon-preview.png": {
       "sha256": "425e82be599c6e0da1b15f381306f63ee4e84763299dc5d57f1c484fd0d7df32",
@@ -146,8 +146,8 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "3c40f5b8acee47dd95f872e500ecfd75edb4a8f31bdefcc969a36fa10dc64a73",
-      "size": 1775
+      "sha256": "45d1cd3e50c36eea269350ae852d041b6866c1c98517228c1936df108c615767",
+      "size": 1776
     },
     "scripts/anchor_retention.py": {
       "sha256": "327862125cbe9b1c5aaaf14f0b9334031f0906c5c10b15367af53bfe3f905d16",
@@ -202,8 +202,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "adddb9183cceceb58bf9b18b0f53b1c33a4e1d2b4fddc5df2ce895b2d6d87b35",
-      "size": 424940
+      "sha256": "73d85bd5dfa0a13b3860db5d388ce8c1565ff2a5fddaddb9e7bacb18be468a2d",
+      "size": 307238
     },
     "scripts/context_ab.py": {
       "sha256": "d960cec713761870740f3ff3eb093b6f70b20e5d9b406bb29896351a3254d64e",

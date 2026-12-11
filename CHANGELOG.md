@@ -1,6 +1,37 @@
 # 更新日志
 
 
+## v6.32.10（2026-12-11）
+
+### LS3-190 第一步：cli.py 域处理器拆出（7896 → 5638 行）
+
+cli.py 里已有 7 个 `_cmd_*(args)` 域处理器（合计 2264 行），这次按施工图 3b
+把它们搬到三个域文件，`cli.py` 末尾 `from X import *` 回灌，
+**`_main` 的 91 个分支与所有调用面一行未改**：
+
+| 新文件 | 内容 | 行数 |
+|---|---|---|
+| `cli_memory.py` | `_cmd_memory` | 317 |
+| `cli_persona.py` | `_cmd_persona` / `_cmd_emotion` / `_cmd_mind` | 866 |
+| `cli_tools.py` | `_cmd_doctor` / `_cmd_channel` / `_cmd_check_context` | 1350 |
+
+🔴 **这次又踩了三个新坑（都记进施工图）**：
+1. `from core import *` 拿不到 `load_persona`/`mood_now`/`mind_state`——
+   它们在 persona/emotion/mind 模块，只有 **brain 的合并命名空间**才有；
+2. 辅助函数**不能叫 `_b`**：函数体内本来就有局部变量 `_b`，同名 → UnboundLocalError；
+   改名 `_dep_b` / `_dep_cli`；
+3. **不能把 except 绑定变量当依赖注入**：AST 里 `except X as exc` 的 `exc`
+   是 Store 上下文，不排除就会注入 `exc = _dep_b("exc")` → brain 没这属性 → AttributeError。
+   同时排除单字母名（`e`/`_e` 几乎都是临时变量）。
+
+冒烟验证（8 条真实命令）：`status` / `persona show` / `emotion now` / `mind state` /
+`check-context` / `doctor` 全部正常；`doctor` 16 PASS / 8 WARN / **0 FAIL**。
+回归：memory 10/10 · panel 12/12 · emotion 6/6 · context 9/9 · persona 5/5 · mind 4/4 · growth 5/5。
+
+> `dream` 组 3/5 失败（`ModuleNotFoundError: core` 与梦簇中断）——已用 git stash
+> 对比确认**拆分前后完全一致**，属既有问题，非本次引入。
+
+---
 ## v6.32.9（2026-12-11）
 
 ### 修 PWA manifest 版本号恒为 "?"
