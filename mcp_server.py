@@ -79,6 +79,45 @@ def recall(query: str, k: int = 8) -> str:
 
 
 @mcp.tool()
+def search_memory(query: str, k: int = 10) -> str:
+    """字面搜记忆——**专翻归档层/淡忘区/已折叠条目**。
+
+    与 recall 的分工：recall 是语义模糊联想（只看活跃层），
+    search_memory 是字面命中（连归档/淡忘/已折叠都搜），
+    适合"我确定记过但想不起来在哪"。
+
+    Args:
+        query: 关键词（空格分隔多个）
+        k: 返回条数
+    """
+    try:
+        hits = ls.search_memory(query, k=k)
+        if not hits:
+            return "（字面搜无命中）"
+        return _j(hits)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: {e}"
+
+
+@mcp.tool()
+def recall_raw(memory_id: str) -> str:
+    """按 id 取一条记忆的**原文**（含已折叠/已归档/淡忘）。
+
+    用于"摘要里只看到一句，想看当时到底怎么说的"场景。
+
+    Args:
+        memory_id: 记忆 id（m_xxx）
+    """
+    try:
+        rec = ls.recall_raw(memory_id)
+        if not rec:
+            return f"（没有这条记忆：{memory_id}）"
+        return _j(rec)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: {e}"
+
+
+@mcp.tool()
 def load_all(limit: int = 50) -> str:
     """列出热层（hippo+cortex）全部记忆，按时间倒序。"""
     try:

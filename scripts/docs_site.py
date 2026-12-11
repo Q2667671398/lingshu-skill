@@ -386,6 +386,30 @@ def generate(out_dir: Path, docs_dir: Path = DOCS) -> list[Path]:
         p = out_dir / f"{d['stem']}.html"
         p.write_text(page, encoding="utf-8")
         written.append(p)
+
+    # v6.32.7（LS3-213）：补总入口 index.html——按分类列出全部文档 + 顶栏搜索。
+    # 原来只有"每篇一个页面"，从目录打开 _site/ 没有入口，还得手动拼文件名。
+    groups: dict[str, list] = {}
+    for d in docs:
+        groups.setdefault(d.get("group") or "文档", []).append(d)
+    cards = []
+    for grp, items in groups.items():
+        lis = "".join(
+            f'<li><a href="{it["stem"]}.html">{_MD_ESC(it["title"])}</a>'
+            f'<span class="sub">{_MD_ESC((it["md"] or "").strip().splitlines()[0][:70])}</span></li>'
+            for it in items
+        )
+        cards.append(f'<div class="grp"><h2>{_MD_ESC(grp)}</h2><ul class="idx">{lis}</ul></div>')
+    home = (
+        '<div class="home">'
+        f'<h1>灵枢文档 <span class="sub">v{_read_version()}</span></h1>'
+        '<p class="sub">左侧可切换文档，顶部搜索框支持跨文档全文检索（输入即过滤）。</p>'
+        + "".join(cards) +
+        '</div>'
+    )
+    p = out_dir / "index.html"
+    p.write_text(page_shell("文档索引", nav_html, home, index_json, ""), encoding="utf-8")
+    written.append(p)
     return written
 
 

@@ -1,6 +1,26 @@
 # 更新日志
 
 
+## v6.32.7（2026-12-11）
+
+### 第三期生态四项（MCP / SDK / 文档站 / i18n）
+
+- **LS3-205 MCP Server**：`mcp_server.py`（stdio 传输）已有 11 个工具，本轮补
+  `search_memory` / `recall_raw` 两个（对齐 v6.32.5 的 CLI 能力）→ 共 **13 个工具**；
+  同时在 `lingshu_core` 导出这两个函数（此前只有 CLI 有）。
+  运行需 `pip install mcp`（可选依赖，缺了不影响灵枢本体）。
+- **LS3-209 PyPI SDK**：`pyproject.toml` + `lingshu_core/` 打包链路验证通过——
+  `python -m build` 产出 `lingshu_core-0.1.0-py3-none-any.whl` 与 sdist。
+  发布需 `twine upload dist/*`（要 PyPI 凭据，未执行）。
+- **LS3-213 文档站**：`scripts/docs_site.py` 生成 10 页静态站并内建跨文档搜索；
+  本轮补**总入口 `index.html`**（按分类列全部文档 + 顶栏搜索），
+  此前从 `_site/` 打开没有入口、得手拼文件名。产物目录已加入 .gitignore。
+- **LS3-212 i18n 基础设施**：`t()` + `data-i18n` + `applyI18n()`，语言存 `ls-lang`，
+  品牌区加 EN/中文 切换钮；页签导航 15 项与常用词 8 项已备英文词条。
+  **取舍说明**：面板有 1400+ 处中文，全量提取一次替换必漏且难回滚，
+  所以只建可增量接入的机制——**中文环境行为完全不变**，零风险。
+
+---
 ## v6.32.6（2026-12-11）
 
 ### 折叠收益落地 + 摘要质量修两处真缺陷

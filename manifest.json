@@ -1,24 +1,24 @@
 {
-  "version": "6.32.6",
+  "version": "6.32.7",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "1955dec61381f4a77ab70c2798f952d50b73319f2a056919eccf89c9daacde40",
-      "size": 590525
+      "sha256": "e12d84ba6118cecf9ae7e5ea5d7785207015a0b09771ac9a4f1f247c54b0156a",
+      "size": 591875
     },
     "README.md": {
-      "sha256": "197a7675b27f590ae79c5bb402aceac55816ed67ddb766e03e11a392a0627bd3",
+      "sha256": "22ca631f5e2004cead878e19e7955c29e353337f731fbe4054f07ad1316d110d",
       "size": 121301
     },
     "SKILL-lite.md": {
-      "sha256": "b01a859a2fad6111305635f1ed14192e0303fc9104f5b30eb72755ad09959ebe",
+      "sha256": "d7bce300709977cfd8524b1a244b436362d261c291da0e73b4ba251b48586dc9",
       "size": 4869
     },
     "SKILL-tiny.md": {
-      "sha256": "ffb25f41f33f38a6bd416fcd4d83998c53929c205ed47fe35e9dadf4206db37c",
+      "sha256": "95aa2a572bf38250505174cd94d719feee81dd562695010725089dc9a0c2bde8",
       "size": 2438
     },
     "SKILL.md": {
-      "sha256": "39623179ecf8e04c0f13ff260497296a69cc9feee1f02c43fc5e856091feb193",
+      "sha256": "21316a0f68172aeb7c47cd4b0c247e5a1ead515841a580aa4890b00625e598ec",
       "size": 31037
     },
     "assets/lingshu-icon-preview.png": {
@@ -34,8 +34,8 @@
       "size": 53924
     },
     "assets/panel.html": {
-      "sha256": "bd602f1ca30a8cd21584f0f02e849768003ca9c7df599804ccd9799cbfec855b",
-      "size": 466955
+      "sha256": "2b7f298d207c9e11383c9f3bdd9ec4a41378a16ab0da725a7fd18e4e0d3cd859",
+      "size": 470336
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -146,7 +146,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "cc748d128d12d240bb682f12bb46d1619134f168f3f96007d9ecf90e1f73afd5",
+      "sha256": "7a63c4aec57b840969f6d5f6b30e0936a95e09347cac1cb75d737d3d257fff50",
       "size": 1775
     },
     "scripts/anchor_retention.py": {
@@ -230,8 +230,8 @@
       "size": 12829
     },
     "scripts/docs_site.py": {
-      "sha256": "5b982598c5914b10e8164f8d070b413e2254b183c01c2162503bcd219e5f755e",
-      "size": 15870
+      "sha256": "1762460ed9d310a5428a25cd29fe118aeaa635fb3f6fb110cc63373ac2c07471",
+      "size": 17027
     },
     "scripts/dream.py": {
       "sha256": "7c9fefb2f9d22896ace2a2a2162cf70e2fbed32d7285484a75b5105973ae92dc",
