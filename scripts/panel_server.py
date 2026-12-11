@@ -156,6 +156,27 @@ def _repo_version() -> str:
         return ""
 
 
+def _dream_diff(before: str, after: str, limit: int = 400) -> list:
+    """v6.32.8（LS3-172）：梦境报告 apply 前后行级 diff。
+
+    返回 [{"op": "+"|"-"|" ", "text": "..."}]，前端据此高亮增删行。
+    用 difflib（标准库，零依赖）；limit 控制最多返回多少行，避免大报告拖长响应。
+    """
+    import difflib
+    a = (before or "").splitlines()
+    b = (after or "").splitlines()
+    out = []
+    for line in difflib.unified_diff(a, b, lineterm="", n=1):
+        if line.startswith(("---", "+++", "@@")):
+            continue
+        op = line[0] if line[:1] in ("+", "-") else " "
+        out.append({"op": op, "text": line[1:] if op != " " else line})
+        if len(out) >= limit:
+            out.append({"op": " ", "text": "…（已截断）"})
+            break
+    return out
+
+
 def overview(light: bool = False) -> dict:
     # 逐条 try/except 降级：单条坏记忆/坏文件不能让整个 overview 500（面板全页挂掉）
     def _safe(label: str, fn, default):
@@ -208,8 +229,21 @@ def overview(light: bool = False) -> dict:
     if ddir.exists():
         for f in sorted(ddir.glob("*.md"), reverse=True)[:12]:
             try:
-                dreams.append({"name": f.name, "mtime": brain.fmt_time(int(f.stat().st_mtime)),
-                               "content": f.read_text(encoding="utf-8")[:3000]})
+                content = f.read_text(encoding="utf-8")[:3000]
+                item = {"name": f.name, "mtime": brain.fmt_time(int(f.stat().st_mtime)),
+                        "content": content}
+                # v6.32.8（LS3-172）：梦境报告 apply 前后对照。
+                # 目录里天然成对：`X.md`（提案）与 `X_apply.md`（应用结果）。
+                # 有配对的就附上 diff 行，前端高亮增删——不用再靠肉眼比对两份文件。
+                if not f.stem.endswith("_apply"):
+                    pair = f.with_name(f.stem + "_apply.md")
+                    if pair.is_file():
+                        try:
+                            after = pair.read_text(encoding="utf-8")
+                            item["apply_diff"] = _dream_diff(content, after, limit=400)
+                        except (OSError, ValueError):
+                            pass
+                dreams.append(item)
             except (OSError, ValueError):
                 continue
     st = _safe("stats", brain.stats, {}) or {}
@@ -893,6 +927,41 @@ class Handler(BaseHTTPRequestHandler):
             content = content.replace("/*__PANEL_TOKEN__*/", TOKEN)
             self._send(200, content.encode("utf-8"), "text/html; charset=utf-8")
             return
+        if path == "/manifest.webmanifest":
+            # v6.32.8（LS3-176）：PWA manifest——支持"添加到主屏幕"。
+            # 动态生成而不是静态文件：图标路径与应用名要跟当前版本一致。
+            import json as _json_pwa
+            try:
+                _ver = _panel_version()
+            except Exception:
+                _ver = "?"
+            man = {
+                "name": "灵枢", "short_name": "灵枢",
+                "description": "类脑持久记忆 · 人格 · 成长",
+                "start_url": "/", "scope": "/", "display": "standalone",
+                "background_color": "#0f0f12", "theme_color": "#0f0f12",
+                "lang": "zh-CN", "version": _ver,
+                "icons": [
+                    {"src": "/icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                    {"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                ],
+            }
+            self._send(200, _json_pwa.dumps(man, ensure_ascii=False).encode("utf-8"),
+                       "application/manifest+json; charset=utf-8")
+            return
+        if path == "/sw.js":
+            # v6.32.8（LS3-176）：最小 service worker。
+            # **刻意不做内容缓存**——面板数据实时性比离线可用重要（缓存旧记忆比没网更糟）。
+            # 只做"注册即满足 PWA 可安装条件"的最小实现：install 直接激活、
+            # fetch 全部走网络（不拦截），离线时浏览器显示自带的离线页。
+            sw = (
+                "// 灵枢面板 service worker（v6.32.8）\n"
+                "self.addEventListener('install', () => self.skipWaiting());\n"
+                "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
+                "// 不拦截 fetch：数据必须实时，缓存旧记忆比离线不可用更危险\n"
+            )
+            self._send(200, sw.encode("utf-8"), "application/javascript; charset=utf-8")
+            return
         if path == "/icon.png":
             # 面板左上角 brand 图标（由 make_icon.py 生成）。走独立路由而不是内联
             # data-URI：图标可能被替换，独立文件能靠缓存头区分新旧。
@@ -1317,6 +1386,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/mode/explain":
             q = (parse_qs(url.query).get("q") or [""])[0]
             self._json(brain.resolve_mode_detail(q))
+            return
+        if path == "/api/entity-cloud":
+            # v6.32.8（LS3-178）：实体气泡图数据——按提及次数汇总全部实体。
+            # 气泡大小=提及次数，点击用已有的 /api/entity 看关联记忆。
+            limit = _int_param(url, "limit", 60, 5, 300)
+            counts: dict = {}
+            for m in brain.load_all():
+                for e in (m.get("entities") or []):
+                    name = str(e).strip()
+                    if not name or len(name) > 32:
+                        continue
+                    slot = counts.setdefault(name, {"name": name, "count": 0,
+                                                     "importance_sum": 0.0, "last": 0})
+                    slot["count"] += 1
+                    slot["importance_sum"] += float(m.get("importance") or 0.5)
+                    slot["last"] = max(slot["last"], int(float(m.get("created") or 0)))
+            items = sorted(counts.values(), key=lambda x: (x["count"], x["last"]), reverse=True)[:limit]
+            for it in items:
+                it["importance_avg"] = round(it["importance_sum"] / max(1, it["count"]), 2)
+                it.pop("importance_sum", None)
+            self._json(items)
             return
         if path == "/api/entity":
             # 实体档案卡：name 必须非空且别太长（塞进 URL/存储都安全），limit 用现有风格夹取

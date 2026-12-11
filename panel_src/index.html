@@ -3,6 +3,10 @@
 <meta charset="utf-8">
     <meta name="lingshu-panel" content="1" />
 <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#0f0f12">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="灵枢">
 <title>灵枢 · 类脑记忆</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/favicon.ico">
@@ -227,6 +231,15 @@
         </div>
       </div>
       <div id="layer-bar" class="card" style="margin-bottom:14px;padding:10px 16px" title="记忆库各层分布"></div>
+      <!-- v6.32.8（LS3-178）：实体气泡图——气泡大小按提及次数，点击看关联记忆 -->
+      <div class="card" id="entity-cloud-card" style="margin-bottom:14px;display:none">
+        <div class="row" style="align-items:center;margin-bottom:8px">
+          <h2 style="margin:0">常提到的名字</h2>
+          <span class="sub" style="margin-left:8px;font-size:11px">气泡越大＝提得越多；点一下看相关记忆</span>
+          <button type="button" class="ghost" id="btn-entcloud-toggle" style="margin-left:auto;font-size:11px">收起</button>
+        </div>
+        <div id="entity-cloud" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+      </div>
       <div class="card hidden" id="conflict-box" style="margin-bottom:14px;border-color:rgba(201,107,95,.4)">
         <h2>可能冲突的记忆</h2>
         <div class="sub" style="margin-bottom:8px">启发式扫描，只做提醒、不下结论。确认哪条过时后，手动淡忘或改写它。</div>

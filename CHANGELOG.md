@@ -1,6 +1,41 @@
 # 更新日志
 
 
+## v6.32.8（2026-12-11）
+
+### LS3-191 memory.py 拆分完成 + 面板三项
+
+**memory.py 拆分（8247 → 5764 行，LS3-191 ✅）**
+- 新增 `mem_inject.py`（1163 行）：`build_injection`；
+- 新增 `mem_recall.py`（1576 行）：`recall` + `assoc_graph`；
+- `memory.py` 末尾 `from mem_inject import *` / `from mem_recall import *` 回灌，
+  保留 `memory.build_injection` / `memory.recall` / `memory.assoc_graph` 调用面
+  （面板、CLI、cron、测试全都按这些名字调，无需改任何调用方）。
+
+🔴 **施工方法（三次迭代才成，已写进施工图）**：
+**函数体一字不改，只在函数开头注入局部别名** `name = _dep("name")`。
+- v1 用正则替换源码文本 → 把中文文案里的同名单词也改了，语法崩；
+- v2 用 AST 按行列改写 Name → f-string 里 `f"{recall(x)}"` 变成 `f"{_g("recall")(x)}"`，
+  引号嵌套冲突，语法崩；
+- v3 局部别名 → f-string / 字符串 / 嵌套表达式全不受影响。
+
+另外两个坑：辅助函数**不能叫 `_g`**（函数体内已有同名局部变量 → UnboundLocalError，
+改用 `_dep`）；依赖解析要**两级** memory → brain（`load_persona`/`EMOTIONS`
+只在 brain 的合并命名空间里）。
+
+回归：memory 10/10 · panel 12/12 · context 9/9 · emotion 6/6。
+
+**面板三项（LS3-172 / 178 / 176）**
+- **LS3-172 梦境 diff**：梦境目录天然成对（`X.md` 提案 + `X_apply.md` 结果），
+  后端用 difflib 算行级 diff，前端折叠块里高亮增删（+N/−M 计数）。
+- **LS3-178 实体气泡图**：新增 `/api/entity-cloud` 按提及次数汇总实体；
+  气泡直径用**开方映射**（面积近似正比于次数，不会被一个超高频实体压扁其余）；
+  点击复用既有实体档案卡。
+- **LS3-176 PWA**：`/manifest.webmanifest` + `/sw.js` 动态下发；
+  **service worker 刻意不缓存内容**——面板数据实时性比离线可用重要，
+  缓存旧记忆比没网更危险。注册只为满足"添加到主屏幕"条件。
+
+---
 ## v6.32.7（2026-12-11）
 
 ### 第三期生态四项（MCP / SDK / 文档站 / i18n）
