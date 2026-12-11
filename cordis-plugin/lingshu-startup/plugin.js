@@ -84,7 +84,15 @@ const DEFAULTS = {
   // —— v5.34 上下文折叠（默认关闭）——
   // 账本由 `brain.py context fold --turn N` 生成；这里只负责把「生效中」的
   // 整轮替换成摘要。默认关闭：它改的是每条请求的消息列表，先让人确认再开。
-  contextFold: false,
+  // v6.32.6：**默认开启**。理由（实测数据支撑）：
+  //   账本里 65 轮可折、理论压缩率 99.3%（3185411 → 23286 字符），但开关默认关
+  //   导致只有 1 轮真正生效——等于白记账不省钱。
+  // 打开的安全网（都在，已逐一核对）：
+  //   · 只折"已结束的轮"，末尾 KEEP_RECENT=6 条、最近 2 轮一律不碰；
+  //   · 宿主自己做过 compaction（compact-checkpoint）时**让位**，不重复压缩；
+  //   · 只折有 summary 且未 restored 的轮次；summary 落进上下文有 maxChars 上限；
+  //   · 想找回被折的原文：`brain.py recall-raw <id>`（v6.32.5 已提供）。
+  contextFold: true,
   contextFoldMaxChars: 1600, // 单条折叠摘要落进上下文的字符上限
   // —— TIME-CTX（v5.47）历史时间戳归并（默认开）——
   // DSH 每轮注入的 time-context 消息在历史里无引用价值且打断 KV 缓存；

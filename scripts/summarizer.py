@@ -200,6 +200,13 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS,
             lines.append(f"- {c}")
         return lines
 
+    # v6.32.6：约束信号**优先**——带"必须/不要/禁止"的句子属于"约束"段，
+    # 不能因为它来自助手消息就被塞进"已做"。实测缺陷：助手说
+    # "已发布 6.31.2，但必须注意：B站那个项目不能动 live2d 目录"，
+    # 整句被归进"已做"，真正的约束（不能动 live2d）就丢了。
+    _CONSTRAINT_CUE = re.compile(
+        r"不要|必须|只能|务必|别|禁止|不能|不可|预算|期限|deadline|时间只|最多|最少", re.I)
+
     if ranker == "textrank":
         _tops = textrank_top(bots, 3)
         done = []
@@ -210,9 +217,22 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS,
                 done.append(f"- {c}")
     else:
         done = pick([b for b in bots[-3:] if len(b) >= 8])
+    # 从 done 里摘掉含约束词的句子，避免同一句既算"已做"又丢失约束。
+    # 关键：摘除时要**同步释放 used**，否则那句已被 done 占用，constraints 的
+    # pick() 会因 `c in used` 把它跳过 → 约束段永远空（实测踩过）。
+    _mv = [d for d in done if _CONSTRAINT_CUE.search(d)]
+    if _mv:
+        done = [d for d in done if not _CONSTRAINT_CUE.search(d)]
+        for d in _mv:
+            used.discard(d[2:] if d.startswith("- ") else d)   # done 的行带 "- " 前缀
+
     pending = pick([u for u in users[-3:] if _KEY.search(u)])[-3:]
-    constraints = pick([u for u in users
-                        if re.search(r"不要|必须|只能|务必|别", u)])[-3:]
+    # 约束来源扩到助手消息（原来只看 users，助手转述的边界条件会漏）；
+    # 优先用刚摘出来的那几条（它们本来就命中了约束词）。
+    _cons_pool = [d[2:] if d.startswith("- ") else d for d in _mv]
+    constraints = (pick(_cons_pool) or [])[-3:]
+    if not constraints:
+        constraints = pick([x for x in (users + bots) if _CONSTRAINT_CUE.search(x)])[-3:]
     quotes = pick([u for u in users if _QUOTE.search(u)], 80)[-3:]
 
     # 兜底补段（v5.34 残余风险）：离线抽取只认明确信号，实测"未决/约束/原话"经常空着。
@@ -223,8 +243,8 @@ def extractive_fallback(turns: list[dict], max_chars: int = DEFAULT_MAX_CHARS,
         if _rest_u:
             pending = [f"- 待确认：{_clip(_rest_u[-1], 120)}"]
     if not constraints:
-        _cue = re.compile(r"不要|必须|只能|务必|别|预算|期限|deadline|时间只|最多|最少", re.I)
-        _c = [x for x in (users + bots) if _cue.search(x) and _clip(x, 120) not in used]
+        _c = [x for x in (users + bots)
+              if _CONSTRAINT_CUE.search(x) and _clip(x, 120) not in used]
         if _c:
             constraints = [f"- {_clip(_c[-1], 120)}"]
     if not quotes:
@@ -266,8 +286,24 @@ def openai_chat(prompt: str, cfg: dict, timeout: float | None = None) -> str | N
     model = str(cfg.get("model") or "")
     if not base or not model:
         return None
-    key_env = str(cfg.get("api_key_env") or "")
-    api_key = os.environ.get(key_env, "") if key_env else ""
+    # v6.32.6：key 取三种来源（按优先级），解决"宿主注入的环境变量进不了
+    # 灵枢 Python 子进程"的问题——DSH 的 key 在它自己进程里，子进程继承不到：
+    #   ① cfg.api_key_file：文件里存一行 key（推荐，权限可控、不进 config.json）
+    #   ② 环境变量 api_key_env（原有方式，独立运行时最方便）
+    #   ③ cfg.api_key 直配（最后手段，会把明文写进 config.json）
+    api_key = ""
+    _kf = str(cfg.get("api_key_file") or "").strip()
+    if _kf:
+        try:
+            with open(os.path.expanduser(_kf), "r", encoding="utf-8") as f:
+                api_key = f.readline().strip()
+        except OSError as _e:
+            log_event("summarizer", f"读 api_key_file 失败：{_e}", level="warn")
+    if not api_key:
+        key_env = str(cfg.get("api_key_env") or "")
+        api_key = os.environ.get(key_env, "") if key_env else ""
+    if not api_key:
+        api_key = str(cfg.get("api_key") or "")
     body = json.dumps({
         "model": model,
         "temperature": 0.2,

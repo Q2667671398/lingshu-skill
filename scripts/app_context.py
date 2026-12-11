@@ -598,42 +598,46 @@ def load_folds() -> dict:
 def fold_economics() -> dict:
     """v6.32.5（LS3-220）：折叠经济性归因报告。
 
-    把折账本聚合成一份可读的健康度报告，回答：
-      · 折叠总次数、最近一次何时、节省了多少 token；
-      · 折叠命中率（触发了多少轮折叠）；
-      · 有多少轮被折叠、覆盖的轮次占比。
-    用来判断：折叠机制到底在省钱，还是只是空转（没触发几轮）。
+    账本字段是 chars_before / chars_after（不是 saved）——v6.32.5 首版读错字段，
+    误报"折叠空转"，实际压缩率 99.3%。这里按真实字段重算，并把最关键的一项
+    单独拎出来：**applied 比例**。账本只记"能折多少"，真正替换消息要 contextFold
+    开关（默认关），所以"折了 65 次只生效 1 次"才是该看的信号。
     """
     doc = load_folds()
     folds = doc.get("folds") or []
-    total_folds = len(folds)
-    total_saved = sum(int(f.get("saved") or 0) for f in folds)
-    total_turns = sum(int(f.get("turns") or f.get("count") or 0) for f in folds)
-    last = folds[-1] if folds else {}
-    # 平均每次折叠节省字符（若为 0 说明折叠从未真正命中）
-    avg_saved = round(total_saved / total_folds, 1) if total_folds else 0
-    # 最近 7 天折叠次数
+    total = len(folds)
+    before = sum(int(f.get("chars_before") or 0) for f in folds)
+    after = sum(int(f.get("chars_after") or 0) for f in folds)
+    saved = max(0, before - after)
+    applied = sum(1 for f in folds if f.get("applied"))
+    ratio = round((1 - after / before) * 100, 1) if before else 0.0
+    # 最近 7 天
     import time as _t
     cutoff = _t.time() - 7 * 86400
-    recent = sum(1 for f in folds if int(f.get("ts") or 0) >= cutoff)
-    # v6.32.5：三种情况分开说——"折了但没省"是最该报警的状态
-    #（实测 65 次折叠 saved 全 0，说明折叠逻辑跑了但没真正砍掉内容）。
-    if total_folds == 0:
-        verdict = "从未折叠（正常：长会话不多时不会触发）"
-    elif total_saved == 0:
-        verdict = ("⚠ 折叠了 %d 次但**没有省下任何字符**——折叠逻辑可能在空转，"
-                   "值得查 contextFold 的匹配条件是否还命中真实消息结构" % total_folds)
-    elif avg_saved >= 200:
-        verdict = "折叠机制运行正常，持续节省 token"
+    recent = sum(1 for f in folds if int(f.get("created") or 0) >= cutoff)
+    last_ts = int(folds[-1].get("created") or 0) if folds else 0
+
+    if total == 0:
+        verdict = "从未折叠（长会话不多时正常）"
+    elif applied == 0:
+        verdict = ("⚠ 账本记了 %d 轮可折（理论可省 %d 字符 / %.1f%%），"
+                   "但**一次都没真正生效**——contextFold 默认关闭；"
+                   "确认要省钱就把 config.contextFold 打开" % (total, saved, ratio))
+    elif applied < total * 0.5:
+        verdict = ("折叠已生效 %d/%d 轮（可省 %.1f%%）——大量轮次只是记账未应用，"
+                   "可检查 contextFold 的生效条件" % (applied, total, ratio))
     else:
-        verdict = "折叠有收益但偏小（平均每次 <200 字符）"
+        verdict = "折叠正常工作：%d/%d 轮已生效，压缩率 %.1f%%" % (applied, total, ratio)
+
     return {
-        "total_folds": total_folds,
-        "total_saved_chars": total_saved,
-        "total_turns_folded": total_turns,
-        "avg_saved_per_fold": avg_saved,
+        "total_folds": total,
+        "applied_folds": applied,
+        "chars_before": before,
+        "chars_after": after,
+        "saved_chars": saved,
+        "compress_ratio_pct": ratio,
         "recent_7d_folds": recent,
-        "last_fold_ts": int(last.get("ts") or 0) if last else 0,
+        "last_fold_ts": last_ts,
         "verdict": verdict,
     }
 

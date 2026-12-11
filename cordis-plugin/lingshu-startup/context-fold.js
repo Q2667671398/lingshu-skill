@@ -152,7 +152,8 @@ export function applyFolds(decision, maxChars = 1600) {
         content: [{
           type: 'text',
           text: `【已压缩的历史 · 第${f.turn ?? '?'}轮】\n${body}\n`
-            + `（这段原文已折叠；需要细节时用 \`context search\` 或 \`context unfold ${f.id}\`）`,
+            + `（这段原文已折叠；需要细节时用 \`context search\` / \`context unfold ${f.id}\` / `
+            + `\`brain.py recall-raw <记忆id>\` 取回）`,
         }],
         source: { kind: 'skill-invocation', name: FOLD_SOURCE, form: 'instructions' },
       })
