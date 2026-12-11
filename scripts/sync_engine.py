@@ -55,7 +55,26 @@ def _read(p: Path) -> str:
 
 
 def sources() -> list[Path]:
-    return sorted(p for p in SRC.glob("*.py") if p.name not in SKIP and not p.name.startswith("test_"))
+    """要同步进 engine 的源文件。
+
+    v6.32.4（LS3-228）：除 test_ 外还要跳过一次性调试脚本与备份文件——
+    以前 `_tmp_*.py` 全量复制进 engine 并被纳入 checksums，导致校验和漂移、
+    插件包体积膨胀（实测 engine 里有 _tmp_split_growth_all.py）。
+    """
+    skip_prefix = ("test_", "_tmp", "_")
+    skip_suffix = (".bak", ".bak-ucf-fix", ".orig", ".rej")
+    out = []
+    for p in SRC.glob("*.py"):
+        if p.name in SKIP:
+            continue
+        if p.name.startswith("test_"):
+            continue
+        if p.name.startswith("_tmp"):
+            continue
+        if any(p.name.endswith(x) for x in skip_suffix):
+            continue
+        out.append(p)
+    return sorted(out)
 
 
 def sync() -> int:

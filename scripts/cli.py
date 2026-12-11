@@ -743,7 +743,7 @@ MAX_RESTORE_BYTES = 512 * 1024 * 1024  # 512 MB，防 zip 炸弹
 
 def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 exact: bool = False) -> int:
-    """从备份恢复记忆库。恢复前自��给现状打一份备份。
+    """从备份恢复记忆库。恢复前自动给现状打一份备份。
 
     默认合并语义：只覆盖 zip 内同名文件，备份之后新增的文件保留。
     exact=True 时先清空受管目录（backups/ 除外）再解包，真正回到备份时点。
@@ -874,7 +874,7 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                     raise ValueError(f"备份条目目录层级过深（{len(rel.parts)} > 12），拒绝恢复：{info.filename}")
                 target = (tmp_dir / rel).resolve()
                 if not target.is_relative_to(tmp_dir):
-                    raise ValueError(f"备份条目��图逃出临时目录：{info.filename}")
+                    raise ValueError(f"备份条目标图逃出临时目录：{info.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
@@ -6002,7 +6002,7 @@ def _main(argv=None) -> int:
             for s in hk_stats:
                 print(f"  · {s['label']}：{s['files']} 个文件，共 {s['mb']} MB （{s['path']}）")
             print(f"\n可回收释放：{total_cnt} 个文件，共 {round(total_sz / 1024 / 1024, 2)} MB")
-            print("确认��档请加参数：brain.py housekeeping --yes （文件将移入程序目录「垃圾桶」，绝不硬删）")
+            print("确认归档请加参数：brain.py housekeeping --yes （文件将移入程序目录「垃圾桶」，绝不硬删）")
             return 0
 
         # 执行归档到程序垃圾桶

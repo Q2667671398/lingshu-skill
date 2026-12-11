@@ -98,7 +98,7 @@ def build(src: Path = SRC, out: Path | None = OUT) -> bytes:
     if leftover:
         raise ValueError(f"LS-123 构建产物中残留未消费的占位符：{[x.decode() for x in leftover]}")
     if consumed != len(meta):
-        raise ValueError(f"LS-123 ���消费不全：定义了 {len(meta)} 个块，实际消费 {consumed} 个")
+        raise ValueError(f"LS-123 块消费不全：定义了 {len(meta)} 个块，实际消费 {consumed} 个")
 
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)

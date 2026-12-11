@@ -335,7 +335,7 @@ def _install_zip(zpath: Path) -> dict:
                 shutil.move(str(cand), str(dst))
                 return {"ok": True, "name": mf["name"], "title": mf["title"],
                         "version": mf["version"]}
-        raise ValueError("zip 内未��到有效的 panel.json")
+        raise ValueError("zip 内未找到有效的 panel.json")
     finally:
         # 仅清理本次安装自身的临时目录，绝不影响并发安装的其他实例
         shutil.rmtree(tmp, ignore_errors=True)
@@ -368,7 +368,29 @@ def _extract_zip_safe(data: bytes, dest: Path) -> None:
             count += 1
             if count > ZIP_MAX_FILES:
                 raise ValueError("zip 文件数超过 500 上限")
-        z.extractall(dest)
+        # v6.32.4（LS3-233）：info.file_size 是 zip 头里可伪造的数字，
+        # 光靠它统计挡不住 zip bomb（压制比可达 1000:1）。改为**边解压边按真实
+        # 落盘字节计数**，超限立刻中止并清理。
+        _real = 0
+        for info in z.infolist():
+            if info.filename.endswith("/"):
+                continue
+            target = Path(dest) / info.filename
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info) as src_fp, open(target, "wb") as out_fp:
+                    while True:
+                        chunk = src_fp.read(64 * 1024)
+                        if not chunk:
+                            break
+                        _real += len(chunk)
+                        if _real > ZIP_MAX_TOTAL:
+                            raise ValueError("zip 实际解压后超过 50MB 上限（可能为压缩炸弹）")
+                        out_fp.write(chunk)
+            except ValueError:
+                raise
+            except OSError as exc:
+                raise ValueError(f"解压失败：{info.filename!r}（{exc}）") from exc
         # LS2-128（v5.87）：SVG XML 实体清洗——解压后扫描所有 .svg，
         # 含 <script>、外链实体（<!ENTITY 引用 SYSTEM）或 on* 事件属性的
         # 一律拒装（SVG 可承载脚本，浏览器直接打开即执行 = XSS 载体）。

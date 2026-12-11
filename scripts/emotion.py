@@ -1517,7 +1517,7 @@ def auto_appraise(text: str, config: dict | None = None) -> dict | None:
     if not sample_quote:
         sample_quote = t[:60]
 
-    why_desc = f"对话触发��{'、'.join(hits[:3])}」（原话：“{sample_quote}”）"
+    why_desc = f"对话触发「{'、'.join(hits[:3])}」（原话：“{sample_quote}”）"
     feel(emotion, intensity=intensity,
          why=why_desc,
          about="对话", genesis=True)
