@@ -13,7 +13,9 @@
 <!--@@BLOCK:0@@-->
 </head>
 <body>
-<div id="net-banner">面板连接中断，正在重试…</div>
+<!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
+     （浏览器/读屏器会打断当前朗读播报）。默认隐藏，避免空元素反复播报。 -->
+<div id="net-banner" role="alert" aria-live="assertive" hidden>面板连接中断，正在重试…</div>
 <div class="app">
   <aside>
     <div class="brand">

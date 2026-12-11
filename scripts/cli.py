@@ -1271,11 +1271,54 @@ def _spawn_background_ingest(cfg: dict | None = None) -> bool:
 
 
 
+def _try_startup_fast(query: str, budget: int | None) -> str | None:
+    """v6.32.11（LS3-196）：面板常驻时走 `/api/startup-fast` 拿注入包。
+
+    SPEED-2 那条端点早就实现了，但 CLI 侧一直没接上——所以每次 `startup` 仍要
+    完整 `import brain`（实测 172ms，其中真正需要的 core+cli 只 88ms）。
+    这里在**不改变任何行为**的前提下接上：拿不到（面板没开 / 无 token / 超时）
+    就返回 None，由 cmd_startup 回退到原有完整路径。
+
+    安全边界：只走本机回环 + 只取一个字符串；任何异常一律回退，
+    绝不因为快路径让 startup 失败（startup 是会话第一口气，不能冒险）。
+    """
+    try:
+        import urllib.request
+        # 面板端口与 token 由 panel_server 写在标准位置；读不到就不走快路径
+        tok_file = HOME / ".panel_token"
+        try:
+            tok = tok_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        if not tok:
+            return None
+        from urllib.parse import quote
+        url = ("http://127.0.0.1:8765/api/startup-fast?q=" + quote(query or "")
+               + ("&budget=%d" % int(budget) if budget else ""))
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + tok})
+        with urllib.request.urlopen(req, timeout=2.5) as r:
+            import json as _json
+            data = _json.loads(r.read().decode("utf-8", "replace"))
+        pkt = data.get("packet")
+        if isinstance(pkt, list):
+            pkt = pkt[0] if pkt else None
+        return pkt if isinstance(pkt, str) and pkt.strip() else None
+    except Exception:
+        return None
+
+
 def cmd_startup(query: str = "", budget: int | None = None,
                 minimal: bool = False) -> int:
     """会话开始钩子：输出注入包，用返回码表达状态。
     0 = 正常注入；10 = 只读降级注入（记忆可能不新鲜）；2 = 记忆库未初始化。
     """
+    # v6.32.11（LS3-196）：先试面板快路径（省掉整个 import brain）。
+    # 只在"正常可写、非 minimal"时试——只读降级与 minimal 有额外语义，走原路径最稳。
+    if not minimal and not READONLY:
+        _fast = _try_startup_fast(query, budget)
+        if _fast:
+            print(_fast)
+            return 0
     if READONLY:
         print("[灵枢] 只读注入降级：记忆库当前不可写，注入基于已有文件。", file=sys.stderr)
     # —— 空库熔断：上次见到的库和这次差太多，先把话说在前面 ——
