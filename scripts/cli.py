@@ -5613,10 +5613,10 @@ def _main(argv=None) -> int:
         import app_context as _ac
         r = _ac.fold_economics()
         print("折叠经济性报告")
-        print(f"  折叠次数：{r['total_folds']}（近 7 天 {r['recent_7d_folds']} 次）")
-        print(f"  累计节省：{r['total_saved_chars']} 字符"
-              f"（平均每次 {r['avg_saved_per_fold']}）")
-        print(f"  覆盖轮次：{r['total_turns_folded']} 轮")
+        print(f"  可折轮次：{r['total_folds']}（近 7 天 {r['recent_7d_folds']} 次）")
+        print(f"  已生效：  {r['applied_folds']} 轮")
+        print(f"  理论节省：{r['saved_chars']} 字符"
+              f"（{r['chars_before']} → {r['chars_after']}，压缩率 {r['compress_ratio_pct']}%）")
         if r["last_fold_ts"]:
             print(f"  最近一次：{fmt_time(r['last_fold_ts'])}")
         print(f"  判断：{r['verdict']}")
