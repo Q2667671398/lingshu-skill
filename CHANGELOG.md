@@ -1,6 +1,21 @@
 # 更新日志
 
 
+## v6.32.9（2026-12-11）
+
+### 修 PWA manifest 版本号恒为 "?"
+
+`/manifest.webmanifest` 里调了个不存在的函数名 `_panel_version()`，
+外面包的 `except: _ver = "?"` 把 **NameError 静默吞掉**——manifest 照常返回 200，
+只有细看才发现 `"version": "?"`。
+
+改成已有的 `_repo_version()`（优先读 manifest.json，退一步读 SKILL.md，都没有返回空串）。
+实测 `/manifest.webmanifest` 现在输出 `"version": "6.32.8"`。
+
+⚠ 教训：`except Exception: 用默认值` 这种兜底会把**拼错的函数名**一起吞掉，
+表现为"功能能用但结果不对"，比直接报错更难发现。兜底分支里至少要 `log_event` 记一笔。
+
+---
 ## v6.32.8（2026-12-11）
 
 ### LS3-191 memory.py 拆分完成 + 面板三项
