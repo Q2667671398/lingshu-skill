@@ -14,11 +14,12 @@
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
-     （浏览器/读屏器会打断当前朗读播报）。默认隐藏，避免空元素反复播报。 -->
-<div id="net-banner" role="alert" aria-live="assertive" hidden>面板连接中断，正在重试…</div>
+     （读屏器会打断当前朗读播报）。默认由 CSS display:none 隐藏，仅 .on 时显示。 -->
+<div id="net-banner" role="alert" aria-live="assertive">面板连接中断，正在重试…</div>
 <div class="app">
   <aside>
     <div class="brand">
+      <!-- 图标路由取不到时由 JS 隐藏（见 core.js 的 orb 兜底），避免显示破图 -->
       <img class="orb" src="/icon.png" alt="" aria-hidden="true">
       <div>灵枢<small>类脑记忆</small></div>
       <!-- 页头常驻版本号：内容由 /api/overview 的 source.version 填（后端读仓库 SKILL.md），
@@ -1049,11 +1050,14 @@
   </main>
 </div>
 
-<div id="toast" class=""></div>
+<!-- v6.33.0（面板建议 A3/B3）：toast 从"单例覆盖"改为可堆叠队列（最多 3 条）。
+     role=status + aria-live=polite：读屏器会读出每条提示，但不会打断正在朗读的内容；
+     错误条目仍由 .err 标识颜色，且常驻到手动关闭（点一下消失）。 -->
+<div id="toast" class="toast-host" role="status" aria-live="polite" aria-atomic="false" aria-relevant="additions"></div>
 
 <!--@@BLOCK:1@@-->
 
-<div class="modal hidden" id="modal">
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一条记忆">
   <div class="box">
     <h3>写一条记忆</h3>
     <div class="field"><label>内容（完整句子，包含谁/什么/为什么）</label><textarea id="add-text" rows="4"></textarea></div>
@@ -1076,7 +1080,7 @@
   </div>
 </div>
 
-<div class="modal hidden" id="kg-modal">
+<div class="modal hidden" id="kg-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一条知识">
   <div class="box">
     <h3>写一条知识</h3>
     <div class="field"><label>标题（一句结论，不是主题词）</label><input id="kg-title" placeholder="例如：venv 能隔离项目依赖"></div>
@@ -1091,7 +1095,7 @@
   </div>
 </div>
 
-<div class="modal hidden" id="note-modal">
+<div class="modal hidden" id="note-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一篇笔记">
   <div class="box">
     <h3>写一篇笔记</h3>
     <div class="field"><label>类型</label>
@@ -1112,7 +1116,7 @@
   </div>
 </div>
 
-<div class="modal hidden" id="skill-modal">
+<div class="modal hidden" id="skill-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="新建技能">
   <div class="box">
     <h3>新建技能</h3>
     <div class="field"><label>技能名（小写字母/数字/连字符）</label><input id="skill-name" placeholder="note-helper"></div>
@@ -1125,7 +1129,7 @@
   </div>
 </div>
 
-<div class="modal hidden" id="inject-modal">
+<div class="modal hidden" id="inject-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="会话注入预览">
   <div class="box" style="width:min(820px,100%)">
     <h3>会话注入预览</h3>
     <div class="sub" style="margin-bottom:10px">这就是 startup 会注入给模型的记忆包。只读预览，不会落盘、不会触发记忆加强。</div>
@@ -1139,7 +1143,7 @@
   </div>
 </div>
 
-<div class="modal hidden" id="upd-modal">
+<div class="modal hidden" id="upd-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="检查更新">
   <div class="box">
     <h3 id="upd-title">检查更新</h3>
     <div class="pre" id="upd-detail" style="margin:10px 0 4px"></div>
@@ -1169,7 +1173,7 @@
 </div>
 
 <!-- 长文本编辑弹窗：替代 prompt()（prompt 单行化多行内容，且不能换行预览） -->
-<div class="modal hidden" id="edit-modal">
+<div class="modal hidden" id="edit-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="编辑内容">
   <div class="box">
     <h3 id="edit-title">编辑内容</h3>
     <div class="field"><textarea id="edit-text" rows="8" spellcheck="false"></textarea></div>
@@ -1182,7 +1186,7 @@
 
 <!-- 通用确认弹���：破坏性/不可逆操作先问一句，防止点错。
      Esc = 取消，点遮罩 = 取消，默认焦点在「取消」上（手滑按回车不会执行）。 -->
-<div class="modal hidden" id="confirm-modal">
+<div class="modal hidden" id="confirm-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="确认操作">
   <div class="box" style="width:min(440px,100%)">
     <h3 id="confirm-title">确认操作</h3>
     <div class="sub" id="confirm-text" style="line-height:1.75;white-space:pre-wrap"></div>
@@ -1194,7 +1198,7 @@
 </div>
 
 <!-- FEAT-02: 实体档案卡浮层弹窗 -->
-<div class="modal hidden" id="entity-modal">
+<div class="modal hidden" id="entity-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="实体档案">
   <div class="box" style="width:min(600px,94vw);max-height:85vh;overflow-y:auto">
     <div class="row" style="align-items:center;margin-bottom:12px">
       <h3 id="entity-modal-title" style="margin:0">实体档案</h3>

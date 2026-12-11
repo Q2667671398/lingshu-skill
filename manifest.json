@@ -1,24 +1,24 @@
 {
-  "version": "6.32.12",
+  "version": "6.32.13",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "230834f4967fb67222ae09264494d214347117fbfd2487af55af51312d91412d",
-      "size": 599286
+      "sha256": "c71876eb41b9bab26bff41e6c56698498d32368127e80cda03049e50cfb65c3a",
+      "size": 600673
     },
     "README.md": {
-      "sha256": "c4cde9887757cae41a6e9731b5c2772fa16376f106a03dcca0cc21f087054747",
+      "sha256": "745af314cd2d63244deefd86121df9fde494ea92e9d440d3baf826313181f659",
       "size": 121302
     },
     "SKILL-lite.md": {
-      "sha256": "9f0c616ced158aeaf7631104455131e38a0382556a6a5c1d46c7d77faf75f04a",
+      "sha256": "d71805ff8ac5aeb07b15fca6c9ea1e83add75bb6710d37245a0e880e96e8c83f",
       "size": 4870
     },
     "SKILL-tiny.md": {
-      "sha256": "351f4900d7bfa401e40c717ec469f0d3acc5d1abcf5f32db6cfd8e3b16333468",
+      "sha256": "499b99220042bffd8931b15019139f060bbad9c6ee395a44f3d9b1f5b309e343",
       "size": 2439
     },
     "SKILL.md": {
-      "sha256": "38cdd933a55b9fe9d7eedae93e443f0f5f013cb6e9d34e70d686a59fc7623871",
+      "sha256": "e3f73ed30d0bc275df8ca310f4fd1c2c54a3108b16344eeaed21ceb1e772d00e",
       "size": 31038
     },
     "assets/lingshu-icon-preview.png": {
@@ -34,8 +34,8 @@
       "size": 53924
     },
     "assets/panel.html": {
-      "sha256": "ac1e211282e654c6b06e161f6ebf295b3d0fc1f5cd2357706d5c01884618acd1",
-      "size": 478964
+      "sha256": "8b3c8024413ae2e704ef272edb6ccd591ac968ec08b62b2c29d36c7ff9c0a368",
+      "size": 488133
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -146,7 +146,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "d702281973621aa2eaae58277386a727bc4f57d3a251fea3f897165d44149371",
+      "sha256": "45b3e8ab5bf6d0eaa99390172f554a0d8943c1748581011e52f8d1326964a227",
       "size": 1776
     },
     "scripts/anchor_retention.py": {
@@ -154,8 +154,8 @@
       "size": 2837
     },
     "scripts/app_context.py": {
-      "sha256": "d04d8f896ca25b304d5545efbdf5f7b2b766a1822e6922eebfc106a825331b90",
-      "size": 50830
+      "sha256": "3f1299479af3b1e30ad1b6554a4cf337a732840d573d99e3b707d6425124c8c4",
+      "size": 54659
     },
     "scripts/assembler.py": {
       "sha256": "80fff52d86f5b51b7b761c361206561fcaafcc1426ac1b98e8761daee50ae667",
