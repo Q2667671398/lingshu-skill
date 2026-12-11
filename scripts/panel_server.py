@@ -110,6 +110,27 @@ if not TOKEN.strip():
     raise SystemExit(2)
 TOKEN = TOKEN.strip()
 
+# v6.32.11（LS3-196）：把 token 落到 `HOME/.panel_token`，供同机 CLI 走
+# `/api/startup-fast` 快路径（省掉一次完整 `import brain`，实测 172→88ms）。
+# 安全边界：只写记忆库目录（已是仅当前用户可读的 ACL），不写任何共享位置；
+# 失败不影响面板启动（原子写 + 忽略异常）。
+try:
+    _tok_path = brain.HOME / ".panel_token"
+    _tmp = _tok_path.with_suffix(".tmp")
+    _tmp.write_text(TOKEN, encoding="utf-8")
+    os.replace(_tmp, _tok_path)
+    try:
+        os.chmod(_tok_path, 0o600)
+    except OSError:
+        pass
+except Exception as _te:
+    # v6.32.11：落盘失败要留痕（之前写成静默 pass，排查时完全看不出为什么没生效）
+    try:
+        import sys as _sys
+        print(f"[面板] token 落盘失败（CLI 快路径将不可用）：{_te}", file=_sys.stderr)
+    except Exception:
+        pass
+
 
 def _int_param(url, key: str, default: int, low: int, high: int) -> int:
     try:

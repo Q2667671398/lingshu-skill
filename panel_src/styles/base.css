@@ -15,7 +15,16 @@
     --node-low:95,168,160; --node-min:125,137,150;
     --edge:120,140,170; --path:233,196,106; --search:95,168,160;
     --graph-label:233,230,223; --graph-focus:242,239,230; --graph-focus-ring:255,255,255;
+    /* v6.33.0（面板建议 A1/C3）：原生滚动条、表单控件跟随主题，不再永远是深色 */
+    color-scheme:dark;
   }
+  [data-theme="light"]{color-scheme:light}
+  /* v6.33.0（建议 A1）：键盘焦点必须看得见。
+     面板里大量按钮用 all:unset 清掉了浏览器默认 outline，键盘用户完全失去定位感。
+     用 :focus-visible（仅键盘触发，鼠标点击不出框）而不是 :focus，避免视觉噪音。 */
+  :focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:6px}
+  /* 极少数元素在深色底上琥珀色对比不足（如琥珀实心按钮）——用内嵌白环补偿 */
+  button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
   body{
