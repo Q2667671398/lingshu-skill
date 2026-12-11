@@ -932,9 +932,9 @@ class Handler(BaseHTTPRequestHandler):
             # 动态生成而不是静态文件：图标路径与应用名要跟当前版本一致。
             import json as _json_pwa
             try:
-                _ver = _panel_version()
+                _ver = _repo_version()
             except Exception:
-                _ver = "?"
+                _ver = ""
             man = {
                 "name": "灵枢", "short_name": "灵枢",
                 "description": "类脑持久记忆 · 人格 · 成长",
