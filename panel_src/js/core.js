@@ -1194,11 +1194,30 @@ function renderDream(ov){
       }
     }
   }
+    // v6.32.8（LS3-172）：梦报告卡片——有 apply 配对时多一个"改动对照"折叠块。
     $("reports").innerHTML = (ov.dreams || []).length
-    ? ov.dreams.map(d => `<div class="card" style="margin-bottom:8px;padding:14px 16px">
+    ? ov.dreams.map(d => {
+        const diff = d.apply_diff;
+        let diffHtml = "";
+        if (diff && diff.length) {
+          const add = diff.filter(x => x.op === "+").length;
+          const del = diff.filter(x => x.op === "-").length;
+          const rows = diff.map(x => {
+            const cls = x.op === "+" ? "df-add" : (x.op === "-" ? "df-del" : "df-ctx");
+            const sign = x.op === " " ? " " : x.op;
+            return `<div class="${cls}">${esc(sign + " " + x.text)}</div>`;
+          }).join("");
+          diffHtml = `<details style="margin-top:8px">
+            <summary class="sub" style="cursor:pointer">应用前后改动：<span style="color:var(--green,#5fa860)">+${add}</span> / <span style="color:var(--red,#e66450)">−${del}</span></summary>
+            <div class="dream-diff">${rows}</div>
+          </details>`;
+        }
+        return `<div class="card" style="margin-bottom:8px;padding:14px 16px">
         <div class="sub" style="margin-bottom:6px">${esc(d.name)} · ${esc(d.mtime)}</div>
         <div class="pre small">${esc(d.content)}</div>
-      </div>`).join("")
+        ${diffHtml}
+      </div>`;
+      }).join("")
     : `<div class="empty">还没有梦报告。</div>`;
 
   // FEAT-01: 梦抽检样本卡片渲染
@@ -2137,6 +2156,10 @@ async function renderSettings(force){
 
 function switchTab(tab){
   S.tab = tab || "overview";
+  // v6.32.8（LS3-178）：记忆页首次进入时懒加载实体气泡图
+  if (S.tab === "memories" && typeof window.__lsEntCloud === "function") {
+    setTimeout(() => { try { window.__lsEntCloud(); } catch (_) {} }, 120);
+  }
   // 从人格页切走且还有未读高亮 → 看过即已读，下次进来不再闪
   if (S.tab !== "persona" && document.querySelector("#ai-changes tr.unread")) markAiChangesViewed();
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
@@ -5140,3 +5163,79 @@ document.addEventListener("click", (e) => {
   const b = document.getElementById("btn-lang");
   if (b) b.textContent = I18N.lang === "en" ? "中文" : "EN";
 })();
+
+
+// ── v6.32.8（LS3-178）：实体气泡图 ────────────────────────────────────
+// 数据来自 /api/entity-cloud（按提及次数汇总）；气泡直径 = 次数开方（面积可视化），
+// 点击复用已有的实体档案卡（/api/entity）。折叠状态记在 localStorage。
+(function entityCloud(){
+  const KEY = "ls-entcloud-collapsed";
+  let loaded = false;
+  function collapsed() { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } }
+  function setCollapsed(v) { try { localStorage.setItem(KEY, v ? "1" : "0"); } catch {} }
+
+  function sizeOf(count, maxCount) {
+    // 用开方映射到 26~64px：面积与次数近似成正比，不会因为一个超高频实体把别的压成点
+    const r = maxCount > 0 ? Math.sqrt(count) / Math.sqrt(maxCount) : 0;
+    return Math.round(26 + r * 38);
+  }
+  function colorOf(avg) {
+    // 平均重要度高的偏暖，低的偏冷
+    return avg >= 0.75 ? "#d9a441" : (avg >= 0.5 ? "#5fa8a0" : "#6e96dc");
+  }
+
+  async function render() {
+    const box = $("entity-cloud"), card = $("entity-cloud-card");
+    if (!box || !card) return;
+    let rows = [];
+    try { rows = await api("/api/entity-cloud?limit=60"); } catch { rows = []; }
+    if (!Array.isArray(rows) || !rows.length) { card.style.display = "none"; return; }
+    card.style.display = "";
+    const max = Math.max(...rows.map(r => r.count || 1));
+    box.innerHTML = rows.map(r => {
+      const d = sizeOf(r.count || 1, max);
+      const c = colorOf(Number(r.importance_avg) || 0.5);
+      const tip = `${r.name}｜提到 ${r.count} 次｜平均重要度 ${r.importance_avg}`;
+      return `<button type="button" class="ent-bubble" data-entity="${esc(r.name)}" title="${esc(tip)}"
+        style="width:${d}px;height:${d}px;border-color:${c};color:${c}">
+        <span>${esc(r.name.length > 6 ? r.name.slice(0, 5) + "…" : r.name)}</span>
+        <i>${r.count}</i></button>`;
+    }).join("");
+    loaded = true;
+  }
+
+  // 点击气泡 → 打开实体档案卡（复用 data-entity 的既有处理）
+  document.addEventListener("click", (e) => {
+    const tg = e.target.closest("#btn-entcloud-toggle");
+    if (tg) {
+      const box = $("entity-cloud");
+      const hide = box.style.display !== "none";
+      box.style.display = hide ? "none" : "";
+      tg.textContent = hide ? "展开" : "收起";
+      setCollapsed(hide);
+      return;
+    }
+    if (e.target.closest("#view-memories") && !loaded) render();
+  });
+
+  // 切到记忆页时按需加载一次——由 switchTab 体内的钩子触发（见该函数里的
+  // `window.__lsEntCloud` 调用）。用全局钩子而不是包裹 switchTab：
+  // 包裹会因函数声明/全局属性的绑定细节在不同环境下表现不一致。
+  window.__lsEntCloud = render;
+  // 恢复折叠偏好
+  if (collapsed()) {
+    const box = $("entity-cloud"), tg = $("btn-entcloud-toggle");
+    if (box) box.style.display = "none";
+    if (tg) tg.textContent = "展开";
+  }
+})();
+
+
+// ── v6.32.8（LS3-176）：PWA service worker 注册 ───────────────────────
+// 只注册、不缓存内容（sw.js 里明确不拦截 fetch）——面板数据必须实时。
+// 注册成功后浏览器才允许"添加到主屏幕"。失败静默：不支持的环境（file://）无影响。
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
