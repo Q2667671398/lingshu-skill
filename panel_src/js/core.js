@@ -5055,3 +5055,88 @@ function renderDrivesHistory(hist) {
   return `<div class="sub" style="margin:12px 0 4px">内驱演化（近段时间怎么涨的）</div>` +
          `<div class="chips" style="margin-bottom:2px">${legend}</div>` + svg;
 }
+
+
+// ── v6.32.7（LS3-212）：面板 i18n 基础设施 ───────────────────────────
+// 设计取舍：不做全量提取（面板有 1400+ 处中文，一次替换必漏且难回滚），
+// 只建**可增量接入**的机制：
+//   · 页面元素标 data-i18n="key"，启动时按当前语言替换文本；
+//   · JS 里新写的文案用 t("key", "中文回退") 取值；
+//   · 语言存 localStorage（ls-lang），默认 zh；标题栏加切换钮。
+// 现有中文没标 key 的保持原样——**中文环境下行为完全不变**，零风险。
+const I18N = {
+  lang: (function () {
+    try { return localStorage.getItem("ls-lang") || "zh"; } catch { return "zh"; }
+  })(),
+  dict: {
+    en: {
+      "nav.overview": "Overview",
+      "nav.memories": "Memories",
+      "nav.knowledge": "Knowledge",
+      "nav.persona": "Persona",
+      "nav.notes": "Notes",
+      "nav.emotion": "Mood",
+      "nav.growth": "Growth",
+      "nav.dream": "Dreams",
+      "nav.graph": "Graph",
+      "nav.skills": "Skills",
+      "nav.diary": "Diary",
+      "nav.logs": "Logs",
+      "nav.settings": "Settings",
+      "nav.data": "Data",
+      "nav.diag": "Diagnostics",
+      "common.reload": "Reload",
+      "common.save": "Save",
+      "common.cancel": "Cancel",
+      "common.delete": "Delete",
+      "common.search": "Search",
+      "common.loading": "Loading…",
+      "common.empty": "Nothing here yet",
+    },
+  },
+};
+function t(key, fallback) {
+  const d = I18N.dict[I18N.lang];
+  if (d && Object.prototype.hasOwnProperty.call(d, key)) return d[key];
+  return fallback != null ? fallback : key;
+}
+function applyI18n() {
+  try {
+    document.querySelectorAll("[data-i18n]").forEach(el => {
+      const k = el.getAttribute("data-i18n");
+      const v = I18N.dict[I18N.lang] && I18N.dict[I18N.lang][k];
+      if (v) el.textContent = v;
+    });
+    // 页签导航：按钮上的中文按 data-tab 映射
+    document.querySelectorAll("nav button[data-tab]").forEach(btn => {
+      const k = "nav." + btn.dataset.tab;
+      const v = I18N.dict[I18N.lang] && I18N.dict[I18N.lang][k];
+      if (!v) return;
+      const span = btn.querySelector("span:last-child");
+      if (span) span.textContent = v;
+    });
+    document.documentElement.lang = I18N.lang === "zh" ? "zh-CN" : "en";
+  } catch (e) {}
+}
+function setLang(lang) {
+  I18N.lang = lang === "en" ? "en" : "zh";
+  try { localStorage.setItem("ls-lang", I18N.lang); } catch {}
+  applyI18n();
+  // 切回中文要让原中文复原：重新加载最稳（面板数据量大，重建成本可控）
+  if (I18N.lang === "zh") setTimeout(() => location.reload(), 120);
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", applyI18n);
+else applyI18n();
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("#btn-lang");
+  if (!b) return;
+  const next = I18N.lang === "zh" ? "en" : "zh";
+  b.textContent = next === "en" ? "中文" : "EN";
+  setLang(next);
+});
+// 启动时按当前语言设置按钮文案
+(function () {
+  const b = document.getElementById("btn-lang");
+  if (b) b.textContent = I18N.lang === "en" ? "中文" : "EN";
+})();
