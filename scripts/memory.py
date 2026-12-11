@@ -2867,6 +2867,120 @@ def match_search_filters(rec: dict, filters: dict) -> bool:
     return True
 
 
+def search_memory(query: str, k: int = 10, include_archive: bool = True,
+                 include_dust: bool = True, include_folded: bool = True) -> list:
+    """v6.32.5（LS3-219）：纯关键词搜「已压缩/已归档/已折叠」的记忆。
+
+    与 recall 的分工：
+      · recall       = 语义模糊联想，走打分排序，默认只看活跃层；
+      · search_memory = **字面命中**，专门翻别人默认看不到的地方
+        （归档层 archive / 淡忘区 dust / 已折叠只剩 gist 的条目），
+        回答"这条我确定记过，但想不起来在哪"的场景。
+
+    实现刻意简单（子串 + 分词命中数），不复用 recall 的打分链路：
+    归档层动辄几百条，走 BM25/向量会把一次检索拖到秒级，而这里要的是"快而全"。
+    """
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    terms = [t for t in re.split(r"[\s,，、;；]+", q) if t] or [q]
+
+    pool = []
+    try:
+        for m in load_all():
+            layer = m.get("layer")
+            if layer in ("cortex", "hippo"):
+                pool.append(m)
+            elif layer == "dust" and include_dust:
+                pool.append(m)
+        if include_archive:
+            for m in load_archive():
+                pool.append(m)
+    except Exception as e:
+        log_event("search_memory", f"读取记忆失败：{e}", level="warn")
+        return []
+
+    hits = []
+    for m in pool:
+        if include_folded is False and m.get("folded"):
+            continue
+        # 搜正文 + gist + 标签；已折叠的正文在 folded_text 里
+        blob = " ".join([
+            str(m.get("text") or ""),
+            str(m.get("gist") or ""),
+            str(m.get("folded_text") or ""),
+            " ".join(str(t) for t in (m.get("tags") or [])),
+        ]).lower()
+        if not blob:
+            continue
+        score = sum(blob.count(t) for t in terms)
+        if score <= 0:
+            continue
+        # 全短语命中额外加分（更像用户真正想要的那条）
+        if q in blob:
+            score += 5
+        hits.append((score, m))
+
+    hits.sort(key=lambda x: (x[0], _num(x[1].get("created"), 0)), reverse=True)
+    out = []
+    for score, m in hits[:k]:
+        out.append({
+            "id": m.get("id"),
+            "layer": m.get("layer"),
+            "folded": bool(m.get("folded")),
+            "score": score,
+            "created": int(_num(m.get("created"), 0)),
+            "text": str(m.get("folded_text") or m.get("text") or m.get("gist") or ""),
+            "tags": list(m.get("tags") or []),
+        })
+    return out
+
+
+def recall_raw(memory_id: str) -> dict | None:
+    """v6.32.5（LS3-219）：按 id 取一条记忆的**原文**（含已折叠/已归档/淡忘）。
+
+    与 `memory show` 的区别：那个走注入口径（可能只给 gist），
+    这个明确返回 folded_text 优先的完整正文，供"我要看原话"的场景。
+    找不到返回 None（CLI 侧据此报错，不静默假成功）。
+    """
+    mid = (memory_id or "").strip()
+    if not mid:
+        return None
+    # 活跃层 + 淡忘
+    try:
+        for m in load_all():
+            if m.get("id") == mid:
+                return {
+                    "id": mid,
+                    "layer": m.get("layer"),
+                    "folded": bool(m.get("folded")),
+                    "text": str(m.get("folded_text") or m.get("text") or ""),
+                    "gist": str(m.get("gist") or ""),
+                    "tags": list(m.get("tags") or []),
+                    "created": int(_num(m.get("created"), 0)),
+                    "importance": round(_num(m.get("importance"), 0.5), 3),
+                }
+    except Exception as e:
+        log_event("recall_raw", f"活跃层读取失败：{e}", level="warn")
+    # 归档层
+    try:
+        for m in load_archive():
+            if m.get("id") == mid:
+                return {
+                    "id": mid,
+                    "layer": m.get("layer") or ARCHIVE_LAYER,
+                    "folded": bool(m.get("folded")),
+                    "text": str(m.get("folded_text") or m.get("text") or ""),
+                    "gist": str(m.get("gist") or ""),
+                    "tags": list(m.get("tags") or []),
+                    "created": int(_num(m.get("created"), 0)),
+                    "importance": round(_num(m.get("importance"), 0.5), 3),
+                }
+    except Exception as e:
+        log_event("recall_raw", f"归档层读取失败：{e}", level="warn")
+    return None
+
+
 def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
            strengthen: bool = True, include_dust: bool = False,
            include_archive: bool = False,
