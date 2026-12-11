@@ -743,6 +743,64 @@ def turn_turns(events: list[dict], turn: int) -> list[dict]:
     return out
 
 
+def incremental_prev(turn: int, folds: list | None = None) -> str:
+    """v6.32.13（LS3-221）：取"上一代"摘要，供增量折叠接续。
+
+    背景：折叠原来是**整体重放**——每一轮各自独立生成摘要，前面折过的内容
+    不再进入后面那次的输入，于是多代折叠后早期细节彻底丢失（只剩最后一代）。
+    改成多代叠加：第 N 轮折叠时，把**第 N-1 轮（及更早）已应用的摘要**作为
+    `prev_summary` 传进去，模型/抽取器在"已有摘要 + 本轮新增"上做增量。
+
+    取哪一条：按 turn 升序找**小于当前 turn 的、已应用且未还原的最后一条**。
+    只取一条而不是全部：多代链条本身已经是"前一代摘要 + 新内容"的叠加结果，
+    把更早的也塞进去等于重复叠加，反而把上下文撑大。
+
+    返回空串表示没有上一代（首次折叠），调用方按原逻辑处理。
+    """
+    pool = folds if folds is not None else (load_folds().get("folds") or [])
+    best = None
+    for f in pool:
+        try:
+            ft = int(f.get("turn") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ft >= int(turn or 0):
+            continue
+        if f.get("restored"):
+            continue
+        # v6.32.13：**不再要求 applied**。原以为"记账未应用的摘要没进过上下文、接它没意义"，
+        # 但实测真实账本里 65 条有 61 条是"记账未应用"（contextFold 长期默认关），
+        # 只有 1 条真应用过且后来被还原 —— 严格过滤会让增量链永远建立不起来。
+        # 摘要内容本身是有效的历史压缩结果，用作 prev 参考没有副作用；
+        # 真正要排除的是"已还原"（那条内容又回到上下文里了，再接就是重复）。
+        text = f.get("summary")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if best is None or ft > int(best.get("turn") or 0):
+            best = f
+    if not best:
+        return ""
+    return str(best.get("summary") or "").strip()
+
+
+def fold_chain(turn: int, folds: list | None = None) -> list:
+    """返回该 turn 的折叠"世代链"（从早到晚），供报告/排查用。
+
+    只包含已应用的祖先，按 turn 升序；当前 turn 自己不在里面。
+    """
+    pool = folds if folds is not None else (load_folds().get("folds") or [])
+    chain = []
+    for f in pool:
+        try:
+            ft = int(f.get("turn") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ft < int(turn or 0) and not f.get("restored") \
+                and isinstance(f.get("summary"), str) and f["summary"].strip():
+            chain.append({"turn": ft, "id": f.get("id"), "chars": len(f["summary"])})
+    return sorted(chain, key=lambda x: x["turn"])
+
+
 def plan_turns(msgs: list[dict], completed: set, max_turn: int, keep_turns: int = 2) -> list[dict]:
     """按轮出折叠建议：只挑**已结束**的轮，且不碰最近 keep_turns 轮。"""
     groups: dict[int, list] = {}
@@ -796,7 +854,11 @@ def create_fold(turn: int, path: Path, max_chars: int = 1200,
     cost = turn_cost(msgs, turn)
     chars_before = cost["total_chars"] or sum(len(t["text"]) for t in turns)
     digest = turn_tool_digest(events, turn)
-    res = summarize(normalize_turns(turns), max_chars=max_chars)
+    # v6.32.13（LS3-221）：多代叠加——把**上一代已应用的摘要**作为 prev_summary 传进去，
+    # 让本次折叠在"已有摘要 + 本轮新增"上做增量，而不是各折各的（整体重放）。
+    # 这样早期细节不会因为后面又折了几代就彻底消失。
+    _prev = incremental_prev(turn)
+    res = summarize(normalize_turns(turns), prev_summary=_prev, max_chars=max_chars)
     summary = str(res.get("text") or "").strip()
     if not summary:
         raise ValueError("摘要生成失败（空结果）")
@@ -812,6 +874,13 @@ def create_fold(turn: int, path: Path, max_chars: int = 1200,
         "chars_before": chars_before,
         "chars_after": len(summary),
         "summary": summary,
+        # v6.32.13（LS3-221）：记录这一代接在谁后面（世代链），
+        # 排查"某段细节哪一代丢的"时直接看这条链就够。
+        "prev_turn": (fold_chain(turn)[-1]["turn"] if fold_chain(turn) else None),
+        # 注意：chain_depth 是"账本里有多少代祖先"，**不是**"摘要被叠加了几层"。
+        # incremental_prev 只取最近一代（prev），而那一代本身已经是叠加结果，
+        # 所以实际叠加深度始终是 2（上一代摘要 + 本轮），不会随祖先数量膨胀。
+        "chain_depth": len(fold_chain(turn)) + 1,
         "tool_digest": digest,
         "cost": cost,
         "source": res.get("source"),

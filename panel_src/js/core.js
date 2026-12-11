@@ -30,12 +30,35 @@ function modeLabel(m){
     : m === "human" ? "拟人模式" : "自动（按话题切换）";
 }
 
+// v6.33.0（面板建议 B3）：可堆叠 toast 队列（最多 3 条）。
+// 旧实现是单例覆盖——连续操作只看得到最后一条，且 2.4s 必消失，错了也来不及看清。
+// 现在：① 最多同时 3 条，超出时先关最旧；② 普通提示 2.6s 自动消失，
+// 错误常驻（点一下关掉）——错误信息不该抢时间；③ 容器是 aria-live 区域（index.html），
+// 新条目自动被读屏器播报，不需要额外处理。
+const TOAST_MAX = 3;
 function toast(msg, err){
-  const t = $("toast");
-  t.textContent = msg;
-  t.className = err ? "on err" : "on";
-  clearTimeout(t._h);
-  t._h = setTimeout(() => t.className = "", 2400);
+  const host = $("toast");
+  if (!host) return;
+  const item = document.createElement("div");
+  item.className = err ? "toast-item err" : "toast-item";
+  item.textContent = msg;
+  if (err) {
+    item.title = "点击关闭";
+    item.style.cursor = "pointer";
+    item.addEventListener("click", () => item.remove(), { once: true });
+  }
+  host.appendChild(item);
+  // 动画：下一帧加 .on，让 CSS 过渡生效
+  requestAnimationFrame(() => { if (item.isConnected) item.classList.add("on"); });
+  // 超出上限：最旧的先退场
+  while (host.children.length > TOAST_MAX) host.firstElementChild.remove();
+  if (!err) {
+    setTimeout(() => {
+      item.classList.remove("on");
+      setTimeout(() => item.remove(), 260);   // 等过渡跑完再摘节点
+    }, 2600);
+  }
+  return item;
 }
 
 // N3: 全局兜底——任何未捕获异常 / Promise 拒绝都落到控制台 + toast，
@@ -2162,7 +2185,14 @@ function switchTab(tab){
   }
   // 从人格页切走且还有未读高亮 → 看过即已读，下次进来不再闪
   if (S.tab !== "persona" && document.querySelector("#ai-changes tr.unread")) markAiChangesViewed();
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("nav button").forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    // v6.33.0（面板建议 A4）：读屏器靠 aria-current 知道"当前在哪一页"，
+    // 只切 .active 类它读不出来。导航按钮是页签语义，用 "page"。
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + tab));
   // 页签写进地址栏：刷新/收藏回到同一页，发给别人也直接落到这一页（replaceState 不污染后退键）
   if (location.hash.slice(1) !== S.tab) {
@@ -5253,3 +5283,117 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
+
+
+// ===== MODAL A11Y（v6.33.0）=====
+// 面板建议 A2：所有 .modal 统一无障碍行为，且**不改任何调用点**。
+// 各页面开关弹窗仍然只是 classList.add/remove("hidden")，这里监听属性变化补上：
+//   · 打开时：记录当前焦点 → 焦点移进弹窗（优先 [autofocus]，否则首个可聚焦元素）
+//             → 锁定 Tab 在弹窗内循环 → 记 openModal
+//   · 关闭时：把焦点还给打开它的那个元素（找不到就落到 body，避免焦点丢到文档外）
+//   · Esc：统一关掉最上层弹窗（面板各弹窗原本各写各的 Esc，甚至有漏掉的）
+// 用 MutationObserver 而不是逐个包 open/close，是为了零调用点风险：30 处调用全部自动生效。
+(function () {
+  const MODAL_SEL = ".modal";
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  const isOpen = (el) => !!el && !el.classList.contains("hidden");
+  const openStack = [];          // 打开中的弹窗（栈：最后一个是最上层）
+  const restoreMap = new WeakMap();  // modal -> 打开前的 activeElement
+
+  function focusables(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE))
+      .filter(el => el.offsetParent !== null || el === document.activeElement);
+  }
+
+  function onOpen(m) {
+    if (openStack.includes(m)) return;
+    restoreMap.set(m, document.activeElement);
+    openStack.push(m);
+    // 焦点移入：优先 autofocus，否则第一个可聚焦元素，否则弹窗容器本身（tabindex=-1）
+    const cand = m.querySelector("[autofocus]") || focusables(m)[0] || m;
+    try { cand.focus({ preventScroll: false }); } catch (_) { /* 老浏览器忽略 */ }
+    // 弹窗打开时锁掉背景滚动，避免滚轮穿透
+    document.documentElement.style.overflow = "hidden";
+  }
+
+  function onClose(m) {
+    const i = openStack.indexOf(m);
+    if (i !== -1) openStack.splice(i, 1);
+    const prev = restoreMap.get(m);
+    restoreMap.delete(m);
+    if (!openStack.length) document.documentElement.style.overflow = "";
+    // 只把焦点还回去，且必须还是"能被聚焦的可见元素"——否则会抛或聚焦到隐藏节点
+    if (prev && prev.isConnected && typeof prev.focus === "function") {
+      try { prev.focus({ preventScroll: true }); } catch (_) { /* 忽略 */ }
+    }
+  }
+
+  // 监听 9 个弹窗容器的 class 变化（hidden 的增删即开/关）
+  const obs = new MutationObserver((records) => {
+    for (const r of records) {
+      const m = r.target;
+      if (!(m instanceof Element) || !m.matches(MODAL_SEL)) continue;
+      if (isOpen(m)) onOpen(m); else onClose(m);
+    }
+  });
+  function watchAll() {
+    document.querySelectorAll(MODAL_SEL).forEach((m) => {
+      if (m._lsWatched) return;
+      m._lsWatched = true;
+      obs.observe(m, { attributes: true, attributeFilter: ["class"] });
+      // 初始就打开着的（少见）也补一次
+      if (isOpen(m)) onOpen(m);
+    });
+  }
+  watchAll();
+  // 弹窗是静态写在 index.html 里的，DOMContentLoaded 之后再补扫一次（脚本可能早于 DOM）
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchAll);
+  } else {
+    setTimeout(watchAll, 0);
+  }
+
+  // 统一 Esc：只关最上层（嵌套弹窗不会被一口气全关）
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !openStack.length) return;
+    const top = openStack[openStack.length - 1];
+    // 让原有的"取消"按钮做真正的关闭动作（保留各弹窗自己的收尾逻辑，如重置表单）
+    const cancel = top.querySelector("#add-cancel,#kg-cancel,#note-cancel,#skill-cancel," +
+                                     "[id$='-close'],[id$='-cancel'],.modal-close");
+    if (cancel) {
+      e.preventDefault();
+      cancel.click();
+    } else {
+      e.preventDefault();
+      top.classList.add("hidden");
+    }
+  }, true);
+
+  // Tab 焦点陷阱：只在最上层弹窗内循环（含反向 Shift+Tab）
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || !openStack.length) return;
+    const top = openStack[openStack.length - 1];
+    const list = focusables(top);
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1];
+    const cur = document.activeElement;
+    if (e.shiftKey) {
+      if (cur === first || !top.contains(cur)) { e.preventDefault(); last.focus(); }
+    } else if (cur === last || !top.contains(cur)) {
+      e.preventDefault(); first.focus();
+    }
+  }, true);
+})();
+
+// ===== ORB FALLBACK（v6.33.0）=====
+// 左上角品牌图标走 /icon.png（服务端路由）。自定义面板目录、静态路由异常或
+// 离线快照下可能取不到——此时不要显示浏览器默认破图，直接隐藏，留纯文字品牌。
+(function () {
+  var orb = document.querySelector("img.orb");
+  if (!orb) return;
+  var hide = function () { orb.style.display = "none"; };
+  // 脚本执行时可能已经加载失败（error 在绑定前就触发过）→ 用 complete/naturalWidth 兜底判断
+  if (orb.complete && orb.naturalWidth === 0) { hide(); return; }
+  orb.addEventListener("error", hide, { once: true });
+})();

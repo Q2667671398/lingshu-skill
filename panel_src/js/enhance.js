@@ -31,6 +31,16 @@
     document.documentElement.setAttribute("data-density", prefs.density === "compact" ? "compact" : "cozy");
   }
   apply();
+  // v6.33.0（面板建议 C3）：原来"跟随系统"只在启动时判断一次，系统切换深/浅色
+  // 页面纹丝不动。补一条监听：仅当用户选的是 auto 时才跟随（显式选了深/浅就不该被覆盖）。
+  try {
+    var mq = window.matchMedia && matchMedia("(prefers-color-scheme: light)");
+    if (mq) {
+      var onScheme = function () { if (prefs.theme === "auto") apply(); };
+      if (mq.addEventListener) mq.addEventListener("change", onScheme);
+      else if (mq.addListener) mq.addListener(onScheme);   // 老浏览器回退
+    }
+  } catch (e) { /* 环境不支持就保持启动时的行为 */ }
 
   var dock = document.createElement("section");
   dock.id = "ls-dock";

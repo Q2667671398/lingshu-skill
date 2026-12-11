@@ -52,7 +52,7 @@
     object-fit:contain;display:block;
     box-shadow:0 0 14px rgba(217,164,65,.28);
   }
-  .brand small{display:block;font-weight:400;font-size:10px;color:var(--faint);letter-spacing:1.4px}
+  .brand small{display:block;font-weight:400;font-size:11px;color:var(--faint);letter-spacing:1.4px}
   nav{display:flex;flex-direction:column;gap:4px}
   nav button{
     all:unset;cursor:pointer;padding:9px 12px;border-radius:9px;color:var(--muted);
@@ -65,7 +65,7 @@
      标题只做视觉分层，不参与点击（pointer-events:none），也不抢焦点。 */
   nav .nav-group{display:flex;flex-direction:column;gap:2px;margin-top:8px}
   nav .nav-label{
-    font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);
+    font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
     padding:4px 12px 2px;pointer-events:none;user-select:none;
   }
   nav .nav-group button{padding:7px 12px}
@@ -218,6 +218,8 @@
     vertical-align:-2px;border:2px solid rgba(0,0,0,.25);border-top-color:#1a1206;
     border-radius:50%;animation:btnspin .7s linear infinite}
   button.ghost:disabled,button.iconbtn:disabled,button.mini:disabled{opacity:.45;cursor:not-allowed}
+  /* v6.33.0（建议 A5）：可点击控件最小 24×24，避免小按钮难点中（WCAG 2.5.8） */
+  #ls-refresh,#ls-toggle,.iconbtn,button.mini{min-height:24px}
   button:disabled{filter:saturate(.6)}
   button.ghost{
     all:unset;cursor:pointer;padding:9px 15px;border-radius:9px;border:1px solid var(--line);
@@ -251,10 +253,17 @@
   .modal{position:fixed;inset:0;background:rgba(4,6,9,.72);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:50;padding:24px}
   .modal .box{width:min(520px,100%);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;max-height:88vh;overflow:auto}
   .modal h3{margin:0 0 16px;font-size:16px;font-weight:600}
-  #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;
-    background:#e9e6df;color:#12151a;padding:10px 18px;border-radius:10px;font-size:13px;font-weight:500;z-index:99;pointer-events:none}
-  #toast.on{opacity:1;transform:translateX(-50%)}
-  #toast.err{background:#c96b5f;color:#fff}
+  /* v6.33.0（面板建议 B3）：toast 改为底部居中的条目栈（最多 3 条）。
+     容器本身不吃点击（pointer-events:none），只有错误条目可点关闭。 */
+  .toast-host{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:99;
+    display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;
+    max-width:min(92vw,520px)}
+  .toast-item{background:#e9e6df;color:#12151a;padding:10px 18px;border-radius:10px;
+    font-size:13px;font-weight:500;opacity:0;transform:translateY(12px);
+    transition:opacity .24s ease,transform .24s ease;max-width:100%;
+    overflow-wrap:anywhere}
+  .toast-item.on{opacity:1;transform:translateY(0)}
+  .toast-item.err{background:#a8423a;color:#fff;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,.35)}
   .statline{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:13px}
   .statline:last-child{border-bottom:none}
   .statline span{color:var(--muted)}

@@ -64,7 +64,7 @@
     object-fit:contain;display:block;
     box-shadow:0 0 14px rgba(217,164,65,.28);
   }
-  .brand small{display:block;font-weight:400;font-size:10px;color:var(--faint);letter-spacing:1.4px}
+  .brand small{display:block;font-weight:400;font-size:11px;color:var(--faint);letter-spacing:1.4px}
   nav{display:flex;flex-direction:column;gap:4px}
   nav button{
     all:unset;cursor:pointer;padding:9px 12px;border-radius:9px;color:var(--muted);
@@ -77,7 +77,7 @@
      标题只做视觉分层，不参与点击（pointer-events:none），也不抢焦点。 */
   nav .nav-group{display:flex;flex-direction:column;gap:2px;margin-top:8px}
   nav .nav-label{
-    font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);
+    font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
     padding:4px 12px 2px;pointer-events:none;user-select:none;
   }
   nav .nav-group button{padding:7px 12px}
@@ -230,6 +230,8 @@
     vertical-align:-2px;border:2px solid rgba(0,0,0,.25);border-top-color:#1a1206;
     border-radius:50%;animation:btnspin .7s linear infinite}
   button.ghost:disabled,button.iconbtn:disabled,button.mini:disabled{opacity:.45;cursor:not-allowed}
+  /* v6.33.0（建议 A5）：可点击控件最小 24×24，避免小按钮难点中（WCAG 2.5.8） */
+  #ls-refresh,#ls-toggle,.iconbtn,button.mini{min-height:24px}
   button:disabled{filter:saturate(.6)}
   button.ghost{
     all:unset;cursor:pointer;padding:9px 15px;border-radius:9px;border:1px solid var(--line);
@@ -263,10 +265,17 @@
   .modal{position:fixed;inset:0;background:rgba(4,6,9,.72);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:50;padding:24px}
   .modal .box{width:min(520px,100%);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;max-height:88vh;overflow:auto}
   .modal h3{margin:0 0 16px;font-size:16px;font-weight:600}
-  #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;
-    background:#e9e6df;color:#12151a;padding:10px 18px;border-radius:10px;font-size:13px;font-weight:500;z-index:99;pointer-events:none}
-  #toast.on{opacity:1;transform:translateX(-50%)}
-  #toast.err{background:#c96b5f;color:#fff}
+  /* v6.33.0（面板建议 B3）：toast 改为底部居中的条目栈（最多 3 条）。
+     容器本身不吃点击（pointer-events:none），只有错误条目可点关闭。 */
+  .toast-host{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:99;
+    display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;
+    max-width:min(92vw,520px)}
+  .toast-item{background:#e9e6df;color:#12151a;padding:10px 18px;border-radius:10px;
+    font-size:13px;font-weight:500;opacity:0;transform:translateY(12px);
+    transition:opacity .24s ease,transform .24s ease;max-width:100%;
+    overflow-wrap:anywhere}
+  .toast-item.on{opacity:1;transform:translateY(0)}
+  .toast-item.err{background:#a8423a;color:#fff;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,.35)}
   .statline{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:13px}
   .statline:last-child{border-bottom:none}
   .statline span{color:var(--muted)}
@@ -403,11 +412,12 @@
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
-     （浏览器/读屏器会打断当前朗读播报）。默认隐藏，避免空元素反复播报。 -->
-<div id="net-banner" role="alert" aria-live="assertive" hidden>面板连接中断，正在重试…</div>
+     （读屏器会打断当前朗读播报）。默认由 CSS display:none 隐藏，仅 .on 时显示。 -->
+<div id="net-banner" role="alert" aria-live="assertive">面板连接中断，正在重试…</div>
 <div class="app">
   <aside>
     <div class="brand">
+      <!-- 图标路由取不到时由 JS 隐藏（见 core.js 的 orb 兜底），避免显示破图 -->
       <img class="orb" src="/icon.png" alt="" aria-hidden="true">
       <div>灵枢<small>类脑记忆</small></div>
       <!-- 页头常驻版本号：内容由 /api/overview 的 source.version 填（后端读仓库 SKILL.md），
@@ -1438,7 +1448,10 @@
   </main>
 </div>
 
-<div id="toast" class=""></div>
+<!-- v6.33.0（面板建议 A3/B3）：toast 从"单例覆盖"改为可堆叠队列（最多 3 条）。
+     role=status + aria-live=polite：读屏器会读出每条提示，但不会打断正在朗读的内容；
+     错误条目仍由 .err 标识颜色，且常驻到手动关闭（点一下消失）。 -->
+<div id="toast" class="toast-host" role="status" aria-live="polite" aria-atomic="false" aria-relevant="additions"></div>
 
 <script>
 // 顶部进度条已移除（来回扫的加载条太碍眼）。保留空壳接口，免得调用点报错。
@@ -1448,7 +1461,7 @@ function topProgress(){
 const progress = topProgress();
 </script>
 
-<div class="modal hidden" id="modal">
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一条记忆">
   <div class="box">
     <h3>写一条记忆</h3>
     <div class="field"><label>内容（完整句子，包含谁/什么/为什么）</label><textarea id="add-text" rows="4"></textarea></div>
@@ -1471,7 +1484,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<div class="modal hidden" id="kg-modal">
+<div class="modal hidden" id="kg-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一条知识">
   <div class="box">
     <h3>写一条知识</h3>
     <div class="field"><label>标题（一句结论，不是主题词）</label><input id="kg-title" placeholder="例如：venv 能隔离项目依赖"></div>
@@ -1486,7 +1499,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<div class="modal hidden" id="note-modal">
+<div class="modal hidden" id="note-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="写一篇笔记">
   <div class="box">
     <h3>写一篇笔记</h3>
     <div class="field"><label>类型</label>
@@ -1507,7 +1520,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<div class="modal hidden" id="skill-modal">
+<div class="modal hidden" id="skill-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="新建技能">
   <div class="box">
     <h3>新建技能</h3>
     <div class="field"><label>技能名（小写字母/数字/连字符）</label><input id="skill-name" placeholder="note-helper"></div>
@@ -1520,7 +1533,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<div class="modal hidden" id="inject-modal">
+<div class="modal hidden" id="inject-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="会话注入预览">
   <div class="box" style="width:min(820px,100%)">
     <h3>会话注入预览</h3>
     <div class="sub" style="margin-bottom:10px">这就是 startup 会注入给模型的记忆包。只读预览，不会落盘、不会触发记忆加强。</div>
@@ -1534,7 +1547,7 @@ const progress = topProgress();
   </div>
 </div>
 
-<div class="modal hidden" id="upd-modal">
+<div class="modal hidden" id="upd-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="检查更新">
   <div class="box">
     <h3 id="upd-title">检查更新</h3>
     <div class="pre" id="upd-detail" style="margin:10px 0 4px"></div>
@@ -1564,7 +1577,7 @@ const progress = topProgress();
 </div>
 
 <!-- 长文本编辑弹窗：替代 prompt()（prompt 单行化多行内容，且不能换行预览） -->
-<div class="modal hidden" id="edit-modal">
+<div class="modal hidden" id="edit-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="编辑内容">
   <div class="box">
     <h3 id="edit-title">编辑内容</h3>
     <div class="field"><textarea id="edit-text" rows="8" spellcheck="false"></textarea></div>
@@ -1577,7 +1590,7 @@ const progress = topProgress();
 
 <!-- 通用确认弹���：破坏性/不可逆操作先问一句，防止点错。
      Esc = 取消，点遮罩 = 取消，默认焦点在「取消」上（手滑按回车不会执行）。 -->
-<div class="modal hidden" id="confirm-modal">
+<div class="modal hidden" id="confirm-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="确认操作">
   <div class="box" style="width:min(440px,100%)">
     <h3 id="confirm-title">确认操作</h3>
     <div class="sub" id="confirm-text" style="line-height:1.75;white-space:pre-wrap"></div>
@@ -1589,7 +1602,7 @@ const progress = topProgress();
 </div>
 
 <!-- FEAT-02: 实体档案卡浮层弹窗 -->
-<div class="modal hidden" id="entity-modal">
+<div class="modal hidden" id="entity-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="实体档案">
   <div class="box" style="width:min(600px,94vw);max-height:85vh;overflow-y:auto">
     <div class="row" style="align-items:center;margin-bottom:12px">
       <h3 id="entity-modal-title" style="margin:0">实体档案</h3>
@@ -2544,12 +2557,35 @@ function modeLabel(m){
     : m === "human" ? "拟人模式" : "自动（按话题切换）";
 }
 
+// v6.33.0（面板建议 B3）：可堆叠 toast 队列（最多 3 条）。
+// 旧实现是单例覆盖——连续操作只看得到最后一条，且 2.4s 必消失，错了也来不及看清。
+// 现在：① 最多同时 3 条，超出时先关最旧；② 普通提示 2.6s 自动消失，
+// 错误常驻（点一下关掉）——错误信息不该抢时间；③ 容器是 aria-live 区域（index.html），
+// 新条目自动被读屏器播报，不需要额外处理。
+const TOAST_MAX = 3;
 function toast(msg, err){
-  const t = $("toast");
-  t.textContent = msg;
-  t.className = err ? "on err" : "on";
-  clearTimeout(t._h);
-  t._h = setTimeout(() => t.className = "", 2400);
+  const host = $("toast");
+  if (!host) return;
+  const item = document.createElement("div");
+  item.className = err ? "toast-item err" : "toast-item";
+  item.textContent = msg;
+  if (err) {
+    item.title = "点击关闭";
+    item.style.cursor = "pointer";
+    item.addEventListener("click", () => item.remove(), { once: true });
+  }
+  host.appendChild(item);
+  // 动画：下一帧加 .on，让 CSS 过渡生效
+  requestAnimationFrame(() => { if (item.isConnected) item.classList.add("on"); });
+  // 超出上限：最旧的先退场
+  while (host.children.length > TOAST_MAX) host.firstElementChild.remove();
+  if (!err) {
+    setTimeout(() => {
+      item.classList.remove("on");
+      setTimeout(() => item.remove(), 260);   // 等过渡跑完再摘节点
+    }, 2600);
+  }
+  return item;
 }
 
 // N3: 全局兜底——任何未捕获异常 / Promise 拒绝都落到控制台 + toast，
@@ -4676,7 +4712,14 @@ function switchTab(tab){
   }
   // 从人格页切走且还有未读高亮 → 看过即已读，下次进来不再闪
   if (S.tab !== "persona" && document.querySelector("#ai-changes tr.unread")) markAiChangesViewed();
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("nav button").forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    // v6.33.0（面板建议 A4）：读屏器靠 aria-current 知道"当前在哪一页"，
+    // 只切 .active 类它读不出来。导航按钮是页签语义，用 "page"。
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + tab));
   // 页签写进地址栏：刷新/收藏回到同一页，发给别人也直接落到这一页（replaceState 不污染后退键）
   if (location.hash.slice(1) !== S.tab) {
@@ -7767,6 +7810,120 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
+
+
+// ===== MODAL A11Y（v6.33.0）=====
+// 面板建议 A2：所有 .modal 统一无障碍行为，且**不改任何调用点**。
+// 各页面开关弹窗仍然只是 classList.add/remove("hidden")，这里监听属性变化补上：
+//   · 打开时：记录当前焦点 → 焦点移进弹窗（优先 [autofocus]，否则首个可聚焦元素）
+//             → 锁定 Tab 在弹窗内循环 → 记 openModal
+//   · 关闭时：把焦点还给打开它的那个元素（找不到就落到 body，避免焦点丢到文档外）
+//   · Esc：统一关掉最上层弹窗（面板各弹窗原本各写各的 Esc，甚至有漏掉的）
+// 用 MutationObserver 而不是逐个包 open/close，是为了零调用点风险：30 处调用全部自动生效。
+(function () {
+  const MODAL_SEL = ".modal";
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  const isOpen = (el) => !!el && !el.classList.contains("hidden");
+  const openStack = [];          // 打开中的弹窗（栈：最后一个是最上层）
+  const restoreMap = new WeakMap();  // modal -> 打开前的 activeElement
+
+  function focusables(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE))
+      .filter(el => el.offsetParent !== null || el === document.activeElement);
+  }
+
+  function onOpen(m) {
+    if (openStack.includes(m)) return;
+    restoreMap.set(m, document.activeElement);
+    openStack.push(m);
+    // 焦点移入：优先 autofocus，否则第一个可聚焦元素，否则弹窗容器本身（tabindex=-1）
+    const cand = m.querySelector("[autofocus]") || focusables(m)[0] || m;
+    try { cand.focus({ preventScroll: false }); } catch (_) { /* 老浏览器忽略 */ }
+    // 弹窗打开时锁掉背景滚动，避免滚轮穿透
+    document.documentElement.style.overflow = "hidden";
+  }
+
+  function onClose(m) {
+    const i = openStack.indexOf(m);
+    if (i !== -1) openStack.splice(i, 1);
+    const prev = restoreMap.get(m);
+    restoreMap.delete(m);
+    if (!openStack.length) document.documentElement.style.overflow = "";
+    // 只把焦点还回去，且必须还是"能被聚焦的可见元素"——否则会抛或聚焦到隐藏节点
+    if (prev && prev.isConnected && typeof prev.focus === "function") {
+      try { prev.focus({ preventScroll: true }); } catch (_) { /* 忽略 */ }
+    }
+  }
+
+  // 监听 9 个弹窗容器的 class 变化（hidden 的增删即开/关）
+  const obs = new MutationObserver((records) => {
+    for (const r of records) {
+      const m = r.target;
+      if (!(m instanceof Element) || !m.matches(MODAL_SEL)) continue;
+      if (isOpen(m)) onOpen(m); else onClose(m);
+    }
+  });
+  function watchAll() {
+    document.querySelectorAll(MODAL_SEL).forEach((m) => {
+      if (m._lsWatched) return;
+      m._lsWatched = true;
+      obs.observe(m, { attributes: true, attributeFilter: ["class"] });
+      // 初始就打开着的（少见）也补一次
+      if (isOpen(m)) onOpen(m);
+    });
+  }
+  watchAll();
+  // 弹窗是静态写在 index.html 里的，DOMContentLoaded 之后再补扫一次（脚本可能早于 DOM）
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchAll);
+  } else {
+    setTimeout(watchAll, 0);
+  }
+
+  // 统一 Esc：只关最上层（嵌套弹窗不会被一口气全关）
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !openStack.length) return;
+    const top = openStack[openStack.length - 1];
+    // 让原有的"取消"按钮做真正的关闭动作（保留各弹窗自己的收尾逻辑，如重置表单）
+    const cancel = top.querySelector("#add-cancel,#kg-cancel,#note-cancel,#skill-cancel," +
+                                     "[id$='-close'],[id$='-cancel'],.modal-close");
+    if (cancel) {
+      e.preventDefault();
+      cancel.click();
+    } else {
+      e.preventDefault();
+      top.classList.add("hidden");
+    }
+  }, true);
+
+  // Tab 焦点陷阱：只在最上层弹窗内循环（含反向 Shift+Tab）
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || !openStack.length) return;
+    const top = openStack[openStack.length - 1];
+    const list = focusables(top);
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1];
+    const cur = document.activeElement;
+    if (e.shiftKey) {
+      if (cur === first || !top.contains(cur)) { e.preventDefault(); last.focus(); }
+    } else if (cur === last || !top.contains(cur)) {
+      e.preventDefault(); first.focus();
+    }
+  }, true);
+})();
+
+// ===== ORB FALLBACK（v6.33.0）=====
+// 左上角品牌图标走 /icon.png（服务端路由）。自定义面板目录、静态路由异常或
+// 离线快照下可能取不到——此时不要显示浏览器默认破图，直接隐藏，留纯文字品牌。
+(function () {
+  var orb = document.querySelector("img.orb");
+  if (!orb) return;
+  var hide = function () { orb.style.display = "none"; };
+  // 脚本执行时可能已经加载失败（error 在绑定前就触发过）→ 用 complete/naturalWidth 兜底判断
+  if (orb.complete && orb.naturalWidth === 0) { hide(); return; }
+  orb.addEventListener("error", hide, { once: true });
+})();
 </script>
 
 <!-- ================= 自定义面板管理（导航「面板」按钮 + 覆盖层菜单） ================= -->
@@ -8322,6 +8479,16 @@ if ("serviceWorker" in navigator) {
     document.documentElement.setAttribute("data-density", prefs.density === "compact" ? "compact" : "cozy");
   }
   apply();
+  // v6.33.0（面板建议 C3）：原来"跟随系统"只在启动时判断一次，系统切换深/浅色
+  // 页面纹丝不动。补一条监听：仅当用户选的是 auto 时才跟随（显式选了深/浅就不该被覆盖）。
+  try {
+    var mq = window.matchMedia && matchMedia("(prefers-color-scheme: light)");
+    if (mq) {
+      var onScheme = function () { if (prefs.theme === "auto") apply(); };
+      if (mq.addEventListener) mq.addEventListener("change", onScheme);
+      else if (mq.addListener) mq.addListener(onScheme);   // 老浏览器回退
+    }
+  } catch (e) { /* 环境不支持就保持启动时的行为 */ }
 
   var dock = document.createElement("section");
   dock.id = "ls-dock";
