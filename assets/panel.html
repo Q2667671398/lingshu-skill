@@ -354,6 +354,18 @@
   border:1px solid rgba(128,128,128,.35);white-space:nowrap;
 }
 .brand .ver:empty{display:none}
+
+
+/* v6.32.5（LS3-174）：日记/笔记 Markdown 渲染样式（mdToHtml 产出） */
+.md-body { line-height: 1.85; font-size: 13.5px; }
+.md-body p { margin: 0 0 10px; }
+.md-body h3, .md-body h4, .md-body h5, .md-body h6 { margin: 16px 0 8px; font-size: 14.5px; color: var(--amber); }
+.md-body ul, .md-body ol { margin: 0 0 10px; padding-left: 22px; }
+.md-body li { margin: 3px 0; }
+.md-body code { background: var(--surface2); border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, monospace; font-size: 12px; }
+.md-body pre { background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; }
+.md-body pre code { background: none; padding: 0; }
+.md-body strong { color: var(--fg); }
 </style>
 </head>
 <body>
@@ -1009,7 +1021,7 @@
             <b id="diary-note-title" style="font-size:14px;color:var(--text)">加载日记中…</b>
             <span id="diary-note-mood" class="badge" style="margin-left:auto;background:rgba(217,164,65,.18);color:var(--amber)"></span>
           </div>
-          <div id="diary-note-body" style="font-size:13px;line-height:1.75;white-space:pre-wrap;color:var(--text)"></div>
+          <div id="diary-note-body" style="font-size:13px;line-height:1.75;color:var(--text)" class="md-body"></div>
         </div>
         <pre id="diary-out" class="pre" style="display:none;margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
       </div>
@@ -1071,7 +1083,7 @@
               <b id="daily-note-title" style="font-size:13.5px;color:var(--text)">加载日记中…</b>
               <span id="daily-note-mood" class="badge" style="margin-left:auto;background:rgba(217,164,65,.18);color:var(--amber)"></span>
             </div>
-            <div id="daily-note-body" style="font-size:12.5px;line-height:1.7;white-space:pre-wrap;color:var(--text)"></div>
+            <div id="daily-note-body" style="font-size:12.5px;line-height:1.7;color:var(--text)" class="md-body"></div>
           </div>
           <pre id="daily-out" class="pre" style="display:none;margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
         </div>
@@ -3299,7 +3311,8 @@ function renderCurrentJournal(){
     } else {
       p.title.textContent = cur.title || `日记 · ${cur.date || ""}`;
       if (p.mood) p.mood.textContent = cur.mood ? `当时心境: ${cur.mood}` : "";
-      p.body.textContent = cur.body || "（日记内容为空）";
+      // v6.32.5（LS3-174）：日记正文按 Markdown 渲染（标题/列表/粗体/代码块）
+      p.body.innerHTML = cur.body ? mdToHtml(cur.body) : "（日记内容为空）";
       if (p.date) p.date.textContent = cur.date || `${_journalIdx + 1}/${_journalList.length}`;
       if (p.prev) p.prev.disabled = (_journalIdx >= _journalList.length - 1);
       if (p.next) p.next.disabled = (_journalIdx <= 0);
@@ -3325,6 +3338,8 @@ function renderEvolved(p){
       likes.map(x => `<span class="chip good" title="${esc((x && x.evidence) ? "证据：" + x.evidence.join("、") : "")}">${esc(chipText(x))}</span>`).join("") +
       dislikes.map(x => `<span class="chip bad" title="${esc((x && x.evidence) ? "证据：" + x.evidence.join("、") : "")}">${esc(chipText(x))}</span>`).join("") + `</div>`;
   }
+  // v6.32.5（LS3-158）：内驱演化折线（history 里 drives.* 的 from→to 序列）
+  try { html += renderDrivesHistory(p.history); } catch (e) {}
   $("evolved").innerHTML = html || `<div class="sub">还没有长出新东西。每次做梦都可能留下痕迹。</div>`;
 
   // IDEA-03: 渲染特质雷达图 (SVG 纯前端绘制)
@@ -7271,6 +7286,243 @@ document.addEventListener("click", async (e) => {
     btn.textContent = old;
   }
 });
+
+
+// ── v6.32.5（LS3-171）：概览页卡片可折叠 + 记住偏好 ────────────────
+// 做法：给概览页每张 .card 自动插入一个折叠钮（不改 HTML 结构），
+// 折叠状态存 localStorage（ls-card-fold），下次打开自动恢复。
+// 用"卡片内第一个标题文本"作为稳定 key——卡片顺序/数量变化也不会串。
+(function collapsibleCards(){
+  const KEY = "ls-card-fold";
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } }
+  function save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch {} }
+  function cardKey(card) {
+    const h = card.querySelector("h2, h3, .name");
+    const t = h ? h.textContent.trim().slice(0, 24) : "";
+    return t || ("card-" + Array.prototype.indexOf.call(card.parentNode.children, card));
+  }
+  function apply() {
+    const view = document.getElementById("view-overview");
+    if (!view) return;
+    const state = load();
+    view.querySelectorAll(":scope > .card, :scope > .hero, :scope > .card.hidden").forEach(card => {
+      if (card.dataset.foldedInit === "1") return;
+      const k = cardKey(card);
+      // 折叠钮放在卡片右上角
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "iconbtn";
+      btn.title = "折叠/展开这块（偏好会被记住）";
+      btn.style.cssText = "position:absolute;top:8px;right:10px;z-index:2;opacity:.55";
+      btn.textContent = "▾";
+      if (getComputedStyle(card).position === "static") card.style.position = "relative";
+      const toggle = (fold) => {
+        card.classList.toggle("card-folded", fold);
+        btn.textContent = fold ? "▸" : "▾";
+        btn.style.opacity = fold ? "1" : ".55";
+        const st = load(); st[k] = fold; save(st);
+      };
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggle(!card.classList.contains("card-folded"));
+      });
+      card.appendChild(btn);
+      card.dataset.foldedInit = "1";
+      if (state[k]) toggle(true);
+      else btn.style.opacity = ".25";   // 默认半隐，hover 才明显
+    });
+  }
+  // .card-folded：只留标题行，隐藏其余内容
+  const css = document.createElement("style");
+  css.textContent = ".card-folded > *:not(button):not(h2):not(h3) { display:none !important; }" +
+                    ".card-folded { padding-bottom:10px !important; min-height:0 !important; }" +
+                    ".card:hover > button[title^='折叠'] { opacity:.9 !important; }";
+  document.head.appendChild(css);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply);
+  else apply();
+  // 概览页每次重新渲染后补挂（数据刷新会重建 DOM）
+  setInterval(apply, 2500);
+})();
+
+
+// ── v6.32.5（LS3-174）：日记/笔记正文的轻量 Markdown 渲染 ─────────────
+// 为什么自己做：面板零依赖不引第三方 md 库。只支持日记实际会用到的子集：
+//   标题(#/#) · 无序列表(-/*) · 有序列表(1.) · 粗体(**x**) · 行内代码(`x`) · 代码块(```)
+//   段落/换行。安全策略：**先 esc() 再替换**——所有用户内容在生成 HTML 前已转义，
+//   替换只插入我们自己写的标签，不存在 XSS 面。
+function mdToHtml(src) {
+  const lines = String(src == null ? "" : src).replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inCode = false, codeBuf = [], listType = null;
+  const closeList = () => { if (listType) { out.push("</" + listType + ">"); listType = null; } };
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  for (const raw of lines) {
+    const line = raw;
+    if (/^\s*```/.test(line)) {
+      if (inCode) { out.push("<pre><code>" + esc(codeBuf.join("\n")) + "</code></pre>"); codeBuf = []; inCode = false; }
+      else { closeList(); inCode = true; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { closeList(); const lv = Math.min(4, h[1].length); out.push("<h" + (lv + 2) + ">" + inline(h[2]) + "</h" + (lv + 2) + ">"); continue; }
+    if (/^\s*[-*]\s+/.test(line)) {
+      if (listType !== "ul") { closeList(); out.push("<ul>"); listType = "ul"; }
+      out.push("<li>" + inline(line.replace(/^\s*[-*]\s+/, "")) + "</li>");
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      if (listType !== "ol") { closeList(); out.push("<ol>"); listType = "ol"; }
+      out.push("<li>" + inline(line.replace(/^\s*\d+\.\s+/, "")) + "</li>");
+      continue;
+    }
+    if (!line.trim()) { closeList(); out.push(""); continue; }
+    closeList();
+    out.push("<p>" + inline(line) + "</p>");
+  }
+  if (inCode && codeBuf.length) out.push("<pre><code>" + esc(codeBuf.join("\n")) + "</code></pre>");
+  closeList();
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+
+// ── v6.32.5（LS3-181）：首屏骨架屏 ───────────────────────────────────
+// 首屏数据没回来前，概览页只显示静态骨架（灰块），而不是空白/半截内容，
+// 避免"打开面板一片白，以为坏了"。数据回来后自动移除。
+(function skeleton(){
+  const CSS = `
+  .sk { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface1) 37%, var(--surface2) 63%);
+        background-size: 400% 100%; animation: sk-shimmer 1.4s ease-in-out infinite; border-radius: 8px; }
+  @keyframes sk-shimmer { 0%{background-position:100% 50%} 100%{background-position:0 50%} }
+  #ls-skeleton { padding: 4px 0; }
+  #ls-skeleton .sk-row { display:flex; gap:16px; align-items:flex-start; margin-bottom:18px; }
+  #ls-skeleton .sk-orb { width:64px; height:64px; border-radius:50%; flex:none; }
+  #ls-skeleton .sk-lines { flex:1; }
+  #ls-skeleton .sk-line { height:12px; margin-bottom:9px; }
+  #ls-skeleton .sk-metrics { display:flex; gap:18px; margin:16px 0 22px; }
+  #ls-skeleton .sk-metric { width:70px; height:38px; }
+  `;
+  const style = document.createElement("style"); style.textContent = CSS; document.head.appendChild(style);
+
+  function build() {
+    const view = document.getElementById("view-overview");
+    if (!view || view.querySelector("#ls-skeleton")) return null;
+    const box = document.createElement("div");
+    box.id = "ls-skeleton";
+    box.innerHTML = `
+      <div class="sk-row">
+        <div class="sk sk-orb"></div>
+        <div class="sk-lines">
+          <div class="sk sk-line" style="width:38%"></div>
+          <div class="sk sk-line" style="width:22%"></div>
+          <div class="sk sk-line" style="width:52%;margin-bottom:0"></div>
+        </div>
+      </div>
+      <div class="sk-metrics">${[1,2,3,4,5].map(() => '<div class="sk sk-metric"></div>').join("")}</div>
+      <div class="sk sk-line" style="width:100%;height:82px;margin-bottom:14px"></div>
+      <div class="sk sk-line" style="width:100%;height:60px"></div>`;
+    view.insertBefore(box, view.firstChild);
+    return box;
+  }
+  function remove() {
+    const el = document.getElementById("ls-skeleton");
+    if (el) el.remove();
+  }
+  const box = build();
+  // 数据回来（S.ov 有值）或超时 8s 就撤掉骨架
+  let n = 0;
+  const timer = setInterval(() => {
+    n++;
+    if ((window.S && S.ov) || n > 32) { remove(); clearInterval(timer); }
+  }, 250);
+})();
+
+
+// ── v6.32.5（LS3-180）：移动端左右滑切换页签 ─────────────────────────
+// 仅在窄屏（≤980px，即手机/侧栏窄列）启用；只对水平位移明显、垂直位移小的手势生效，
+// 避免和页面滚动/图谱拖拽打架。图谱页与日志页禁用（那里横滑是拖拽/图表交互）。
+(function swipeTabs(){
+  if (window.innerWidth > 980) return;
+  const ORDER = ["overview", "memories", "persona", "knowledge", "notes",
+                 "emotion", "growth", "dream", "diary", "skills"];
+  const BLOCK = new Set(["graph", "logs", "settings", "data", "diag", "store"]);
+  let x0 = 0, y0 = 0, t0 = 0, tracking = false;
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { tracking = false; return; }
+    const t = e.touches[0];
+    // 在输入框/可滚动容器/图谱画布上不做手势
+    if (e.target.closest("input,textarea,select,canvas,#graph-canvas,.code,pre")) { tracking = false; return; }
+    x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); tracking = true;
+  }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (!tracking) return;
+    tracking = false;
+    const t = (e.changedTouches && e.changedTouches[0]);
+    if (!t) return;
+    const dx = t.clientX - x0, dy = t.clientY - y0, dt = Date.now() - t0;
+    // 条件：水平位移 > 70px、明显大于垂直位移、时长 < 600ms
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6 || dt > 600) return;
+    const cur = S.tab || "overview";
+    if (BLOCK.has(cur)) return;
+    const i = ORDER.indexOf(cur);
+    if (i < 0) return;
+    const next = dx < 0 ? ORDER[i + 1] : ORDER[i - 1];   // 左滑=下一页，右滑=上一页
+    if (next) { try { switchTab(next); } catch (_) {} }
+  }, { passive: true });
+})();
+
+
+// ── v6.32.5（LS3-158）：内驱演化折线（数据在 persona.history 的 drives.*）────
+// 把 history 里 drives.curiosity / drives.reason 等从→到记录按时间画成折线，
+// 让人一眼看出"好奇心/理智这一路是怎么涨的"。纯 SVG，无第三方库。
+function renderDrivesHistory(hist) {
+  const rows = (hist || []).filter(x => /^drives\./.test(String(x.field || "")));
+  if (!rows.length) return "";
+  // 按维度分组
+  const byDim = {};
+  for (const r of rows) {
+    const dim = String(r.field).split(".")[1];
+    (byDim[dim] = byDim[dim] || []).push(r);
+  }
+  const NAMES = { curiosity: "好奇", reason: "理智", caution: "谨慎" };
+  const COLORS = { curiosity: "#e9c46a", reason: "#6e96dc", caution: "#5fa8a0" };
+  const W = 340, H = 110, PADL = 30, PADB = 18, PADT = 10;
+  let svg = `<svg width="100%" viewBox="0 0 ${W} ${H}" style="max-width:${W}px;display:block;margin:6px 0 2px">`;
+  // 网格线 0/50/100
+  for (const v of [0, 50, 100]) {
+    const y = PADT + (H - PADT - PADB) * (1 - v / 100);
+    svg += `<line x1="${PADL}" y1="${y.toFixed(1)}" x2="${W - 4}" y2="${y.toFixed(1)}" stroke="rgba(128,128,128,.18)" stroke-width="1"/>`;
+    svg += `<text x="2" y="${(y + 3).toFixed(1)}" fill="rgba(128,128,128,.7)" font-size="8">${v}</text>`;
+  }
+  // 各维度折线
+  for (const dim of Object.keys(byDim)) {
+    const pts = byDim[dim];
+    const total = pts.length;
+    if (!total) continue;
+    const col = COLORS[dim] || "#888";
+    let d = "", last = null;
+    pts.forEach((r, i) => {
+      const x = PADL + (W - PADL - 6) * (total === 1 ? 0.5 : i / (total - 1));
+      const to = Number(r.to);
+      const y = PADT + (H - PADT - PADB) * (1 - Math.max(0, Math.min(100, to)) / 100);
+      d += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1) + " ";
+      last = { x, y, v: to };
+    });
+    svg += `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>`;
+    if (last) {
+      svg += `<circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="2.4" fill="${col}"/>`;
+      svg += `<text x="${Math.min(last.x + 4, W - 22).toFixed(1)}" y="${(last.y - 4).toFixed(1)}" fill="${col}" font-size="8.5">${NAMES[dim] || dim} ${last.v}</text>`;
+    }
+  }
+  svg += `</svg>`;
+  const legend = Object.keys(byDim).map(dim =>
+    `<span class="chip" style="border-color:${COLORS[dim] || "#888"}">${NAMES[dim] || dim} · ${byDim[dim].length} 次变化</span>`
+  ).join("");
+  return `<div class="sub" style="margin:12px 0 4px">内驱演化（近段时间怎么涨的）</div>` +
+         `<div class="chips" style="margin-bottom:2px">${legend}</div>` + svg;
+}
 </script>
 
 <!-- ================= 自定义面板管理（导航「面板」按钮 + 覆盖层菜单） ================= -->

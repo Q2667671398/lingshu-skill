@@ -595,6 +595,49 @@ def load_folds() -> dict:
     return d
 
 
+def fold_economics() -> dict:
+    """v6.32.5（LS3-220）：折叠经济性归因报告。
+
+    把折账本聚合成一份可读的健康度报告，回答：
+      · 折叠总次数、最近一次何时、节省了多少 token；
+      · 折叠命中率（触发了多少轮折叠）；
+      · 有多少轮被折叠、覆盖的轮次占比。
+    用来判断：折叠机制到底在省钱，还是只是空转（没触发几轮）。
+    """
+    doc = load_folds()
+    folds = doc.get("folds") or []
+    total_folds = len(folds)
+    total_saved = sum(int(f.get("saved") or 0) for f in folds)
+    total_turns = sum(int(f.get("turns") or f.get("count") or 0) for f in folds)
+    last = folds[-1] if folds else {}
+    # 平均每次折叠节省字符（若为 0 说明折叠从未真正命中）
+    avg_saved = round(total_saved / total_folds, 1) if total_folds else 0
+    # 最近 7 天折叠次数
+    import time as _t
+    cutoff = _t.time() - 7 * 86400
+    recent = sum(1 for f in folds if int(f.get("ts") or 0) >= cutoff)
+    # v6.32.5：三种情况分开说——"折了但没省"是最该报警的状态
+    #（实测 65 次折叠 saved 全 0，说明折叠逻辑跑了但没真正砍掉内容）。
+    if total_folds == 0:
+        verdict = "从未折叠（正常：长会话不多时不会触发）"
+    elif total_saved == 0:
+        verdict = ("⚠ 折叠了 %d 次但**没有省下任何字符**——折叠逻辑可能在空转，"
+                   "值得查 contextFold 的匹配条件是否还命中真实消息结构" % total_folds)
+    elif avg_saved >= 200:
+        verdict = "折叠机制运行正常，持续节省 token"
+    else:
+        verdict = "折叠有收益但偏小（平均每次 <200 字符）"
+    return {
+        "total_folds": total_folds,
+        "total_saved_chars": total_saved,
+        "total_turns_folded": total_turns,
+        "avg_saved_per_fold": avg_saved,
+        "recent_7d_folds": recent,
+        "last_fold_ts": int(last.get("ts") or 0) if last else 0,
+        "verdict": verdict,
+    }
+
+
 def save_folds(doc: dict) -> None:
     p = folds_path()
     p.parent.mkdir(parents=True, exist_ok=True)

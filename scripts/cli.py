@@ -4400,6 +4400,23 @@ def _main(argv=None) -> int:
     p_learn.add_argument("--importance", type=float, default=0.8,
                          help="0-1 或 0-10（默认 0.8：教训值得记牢）")
 
+    sub.add_parser("fold-economics",
+                   help="折叠经济性报告：折叠次数/节省 token/健康度判断")
+
+    # v6.32.5（LS3-219）：字面搜已归档/淡忘/已折叠的记忆 + 按 id 取原文
+    p_sm = sub.add_parser("search-memory",
+                          help="字面搜记忆（含归档层/淡忘区/已折叠条目）——"
+                               "回答'我确定记过但想不起在哪'")
+    p_sm.add_argument("query", nargs="+")
+    p_sm.add_argument("--k", type=int, default=10)
+    p_sm.add_argument("--no-archive", action="store_true", help="不搜归档层")
+    p_sm.add_argument("--no-dust", action="store_true", help="不搜淡忘区")
+    p_sm.add_argument("--no-folded", action="store_true", help="跳过已折叠条目")
+    p_sm.add_argument("--json", action="store_true")
+    p_rr = sub.add_parser("recall-raw", help="按 id 取一条记忆的原文（含已折叠/已归档）")
+    p_rr.add_argument("id")
+    p_rr.add_argument("--json", action="store_true")
+
     p_rec = sub.add_parser("recall", help="模糊回忆")
     p_rec.add_argument("query", nargs="*", default=[])
     p_rec.add_argument("--k", type=int, default=8)
@@ -5590,6 +5607,60 @@ def _main(argv=None) -> int:
             print("（查完记得 `remember` 结论、`lesson` 记坑，下次就不用重来。）")
             return 0
         print(memory.render_prior(p, budget_chars=args.budget))
+        return 0
+
+    if args.cmd == "fold-economics":
+        import app_context as _ac
+        r = _ac.fold_economics()
+        print("折叠经济性报告")
+        print(f"  折叠次数：{r['total_folds']}（近 7 天 {r['recent_7d_folds']} 次）")
+        print(f"  累计节省：{r['total_saved_chars']} 字符"
+              f"（平均每次 {r['avg_saved_per_fold']}）")
+        print(f"  覆盖轮次：{r['total_turns_folded']} 轮")
+        if r["last_fold_ts"]:
+            print(f"  最近一次：{fmt_time(r['last_fold_ts'])}")
+        print(f"  判断：{r['verdict']}")
+        return 0
+
+    if args.cmd == "search-memory":
+        rows = search_memory(" ".join(args.query), k=args.k,
+                             include_archive=not args.no_archive,
+                             include_dust=not args.no_dust,
+                             include_folded=not args.no_folded)
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return 0
+        if not rows:
+            print(f"字面搜「{' '.join(args.query)}」：没有命中（已搜活跃层"
+                  f"{'、归档层' if not args.no_archive else ''}"
+                  f"{'、淡忘区' if not args.no_dust else ''}）")
+            return 0
+        print(f"字面搜「{' '.join(args.query)}」→ {len(rows)} 条（含归档/淡忘，按命中数排序）\n")
+        for r in rows:
+            layer_cn = {"hippo": "短期", "cortex": "长期", "dust": "淡忘",
+                        ARCHIVE_LAYER: "归档"}.get(r.get("layer"), r.get("layer"))
+            fold = "〔已折叠〕" if r.get("folded") else ""
+            print(f"[{fmt_time(r.get('created', 0))}] {layer_cn}{fold} · 命中 {r['score']}")
+            print(f"  {r['id']}")
+            txt = str(r.get("text") or "")
+            print("  " + (txt[:300] + ("…" if len(txt) > 300 else "")))
+            if r.get("tags"):
+                print(f"  标签: {'、'.join(r['tags'])}")
+            print()
+        return 0
+    if args.cmd == "recall-raw":
+        rec = recall_raw(args.id)
+        if not rec:
+            print(f"没有这条记忆：{args.id}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(rec, ensure_ascii=False, indent=2))
+            return 0
+        layer_cn = {"hippo": "短期", "cortex": "长期", "dust": "淡忘",
+                    ARCHIVE_LAYER: "归档"}.get(rec.get("layer"), rec.get("layer"))
+        print(f"{rec['id']}  [{layer_cn}]{'  〔已折叠〕' if rec.get('folded') else ''}"
+              f"  重要度 {rec['importance']}  {fmt_time(rec.get('created', 0))}")
+        print(rec["text"] or "（正文为空）")
         return 0
 
     if args.cmd == "recall":
