@@ -1,6 +1,33 @@
 # 更新日志
 
 
+## v6.32.4（2026-12-11）
+
+### 第四轮复查 12 项全部闭环（发布链 / 守卫 / 卫生 / 面板安全）
+
+复查发现的 12 项，逐条修完并验证：
+
+**发布链（3 项严重，都是 v6.31.4 把测试迁出仓库的连带伤）**
+- LS3-222 `release.py` 调已不存在的 `scripts/run_tests.py` → 改双路径探测，都没有则显式 SKIP 不 FAIL。
+- LS3-223 `ci.yml` 遍历 `tests/test_*.py` 必红 → 先探测目录（`tests/` 或 `测试/tests/`），无则 notice 跳过；`compileall` 不再点名 tests。
+- LS3-224 `release.yml` 两个门禁脚本不存在 → 抽成 `gate()`，缺失时 notice 跳过，不再让 Release job 失败。
+
+**守卫与卫生**
+- LS3-225 XSS 守卫行号漂移（插 20 行后 10 处误报）→ `SAFE_LINES` 加**内容签名兜底**（行号对不上时按内容片段匹配），并重登记 3 处；xss 4/4 通过。
+- LS3-226/227 manifest 与 engine/checksums 过期 → 全部重生成，三项 `--check` 均 OK。
+- LS3-228 `sync_engine.sources()` 不过滤 `_tmp*` → 加前缀/后缀过滤，同步时清理 69 个临时脚本。
+- LS3-229 源码 U+FFFD 乱码 → 用户可见的 6 处已修（注释与 `_scratch` 内暂留）。
+- LS3-230 `.gitignore` 混合编码 → 统一转 UTF-8，`备份/` 与 `/测试/` 规则经 `git check-ignore` 验证生效（不再依赖 `.git/info/exclude`）。
+
+**面板安全（2 项）**
+- LS3-231（严重）第三方面板的"当日派生 token"能调全部写接口 → 新增 `_token_full()` **只认主 TOKEN**，`do_POST` 改用它：读接口仍接受派生 token，写接口不再。
+- LS3-232 CSP 缺 `form-action`/`base-uri`（可被表单外带 token）→ 补齐两条指令。
+- LS3-233 zip 上限用可伪造的 `info.file_size` → 改为边解压边按**真实落盘字节**计数，超限立刻中止。
+
+验证：xss 4/4、panel 12/12、memory 10/10、emotion 6/6；版本门/同步/校验和/manifest 四项检查全 OK。
+待办清单：第四轮 12 项全勾，第三期剩余 21 项。
+
+---
 ## v6.32.3（2026-12-11）
 
 ### 第三期待办：面板交互三项（LS3-167 / 177 / 179）

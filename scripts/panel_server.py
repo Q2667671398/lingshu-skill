@@ -694,9 +694,14 @@ class Handler(BaseHTTPRequestHandler):
             # 否则 iframe 永远被拒 → 白屏。
             _fa = ("'self' dsh-app: http://127.0.0.1:* http://localhost:* "
                    "http://[::1]:*")
+            # v6.32.4（LS3-232）：补 form-action / base-uri。
+            # form-action 不继承 default-src——缺它时面板脚本可写
+            # <form action="https://evil"> 把注入的 token 通过表单外带；
+            # base-uri 缺失则可被 <base> 改写相对地址劫持后续请求。
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'unsafe-inline'; "
                              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                             "form-action 'self'; base-uri 'self'; "
                              f"frame-ancestors {_fa}")  # 防恶意网页 iframe 嵌入面板（点击劫持）
             self.end_headers()
             if body:
@@ -807,6 +812,21 @@ class Handler(BaseHTTPRequestHandler):
         # encode 成 bytes 再比：非 ASCII header（恶意/异常客户端）直接传 str 会让
         # compare_digest 抛 TypeError，且 do_POST 的鉴权调用不在 try 里，会断连
         return hmac.compare_digest(got.encode("utf-8"), digest.encode("utf-8"))
+
+    def _token_full(self) -> bool:
+        """v6.32.4（LS3-231）：**只认主 TOKEN**——写接口专用。
+
+        背景：第三方面板（云端市场装的）拿的是「当日派生 token」，而
+        `_token_ok()` 对它放行；`do_POST` 又复用 `_token_ok()` →
+        一个第三方 iframe 面板就能调全部写接口（purge / restore / 删除记忆）。
+        派生 token 的定位本该是"只读预览"，这里把读写权限真正分开：
+          · 读接口 → `_token_ok()`（主 token 或派生 token 都行）
+          · 写接口 → `_token_full()`（只认主 token）
+        内置面板与 CLI 拿的是主 TOKEN，行为不变。
+        """
+        auth = self.headers.get("Authorization") or ""
+        got = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        return hmac.compare_digest(got.encode("utf-8"), TOKEN.encode("utf-8"))
 
     # -------------------------------------------------- routes
     def do_OPTIONS(self):
@@ -1509,7 +1529,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _touch_activity()
-        if not self._origin_ok() or not self._token_ok():
+        if not self._origin_ok() or not self._token_full():
+            # v6.32.4（LS3-231）：写接口只认主 TOKEN——第三方面板的派生 token 一律拒绝。
             # 拒绝前没读请求体：keep-alive 连接里残留的 body 会被下一轮当成请求行解析，
             # 造成连接错乱——断开连接最干净
             self.close_connection = True
