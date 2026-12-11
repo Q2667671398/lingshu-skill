@@ -366,7 +366,7 @@
 .md-body code { background: var(--surface2); border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, monospace; font-size: 12px; }
 .md-body pre { background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; }
 .md-body pre code { background: none; padding: 0; }
-.md-body strong { color: var(--fg); }
+.md-body strong { color: var(--text); }
 
 
 /* v6.32.8（LS3-172）：梦境报告 apply 前后 diff */
