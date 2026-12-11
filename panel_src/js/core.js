@@ -371,7 +371,7 @@ function renderOverview(){
     + `<br><br><b>模型档位</b><br>${esc(tierLabel(ov.model_tier))}`
     + `<br><br><b>会话模式</b><br>${esc(modeLabel(ov.mode))} <a href="javascript:void 0" data-mode-cycle style="color:var(--amber)">切换</a>`
     // v5.12 内心独白：灵枢此刻对自己的简短态度评价（纯模板，LLM-free）
-    + (ov.inner_voice ? `<br><br><b style="font-style:italic;color:var(--sub)">灵枢自语</b><br><span style="font-style:italic;color:var(--sub);font-size:11px;opacity:.85">${esc(ov.inner_voice)}</span>` : "")
+    + (ov.inner_voice ? `<br><br><b style="font-style:italic;color:var(--muted)">灵枢自语</b><br><span style="font-style:italic;color:var(--muted);font-size:11px;opacity:.85">${esc(ov.inner_voice)}</span>` : "")
     // v5.12 灵枢健康度：0-100，按最近一次体检计算，补充新鲜度与未体检提示 (FEAT-03)
     + (() => {
         const hs = ov.health_score;
@@ -728,7 +728,7 @@ function renderDoctorHistory(){
           + `</div>`;
       }).join("")
     + `</div>`
-    + `<div style="display:flex;gap:6px;font-size:10px;color:var(--sub);margin-top:4px">`
+    + `<div style="display:flex;gap:6px;font-size:10px;color:var(--muted);margin-top:4px">`
     + `<span style="color:rgba(120,180,120,.85)">■</span>PASS `
     + `<span style="color:rgba(220,180,80,.85)">■</span>WARN `
     + `<span style="color:rgba(210,100,90,.85)">■</span>FAIL `
@@ -4948,7 +4948,7 @@ function mdToHtml(src) {
 // 避免"打开面板一片白，以为坏了"。数据回来后自动移除。
 (function skeleton(){
   const CSS = `
-  .sk { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface1) 37%, var(--surface2) 63%);
+  .sk { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface) 37%, var(--surface2) 63%);
         background-size: 400% 100%; animation: sk-shimmer 1.4s ease-in-out infinite; border-radius: 8px; }
   @keyframes sk-shimmer { 0%{background-position:100% 50%} 100%{background-position:0 50%} }
   #ls-skeleton { padding: 4px 0; }
@@ -4985,12 +4985,26 @@ function mdToHtml(src) {
     const el = document.getElementById("ls-skeleton");
     if (el) el.remove();
   }
-  const box = build();
-  // 数据回来（S.ov 有值）或超时 8s 就撤掉骨架
+  // v6.32.12：先等 400ms —— 数据通常 300ms 内就到，那就不显示骨架，
+  // 避免"闪一下空白"。400ms 后还没数据才真正插入。
+  let box = null;
   let n = 0;
+  let shown = false;
+  const warm = setTimeout(() => {
+    if (shown) return;                 // 已经显示过（或已撤），不重复插
+    if (window.S && S.ov) return;      // 已经加载好了，不插
+    box = build();
+    shown = true;
+  }, 400);
+  // 数据回来（S.ov 有值）或超时 8s 就撤掉骨架
   const timer = setInterval(() => {
     n++;
-    if ((window.S && S.ov) || n > 32) { remove(); clearInterval(timer); }
+    if (window.S && S.ov) {
+      shown = true;                    // 标记：别再插（防止定时器竞态把骨架插回来）
+      clearTimeout(warm); remove(); clearInterval(timer);
+    } else if (n > 32) {
+      remove(); clearInterval(timer);
+    }
   }, 250);
 })();
 
