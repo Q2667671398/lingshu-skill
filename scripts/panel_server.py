@@ -952,6 +952,34 @@ class Handler(BaseHTTPRequestHandler):
                 _touch_activity()
             self._json({"ok": True, "app": "lingshu-panel"})
             return
+        if path == "/api/export":
+            # v6.32.3（LS3-179）：概览页"导出全部记忆 md"直达。
+            # 与 CLI `export --format md` 同口径：分节列出四层，人可读。
+            import memory as _mem_e
+            layers = [("hippo", "短期（海马体）"), ("cortex", "长期（新皮层）"),
+                      ("dust", "淡忘区"), ("archive", "冷归档")]
+            lines = ["# 灵枢记忆库导出", "",
+                     "- 导出时间：" + time.strftime("%Y-%m-%d %H:%M"),
+                     "- 数据目录：`%s`" % brain.HOME, ""]
+            for lk, lt in layers:
+                recs = _mem_e.load_archive() if lk == "archive" else [m for m in _mem_e.load_all() if m.get("layer") == lk]
+                recs.sort(key=lambda m: float(m.get("created") or 0), reverse=True)
+                lines.append("## %s（%d 条）" % (lt, len(recs)))
+                lines.append("")
+                for m in recs:
+                    star = "★" * max(1, round(float(m.get("importance") or 0.5) * 5))
+                    lines.append("### %s %s" % (star, str(m.get("gist") or (m.get("text") or "")[:40])))
+                    lines.append("")
+                    lines.append(str(m.get("text") or ""))
+                    lines.append("")
+                    lines.append("- id: `%s` · %s · %s" % (
+                        m.get("id"), time.strftime("%Y-%m-%d %H:%M", time.localtime(float(m.get("created") or 0))),
+                        "、".join(m.get("tags") or [])))
+                    lines.append("")
+            body = "\n".join(lines)
+            self._send(200, body.encode("utf-8"), "text/markdown; charset=utf-8",
+                       headers={"Content-Disposition": 'attachment; filename="lingshu-memories.md"'})
+            return
         if path == "/api/diag":
             # v6.31.1：服务端自检端点（面板在跑时可访问）。
             # 返回 Python 版本 / HOME 可写 / 端口 / 启动时间，供侧栏诊断用。

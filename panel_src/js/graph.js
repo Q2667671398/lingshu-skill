@@ -228,6 +228,29 @@ function startGraphAnim(){
   step();
 }
 
+/**
+ * v6.32.3（LS3-167）：按记忆 id 在图谱里定位并选中。
+ * 记忆列表的"定位"按钮调用：切到图谱页 → 确保数据已载 → 找到索引 → 选中。
+ * 返回 true 表示定位成功（节点在当前 limit 范围内）。
+ */
+async function focusNodeById(id, tries) {
+  const n = tries || 0;
+  if (!GRAPH.loaded) {
+    // 图谱可能还没加载：等它加载完（最多重试 20 次 ≈ 2s）
+    if (n > 20) return false;
+    if (typeof loadGraph === "function") { try { await loadGraph(); } catch (_) {} }
+    return await new Promise(r => setTimeout(() => focusNodeById(id, n + 1).then(r), 100));
+  }
+  const nodes = (GRAPH.data && GRAPH.data.nodes) || [];
+  const idx = nodes.findIndex(x => x.id === id);
+  if (idx < 0) return false;              // 不在当前 limit 内
+  GRAPH.selected = idx;
+  GRAPH.nbrs = null;
+  try { if (typeof drawGraph === "function") drawGraph(); } catch (_) {}
+  try { if (typeof showNodeDetail === "function") showNodeDetail(idx); } catch (_) {}
+  return true;
+}
+
 async function loadGraph(limit){
   const canvas = $("graph-canvas"); if (!canvas) return;
   $("graph-hint").textContent = "正在把记忆铺进 3D 空间…";

@@ -174,6 +174,7 @@ function memCard(m){
           + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>`
           + (dustCooldownOver(m)
             ? `<button class="iconbtn danger" title="物理删除（不可恢复；需冷静满 7 天，点击后输入 id 前 8 位确认）" data-purge="${esc(m.id)}">🗑</button>` : "") : ""}
+      <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
       <button class="iconbtn ${m.pinned ? "pin" : ""}" title="置顶/取消" data-pin="${esc(m.id)}">◈</button>
       <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
       <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
@@ -2439,6 +2440,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
+  const locate = e.target.closest("[data-locate]");
   const pin = e.target.closest("[data-pin]"), ed = e.target.closest("[data-edit]"), fg = e.target.closest("[data-forget]");
   const rv = e.target.closest("[data-review]");
   const bo = e.target.closest("[data-boost]");
@@ -2455,6 +2457,17 @@ document.addEventListener("click", async (e) => {
       toast(rv.dataset.review === "confirm" ? "已确认，这条记忆转正为事实" : "已废弃，移入淡忘区");
       load();
     }
+  if (locate) {
+    const lid = locate.dataset.locate;
+    switchTab("graph");
+    // 等页签渲染完再定位（图谱 canvas 需要可见尺寸）
+    setTimeout(async () => {
+      const ok = typeof focusNodeById === "function" ? await focusNodeById(lid) : false;
+      toast(ok ? "已在图谱中定位该记忆" : "该记忆不在当前图谱范围内（可调大节点数后重试）");
+    }, 260);
+    return;
+  }
+
     if (pin) {
       const m = findMem(pin.dataset.pin);
       if (!m) { toast("数据已变化，请刷新", true); return; }
@@ -4719,3 +4732,86 @@ setTimeout(() => checkUpdate(true), 1200);
     bind();
   }
 })();
+
+
+// ── v6.32.3（LS3-177）：键盘快捷键 ─────────────────────────────────
+//  /        聚焦搜索框（记忆页）
+//  g 然后 m 跳记忆页 / g 然后 d 跳梦境页 / g 然后 o 回概览 / g 然后 n 跳笔记
+//  ?        显示快捷键帮助
+// 输入框内（input/textarea/select）一律不拦截，避免跟打字冲突。
+(function keyboardShortcuts(){
+  let gPending = false, gTimer = null;
+  const GOTO = { m: "memories", d: "dream", o: "overview", n: "notes",
+                 p: "persona", k: "knowledge", s: "skills", g: "graph" };
+  function inField(el) {
+    if (!el) return false;
+    const t = (el.tagName || "").toUpperCase();
+    return t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || el.isContentEditable;
+  }
+  function help() {
+    toast("快捷键：/ 搜索 · g+m 记忆 · g+d 梦境 · g+o 概览 · g+n 笔记 · g+p 人格 · g+k 知识 · g+g 图谱");
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (inField(e.target)) {
+      // 输入框里按 Esc 失焦，快速回到快捷键模式
+      if (e.key === "Escape") { try { e.target.blur(); } catch (_) {} }
+      return;
+    }
+    if (gPending) {
+      const tab = GOTO[String(e.key).toLowerCase()];
+      gPending = false;
+      if (gTimer) { clearTimeout(gTimer); gTimer = null; }
+      if (tab) {
+        e.preventDefault();
+        try { switchTab(tab); } catch (_) {}
+      }
+      return;
+    }
+    if (e.key === "g") {
+      gPending = true;
+      if (gTimer) clearTimeout(gTimer);
+      gTimer = setTimeout(() => { gPending = false; }, 1200);   // 1.2s 内没按第二个键就作废
+      return;
+    }
+    if (e.key === "/") {
+      e.preventDefault();
+      try {
+        if (S.tab !== "memories") switchTab("memories");
+        const box = $("search");
+        if (box) { box.focus(); box.select && box.select(); }
+      } catch (_) {}
+      return;
+    }
+    if (e.key === "?") { e.preventDefault(); help(); }
+  });
+})();
+
+
+// v6.32.3（LS3-179）：概览页导出按钮——带 token 拉 /api/export 并触发下载
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("#btn-export-md");
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "导出中…";
+  try {
+    const r = await fetch("/api/export", { headers: { Authorization: "Bearer " + PANEL_TOKEN } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const md = await r.text();
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    const d = new Date();
+    a.download = "lingshu-memories-" + d.getFullYear() + ("0" + (d.getMonth() + 1)).slice(-2) + ("0" + d.getDate()).slice(-2) + ".md";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast("已导出 Markdown（" + Math.round(md.length / 1024) + " KB）");
+  } catch (err) {
+    toast("导出失败：" + (err && err.message ? err.message : err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+});
