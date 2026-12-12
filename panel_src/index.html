@@ -16,6 +16,9 @@
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
      （读屏器会打断当前朗读播报）。默认由 CSS display:none 隐藏，仅 .on 时显示。 -->
 <div id="net-banner" role="alert" aria-live="assertive">面板连接中断，正在重试…</div>
+<!-- v6.33.2（B1）：窄屏导航抽屉（汉堡按钮 + 遮罩，仅 ≤980px 显示） -->
+<button type="button" class="nav-toggle" id="nav-toggle" aria-label="打开导航" aria-expanded="false">☰</button>
+<div class="nav-backdrop" id="nav-backdrop"></div>
 <div class="app">
   <aside>
     <div class="brand">
