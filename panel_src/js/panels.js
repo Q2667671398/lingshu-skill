@@ -102,6 +102,10 @@
       const all = [...(d.panels || []), ...(d.zips || [])];
       if (all.length){
         html += '<div class="sub" style="margin:14px 0 6px">本机市场中的面板（安装=复制到已安装目录）：</div>';
+        // v6.33.3（D1）：权限边界前置说明——别让人以为"装个面板"是无害操作
+        html += '<div class="sub" style="font-size:11px;opacity:.7;margin:-2px 0 8px;line-height:1.6">'
+          + '⚠ 第三方面板会在本机执行它自己的 HTML/JS，并能读到你的记忆（只读、当日有效）。'
+          + '只安装你信任来源的面板；存在可疑行为就删掉。</div>';
         html += all.map(p => {
           const done = installedNames.has(p.name);
           return `<div class="pm-item">
@@ -252,9 +256,24 @@
       return;
     }
     if (act === "install"){
+      // v6.33.3（面板建议 D1）：安装第三方面板 = **在本机执行任意 HTML/JS**，
+      // 且能拿到"当日只读 token"读你的记忆。装之前必须让人知道这件事，
+      // 而不是点一下静默装上。用一次确认 + 写清权限边界。
+      const _nm = btn.dataset.id;
+      // 一律走自定义确认框（面板约定：不用原生 confirm，且原生框写不下权限警告）
+      const _ok = typeof window.__lsConfirmInstall === "function"
+        ? await window.__lsConfirmInstall(_nm) : false;
+      if (!_ok) return;
       btn.disabled = true;
       try{
         const r = await ppost("install", {name: btn.dataset.id});
+        try {
+          // 记录安装来源，便于日后审计"这个面板哪来的"
+          const log = JSON.parse(localStorage.getItem("ls-panel-installs") || "[]");
+          log.push({ name: r.name || _nm, title: r.title || "", version: r.version || "",
+                     at: Date.now(), from: "本机市场" });
+          localStorage.setItem("ls-panel-installs", JSON.stringify(log.slice(-50)));
+        } catch (_) {}
         toast(`已安装 ${r.title || r.name} v${r.version}，可在「已安装」里启用`);
         renderMarket();
       }catch(err){ toast(err.message, true); btn.disabled = false; }

@@ -132,6 +132,37 @@ except Exception as _te:
         pass
 
 
+# v6.33.3（面板建议 D2）：EventSource 用**一次性短期票据**替代 ?token= 主凭据。
+# 原实现把长期 TOKEN 塞进查询串——会进浏览器历史、反代日志、Referer，
+# 一次泄露等于永久泄露。改为：前端先 POST /api/sse-ticket 换一张 30 秒、
+# 只能用一次的随机票据，EventSource 带 ?ticket=xxx 连接。
+_SSE_TICKETS: dict = {}          # ticket -> 过期时间戳
+_SSE_TICKET_TTL = 30.0
+
+
+def _make_sse_ticket() -> str:
+    import secrets as _secrets
+    import time as _t
+    now = _t.time()
+    # 顺手清理过期票据（表很小，全扫代价可忽略）
+    for k in [k for k, exp in _SSE_TICKETS.items() if exp <= now]:
+        _SSE_TICKETS.pop(k, None)
+    tk = _secrets.token_urlsafe(24)
+    _SSE_TICKETS[tk] = now + _SSE_TICKET_TTL
+    return tk
+
+
+def _consume_sse_ticket(tk: str) -> bool:
+    """核销票据：存在、未过期 → 立即删除（只能用一次）。"""
+    import time as _t
+    if not tk:
+        return False
+    exp = _SSE_TICKETS.pop(tk, None)      # pop 即核销
+    if exp is None:
+        return False
+    return exp > _t.time()
+
+
 def _int_param(url, key: str, default: int, low: int, high: int) -> int:
     try:
         val = int((parse_qs(url.query).get(key) or [default])[0])
@@ -1028,6 +1059,14 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._send(404, b"icon missing", "text/plain; charset=utf-8")
             return
+        if path == "/api/sse-ticket":
+            # v6.33.3：换一张一次性 SSE 票据（前端带 Authorization 头来取，
+            # 拿到后用 ?ticket= 连 EventSource——票据 30 秒有效且只能核销一次）。
+            if not self._token_full():
+                self._json({"error": "forbidden"}, 403)
+                return
+            self._json({"ticket": _make_sse_ticket(), "ttl": int(_SSE_TICKET_TTL)})
+            return
         if path == "/api/events":
             # SSE-SPEED（v5.51）：概览推送通道——情绪/水位变化秒级到面板，
             # 替代 30s 轮询。推的就是 light 概览包；间隔 5s 采样，值不变不发帧。
@@ -1037,8 +1076,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "forbidden"}, 403)
                 return
             qs_ev = parse_qs(urlparse(self.path).query)
-            if not (self._token_ok()
-                    or hmac.compare_digest((qs_ev.get("token") or [""])[0].encode("utf-8"), TOKEN.encode("utf-8"))):
+            # v6.33.3：**不再接受 ?token= 主凭据**（会进历史/代理日志）。
+            # 要么带 Authorization 头（能带头的客户端），要么用一次性票据。
+            _ok = self._token_ok() or _consume_sse_ticket((qs_ev.get("ticket") or [""])[0])
+            if not _ok:
                 self._json({"error": "forbidden"}, 403)
                 return
             _touch_activity()
