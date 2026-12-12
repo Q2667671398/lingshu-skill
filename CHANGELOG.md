@@ -1,5 +1,36 @@
 # 更新日志
 
+## v6.33.7（2026-12-12）
+
+### 修 C1 拆分留下的两个真 bug（用户浏览器报错定位）
+
+用户在 DSH 控制台贴出的日志里，有两条是灵枢自己的：
+
+**① `ReferenceError: loadExtensionOllama is not defined`**
+v6.33.4 拆 core.js 时，`loadExtensionOllama` 被分到 **core.js（视图侧）**，
+但它的两个调用点在 **core-base.js**：`switchTab` 里 `if (tab === "ext") loadExtensionOllama();`
+和 `$("btn-ext-refresh").addEventListener("click", loadExtensionOllama);`（后者在顶层立即求值）。
+base 先加载先执行 → 那一刻函数还不存在 → ReferenceError。
+
+修法：把该函数移回 `core-base.js`（它由基础设施驱动，本就该在那）。
+并从这次教训做了**全量审计**：base 里对 views-only 函数的引用共 20 处，
+逐一判定后确认其余 19 处都在**回调体内**（点击/切页时才执行，那时 views 已加载），安全。
+最后用**真实加载顺序**跑了一遍 uncaught 模拟（node + DOM 桩）：退出码 0，无 ReferenceError。
+
+**② PWA 的 `/sw.js` 被自己的 CSP 拦掉**
+控制台：`Creating a worker from 'http://127.0.0.1:8765/sw.js' violates …
+script-src 'unsafe-inline'`。原来 CSP 只写了 `script-src 'unsafe-inline'`，
+**漏了 `'self'`**，而同源 worker 需要它（`worker-src` 未设时会回退到 `script-src`）。
+改为 `script-src 'self' 'unsafe-inline'` + 显式 `worker-src 'self'` 双保险。
+
+> 用户日志里其余错误**不是灵枢的**：`dsh-app://app/api/changes.summary` 404、
+> `/plugins/events` ERR_FAILED、以及 `frame-ancestors does not support '<URL>'`
+> 都来自 DSH 自身（灵枢的 frame-ancestors 是 `'self' dsh-app: http://127.0.0.1:* …`，
+> 语法合法，不会产生 `<URL>` 警告）。
+
+回归：panel 13/13 · xss 4/4 · 加载顺序模拟无未捕获异常。
+
+---
 ## v6.33.6（2026-12-12）
 
 ### 推荐页按 Argus 官方文档重写：原来那份配置同错了

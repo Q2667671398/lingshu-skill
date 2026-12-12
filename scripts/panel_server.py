@@ -812,7 +812,13 @@ class Handler(BaseHTTPRequestHandler):
             # <form action="https://evil"> 把注入的 token 通过表单外带；
             # base-uri 缺失则可被 <base> 改写相对地址劫持后续请求。
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; script-src 'unsafe-inline'; "
+                             # v6.33.7：script-src 加 'self' —— 原来只有 'unsafe-inline'，
+                             # 导致 PWA 的 /sw.js（同源 worker）被拦：
+                             # "Creating a worker from 'http://127.0.0.1:8765/sw.js' violates
+                             #  script-src 'unsafe-inline'"（worker-src 未设时回退到 script-src）。
+                             # 加 worker-src 'self' 双保险（显式声明优先于回退）。
+                             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                             "worker-src 'self'; "
                              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
                              "form-action 'self'; base-uri 'self'; "
                              f"frame-ancestors {_fa}")  # 防恶意网页 iframe 嵌入面板（点击劫持）

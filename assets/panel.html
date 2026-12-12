@@ -6804,6 +6804,19 @@ async function renderRecommended() {
     </div>`;
   }).join("");
 }
+
+
+// v6.33.7：从 core.js 移回（core-base 里的 switchTab 与 btn-ext-refresh
+// 会直接调用它；跨文件引用在 base 先执行时必然 ReferenceError）。
+async function loadExtensionOllama(){
+  try {
+    const st = await api("/api/extensions/ollama/status");
+    renderExtOllama(st);
+    if (["downloading", "extracting", "starting", "pulling"].includes(st.stage)) pollExtOllama();
+  } catch (err) {
+    $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
+  }
+}
 </script>
 <script>/* 灵枢面板 · 视图渲染（v6.33.4 从 core.js 拆出，面板建议 C1）
  *
@@ -8205,15 +8218,6 @@ async function pollExtOllama(){
     renderExtOllama(st);
     if (busy.includes(st.stage)) _ollamaPollTimer = setTimeout(pollExtOllama, 1500);
   } catch (err) { /* 轮询失败静默，下次手动刷新 */ }
-}
-async function loadExtensionOllama(){
-  try {
-    const st = await api("/api/extensions/ollama/status");
-    renderExtOllama(st);
-    if (["downloading", "extracting", "starting", "pulling"].includes(st.stage)) pollExtOllama();
-  } catch (err) {
-    $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
-  }
 }
 async function doDailyPreview(){
   try {
