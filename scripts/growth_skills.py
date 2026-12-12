@@ -2763,6 +2763,20 @@ def self_review(force: bool = False, days: int = 3) -> dict:
             saved = True
         except OSError:
             saved = False
+    # v6.33.15：**自审必须进 doctor-history.jsonl**，否则成长阶段永远升不上去。
+    # 事实：stage_state() 用 `sum(1 for r in hist if r["kind"]=="self-review")` 算自审次数，
+    # 但这里原来只写 config.last_self_review、从不写 history —— 于是
+    # 「自审 0 次」永远不变，幼体→少年（需 5 次）永远卡住，用户会觉得"功能没生效"。
+    if not _readonly():
+        try:
+            import time as _t2
+            _hist = _brain().HOME / "doctor-history.jsonl"
+            _brain()._append_jsonl(_hist, {
+                "ts": int(_t2.time()), "kind": "self-review",
+                "due_days": days, "saved": bool(saved),
+            })
+        except Exception:  # noqa: BLE001
+            pass
     # P2-2 技能自我进化：把这一轮的"踩坑经验"回灌到对应技能旁边。
     # 整段兜住——回灌失败绝不能让自我总结挂掉。
     try:

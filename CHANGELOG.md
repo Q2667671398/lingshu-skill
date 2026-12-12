@@ -1,5 +1,52 @@
 # 更新日志
 
+## v6.33.15（2026-12-12）
+
+### self-review 从不计数：成长阶段永远卡在幼体
+
+用户跑 `brain.py skill self-review` 后，`stage` 仍显示「自审 **0** 次」，
+阶段永远升不上「少年」（需 5 次）。
+
+**根因**：`stage_state()` 用
+`sum(1 for r in hist if r["kind"] == "self-review")` 数自审次数，
+而 `self-review` 的写盘逻辑**只更新 `config.last_self_review`，
+从来没往 `doctor-history.jsonl` 写过任何记录** —— 那个统计永远读到 0。
+
+修：自审完成时同步 `_append_jsonl(HOME/"doctor-history.jsonl",
+{"ts":.., "kind":"self-review", "due_days":.., "saved":..})`。
+
+验证：连跑 5 次后 `自审 5 次`，阶段从**幼体 → 少年**，下一里程碑变成
+「self-review 还差 15 次」（进成年需 20 次）。
+
+> 这条与前两条（`_recent_failures` 参数写错、日记选材）是同一类：
+> **统计口径读的字段，写入侧从来没产生过**。功能"有输出、不报错"，
+> 但那个数字永远是 0 —— 只能靠"跑一次看数字变不变"发现。
+
+回归：growth 5/5 · memory 10/10。
+
+---
+## v6.33.14（2026-12-12）
+
+### 面板加「DSH 插件推荐」（与"推荐工具"并列，4 个插件）
+
+之前面板只有「推荐工具」（Argus 这类外部程序）。现在补上**装进 DSH 本体**的插件推荐，
+两者分开——混在一起容易看糊涂。
+
+- 数据层：`panels._RECOMMENDED_PLUGINS` + `list_recommended_plugins()`；
+  接口 `GET /api/recommended-plugins`（与 `/api/recommended` 并列）。
+- 前端：商店页新增「DSH 插件推荐」区块，卡片渲染 + 每条给**可复制的安装命令**
+  （照手写很容易把 profile 名打错）；`file://` 下没有 clipboard API 时退化成
+  自动选中命令让人 Ctrl+C。
+- 收录 4 个（内容按各仓库 README/description 实抓，未编造功能）：
+  | 插件 | 作用 |
+  |---|---|
+  | `dsh-mobile-plugin`（WNLUO） | 手机远程操控 DSH：看会话/发消息/点审批/管文件，无需公网 IP |
+  | `dsh-design-studio`（OrderG-X） | 右侧栏 AI 设计工作台：138 模板/157 组件/1506 图标，点选即改、一键转代码 |
+  | `dsh-context`（bowenliang123） | 上下文洞察：组成与演进、多 Agent 协作可视化（官方推荐） |
+  | `dsh-deepseek-usage`（dougen） | 侧边栏余额、当前模型单价、峰谷时段指示灯 |
+- 每个插件附「为什么和灵枢配合」一句，避免变成纯广告清单。
+- 实测：接口 200 / 4 条数据 / install 字段齐全；面板构建 518 KB，无 JS 报错。
+
 ## v6.33.14（2026-12-12）
 
 ### 修三个真 bug：日记选材、健康度掉档、failures 统计参数错
