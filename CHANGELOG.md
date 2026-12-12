@@ -1,5 +1,36 @@
 # 更新日志
 
+## v6.33.12（2026-12-12）
+
+### 再修两个拆分遗留：函数跨块引用 + CSP IPv6 源非法
+
+用户在 DSH 控制台又贴出两条，都是灵枢自己的：
+
+**① `ReferenceError: doDailyPreview is not defined`**
+C1 拆分时 `doDailyPreview` / `doDailyRun` 被分到 views（core.js），
+但 base 顶层有 `if (btnDailyP) btnDailyP.addEventListener("click", doDailyPreview);`
+—— **直接传函数引用**，这一行在加载时就要求值，而那一刻 views 还没加载。
+
+🔴 我上次审计这类问题时判断错了：以为"在回调体内就安全"。
+实际上 `addEventListener("click", fn)` 与 `() => fn()` 是两回事——
+**前者在顶层立即求值函数引用**，后者才延迟。这次一并纠正：
+`doDailyPreview` / `doDailyRun` / `loadLogs` 三处都移回 base，
+并**插在调用点之前**（虽然同块内 function 声明会提升，但放在前面更不容易再踩）。
+
+**② `frame-ancestors does not support 'http://[::1]:*'`**
+CSP 的 host-source 端口通配符只对主机名成立，**IPv6 字面量带 `:*` 是非法源表达式**
+——非法不是被忽略，而是让**整条 frame-ancestors 指令失效**（点击劫持防护没了）。
+改为不带端口的 `http://[::1]`（等价任意端口）。
+
+**验证方法这次也换了**：Node 模拟不可靠（`eval` 隔离作用域，会假报
+`$ is not defined`）。改用**按真实块结构检查**：对每个 `<script>` 块验证
+"顶层被当回调传的函数是否在同块内有 `function` 声明"（同块声明会提升 → 安全）。
+`doDailyPreview` / `loadExtensionOllama` / `loadLogs` 三项全部确认
+「同块定义 ✓ 声明提升安全」。
+
+回归：panel 13/13 · xss 4/4（新行号重登记 3 处）。
+
+---
 ## v6.33.11（2026-12-12）
 
 ### 全量扫 137 个测试，修掉 11 个失败（多数是拆分留下的陈旧断言）
