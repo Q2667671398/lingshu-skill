@@ -77,7 +77,8 @@
         <h1 id="pageTitle">概览</h1>
         <div class="sub" id="pageSub"></div>
       </div>
-      <div class="sub" id="clock">2026/10/23 15:59:00</div>
+      <!-- v6.33.9：初值留空，由 JS 首帧填充；原来写死旧时间会闪一下（面板建议 E） -->
+      <div class="sub" id="clock"></div>
       <button type="button" class="btn" id="btn-self-update" title="检查灵枢本体有没有更新" style="margin-left:12px"><span id="upd-label">检查更新</span><span id="upd-dot" style="display:none;width:8px;height:8px;border-radius:50%;background:#c47f17;margin-left:6px"></span></button>
     </header>
 
@@ -91,14 +92,14 @@
       <div class="card hidden" id="onboard-banner" style="margin-bottom:14px;border-color:var(--amber)">
         <div class="row">
           <div>
-            <h2 style="margin-bottom:4px">初识还没完成</h2>
+            <h2 class="mb4">初识还没完成</h2>
             <div class="sub" id="onboard-text"></div>
           </div>
           <button type="button" class="btn" id="onboard-go">去完成</button>
         </div>
       </div>
       <div class="sub" id="ov-stage" style="margin:0 0 10px;font-size:13px"></div>
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="hero">
           <div>
             <div class="name" id="p-name">—</div>
@@ -140,10 +141,10 @@
         <div class="traits" id="p-traits"></div>
       </div>
 
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">会话模式判定</h2>
+            <h2 class="mb4">会话模式判定</h2>
             <div class="sub" id="mode-detail-text">auto 模式按本轮话题自动切换，下面会显示判定依据。</div>
           </div>
           <div class="row" style="margin-left:auto;flex-wrap:wrap">
@@ -151,7 +152,7 @@
             <button type="button" class="ghost" id="btn-mode-try">试试判定</button>
           </div>
         </div>
-        <div id="mode-try-out" class="sub" style="margin-top:10px"></div>
+        <div id="mode-try-out" class="sub mt10" ></div>
       </div>
 
       <div id="alert-box"></div>
@@ -275,7 +276,7 @@
           </div>
         </div>
         <div>
-          <div class="card" style="margin-bottom:14px">
+          <div class="card mb14" >
             <h2>此刻状态</h2>
             <div class="field"><label>情绪</label><input id="st-mood" placeholder="还没记录"></div>
             <div class="field"><label>情绪原因</label><input id="st-note" placeholder="为什么是这个情绪"></div>
@@ -329,12 +330,12 @@
           <!-- PE-04: 人格漂移日常趋势火花图 (sparkline) -->
           <div id="drift-sparkline" style="margin-left:auto;display:flex;align-items:flex-end;gap:4px;height:32px;padding:4px 8px;background:var(--surface2);border-radius:6px;border:1px solid var(--line)" title="近 7 天人格变更频次趋势"></div>
         </div>
-        <div id="ai-changes" style="margin-top:10px"></div>
+        <div id="ai-changes" class="mt10"></div>
         <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
           <button type="button" class="ghost" id="btn-persona-diff" style="padding:3px 12px;font-size:12px">查看变化明细</button>
           <button type="button" class="ghost" id="btn-changes-viewed" style="padding:3px 12px;font-size:12px">标记已读</button>
         </div>
-        <div id="persona-diff" style="margin-top:10px"></div>
+        <div id="persona-diff" class="mt10"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h2>自动快照 · 按时间可回滚</h2>
@@ -361,10 +362,10 @@
         <button type="button" class="btn" id="kg-btn-add">＋ 写一条知识</button>
         <button type="button" class="ghost" id="kg-btn-tidy">整理知识库</button>
       </div>
-      <div class="card hidden" id="kg-tidy" style="margin-bottom:14px">
+      <div class="card hidden mb14" id="kg-tidy" >
         <h2>待整理的知识</h2>
         <div id="kg-tidy-info" class="sub"></div>
-        <div class="field" style="margin-top:10px">
+        <div class="field mt10" >
           <label>填写 apply.json（合并 / 更新 / 新建 / 删除）</label>
           <textarea id="kg-apply" rows="12" spellcheck="false"></textarea>
         </div>
@@ -397,7 +398,7 @@
       <div class="toolbar">
         <button type="button" class="btn" id="skill-btn-add">＋ 新建技能</button>
         <button type="button" class="ghost" id="skill-btn-check">自检全部</button>
-        <span class="sub" style="margin-left:auto">写好的技能可一键装到全局技能目录，新会话即可调用</span>
+        <span class="sub mla" >写好的技能可一键装到全局技能目录，新会话即可调用</span>
       </div>
       <div id="skill-check"></div>
       <!-- IDEA-04: 技能工具调用与偏好分析卡 -->
@@ -408,7 +409,7 @@
             <div class="sub" style="margin-top:2px">统计当前已启用的 28 项跨宿主能力在各会话中被模型倚重的分布。</div>
           </div>
         </div>
-        <div id="skill-analytics-bars" style="margin-top:12px"></div>
+        <div id="skill-analytics-bars" class="mt12"></div>
       </div>
       <div class="card" style="margin-bottom:12px">
         <h2>技能根目录 · 跨宿主发现</h2>
@@ -418,31 +419,31 @@
           <button type="button" class="btn" id="skill-root-add">添加目录</button>
           <button type="button" class="ghost" id="skill-root-rescan">重新扫描</button>
         </div>
-        <div id="skill-root-list" style="margin-top:12px"><div class="sub">加载中…</div></div>
+        <div id="skill-root-list" class="mt12"><div class="sub">加载中…</div></div>
       </div>
       <div class="card" style="margin-bottom:12px">
         <h2>DSH（DeepSeek）插件 · 只读</h2>
         <p class="sub">来自 <code>~/.dsh/profiles</code> 各 profile 的 bundle。这些是 DSH 运行时插件，不是灵枢技能——这里只展示，不修改。</p>
         <div class="sub" style="margin-top:4px"><input id="dsh-plugins-filter" placeholder="过滤插件…" style="width:240px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--text)"></div>
-        <div id="dsh-plugin-list" style="margin-top:10px"></div>
+        <div id="dsh-plugin-list" class="mt10"></div>
       </div>
       <div class="card" style="margin-bottom:12px">
         <h2>其他宿主的技能 · 只读可复用</h2>
         <p class="sub">从上面各根目录扫描到的现成技能。「▶ 使用」= 读出内容照做；「⇙ 借用」= 复制一份变成自己的技能。</p>
-        <div id="skill-scan-list" style="margin-top:10px"></div>
+        <div id="skill-scan-list" class="mt10"></div>
       </div>
       <div id="skill-list"></div>
     </section>
 
     <!-- 心情 -->
     <section class="view" id="view-emotion">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="align-items:flex-start;gap:20px;flex-wrap:wrap">
           <div style="flex:1;min-width:220px">
             <div class="sub">此刻心情</div>
             <div class="mood-big" id="emo-label">平静</div>
             <div class="sub" id="emo-meta"></div>
-            <div class="chips" id="emo-active" style="margin-top:10px"></div>
+            <div class="chips mt10" id="emo-active" ></div>
           </div>
           <div style="flex:1;min-width:240px">
             <div class="sub" style="margin-bottom:8px">七情占比（还在起作用的情绪，按类汇总）</div>
@@ -465,7 +466,7 @@
         </div>
       </div>
 
-      <div class="split" style="margin-bottom:14px">
+      <div class="split mb14" >
         <div class="card">
           <h2>记一笔感受</h2>
           <div class="sub">当时多重就记多重，它会按半衰期自己回落。</div>
@@ -475,9 +476,9 @@
             <input id="emo-int" type="number" value="0.6" min="0" max="1" step="0.1" style="width:80px" title="强度 0-1">
             <button type="button" class="btn" id="btn-emo-feel">记下</button>
           </div>
-          <div class="sub" id="emo-arc" style="margin-top:12px"></div>
+          <div class="sub mt12" id="emo-arc" ></div>
           <!-- v5.12 心情时间线：情绪事件全量流水 -->
-          <div style="margin-top:10px">
+          <div class="mt10">
             <div class="row" style="margin-bottom:6px;align-items:center">
               <span class="sub">心情变动流（最近 50 条变动，hover 看详情）</span>
               <span class="sub" style="margin-left:auto;font-size:11px;opacity:.6">● 自动 | ▲ OCC | ◆ 手动</span>
@@ -488,12 +489,12 @@
         <div class="card">
           <h2>六欲</h2>
           <div class="sub">底层需要，会随时间变淡；满足它，它才回升。</div>
-          <div id="desire-list" style="margin-top:10px"></div>
+          <div id="desire-list" class="mt10"></div>
         </div>
       </div>
 
       <!-- EMO-08: 心情变动溯源日志卡 -->
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="align-items:center">
           <div>
             <h2 style="margin:0" id="mood-journey-title">心境变动溯源日志</h2>
@@ -501,10 +502,10 @@
           </div>
           <span class="sub" style="margin-left:auto;font-size:11px">近 15 次跃迁</span>
         </div>
-        <div id="mood-journey-list" style="margin-top:12px"></div>
+        <div id="mood-journey-list" class="mt12"></div>
       </div>
 
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <h2>事件 → 情绪 · 认知评价</h2>
         <div class="sub">情绪不是事件直接给的，是它自己先判断「这件事对我好不好、有多重」，再冒出对应的情绪（Lazarus 认知评价）。分量越重、越是坏事，越会压住理智——但压不掉一半以上，大事仍然交给你决定。</div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
@@ -522,17 +523,17 @@
           </div>
           <button type="button" class="btn" id="btn-eva">评价一下</button>
         </div>
-        <div id="eva-out" style="margin-top:12px"></div>
+        <div id="eva-out" class="mt12"></div>
       </div>
 
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <h2>情绪-输出一致性核对</h2>
         <div class="sub">后置轻量校验：把内部情绪状态和回复语气放一起比——心里正难过却满屏"哈哈太好了"，或正开心却冷冰冰敷衍，都会在这里亮告警。只提醒，不改任何记忆。</div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
           <textarea id="chk-reply" placeholder="把要发给用户（或刚发出去）的那段话粘进来" rows="2" spellcheck="false" style="flex:1;min-width:240px"></textarea>
           <button type="button" class="btn" id="btn-chk">核对</button>
         </div>
-        <div id="chk-out" style="margin-top:12px"></div>
+        <div id="chk-out" class="mt12"></div>
         <h2 style="margin-top:18px">最近的一致性告警</h2>
         <div id="chk-alerts" class="sub" style="margin-top:8px">暂无告警。</div>
       </div>
@@ -546,12 +547,12 @@
             <input id="mir-int" type="number" value="0.5" min="0" max="1" step="0.1" style="width:80px" title="强度 0-1">
             <button type="button" class="btn" id="btn-mirror">共情一下</button>
           </div>
-          <div id="mir-out" class="sub" style="margin-top:10px"></div>
+          <div id="mir-out" class="sub mt10" ></div>
         </div>
         <div class="card">
           <h2>情感设置 · 随时可改</h2>
           <div class="sub">这些是它自己的设定，你可以随时调。</div>
-          <div class="field" style="margin-top:10px"><label>共情程度</label>
+          <div class="field mt10" ><label>共情程度</label>
             <select id="cfg-empathy">
               <option value="mirror">如实跟进（跟着你走）</option>
               <option value="mild">只留一丝底色</option>
@@ -569,10 +570,10 @@
 
     <!-- 联想 3D -->
     <section class="view" id="view-graph">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">记忆联想 · 3D 空间</h2>
+            <h2 class="mb4">记忆联想 · 3D 空间</h2>
             <div class="sub" id="graph-hint">以<b>人格星核</b>为中心自动放射连接全部记忆；共享实体/标签的记忆自动连线。点节点聚焦，邻居被点亮；<b>左键拖=旋转 · 右键拖=平移 · 滚轮=缩放 · Esc=退出聚焦</b>。</div>
             <div class="row" style="margin-top:6px;gap:12px;flex-wrap:wrap">
               <span class="sub" style="display:flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:50%;background:rgb(var(--node-persona));box-shadow:0 0 8px rgb(var(--node-persona));display:inline-block"></i>人格星核</span>
@@ -634,8 +635,8 @@
         </div>
       </div>
       <div class="card" style="margin-top:14px">
-        <div class="row"><h2 style="margin:0">关联明细</h2><span class="sub" id="graph-stat" style="margin-left:auto"></span></div>
-        <div id="graph-neighbors" class="sub" style="margin-top:10px">点一个节点，看它连着什么。</div>
+        <div class="row"><h2 style="margin:0">关联明细</h2><span class="sub mla" id="graph-stat" ></span></div>
+        <div id="graph-neighbors" class="sub mt10" >点一个节点，看它连着什么。</div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <input id="path-a" placeholder="节点 A：id 或 gist 关键词" style="flex:1;min-width:140px">
@@ -661,10 +662,10 @@
 
     <!-- 自省日记 (专属独立一级页签) -->
     <section class="view" id="view-diary">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="align-items:center">
           <h2 style="margin:0" id="diary-page-card-title">自省心流日记</h2>
-          <span class="sub" id="daily-state-diary" style="margin-left:auto">—</span>
+          <span class="sub mla" id="daily-state-diary" >—</span>
         </div>
         <div class="sub" style="margin-top:6px">记录今日与用户的经历见闻、内心波澜、感情底色与深度顿悟。</div>
         <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
@@ -690,11 +691,11 @@
 
     <!-- 成长 -->
     <section class="view" id="view-growth">
-      <div class="split" style="margin-bottom:14px">
+      <div class="split mb14" >
         <div class="card">
           <h2>成长指标</h2>
           <div id="growth-kpi" class="kgrid"></div>
-          <div id="growth-last" class="sub" style="margin-top:12px"></div>
+          <div id="growth-last" class="sub mt12" ></div>
           <!-- IDEA-01: 里程碑成就勋章墙 -->
           <div style="margin-top:14px">
             <div class="sub" style="margin-bottom:6px">心智里程碑成就</div>
@@ -704,29 +705,29 @@
         <div class="card">
           <h2>复盘素材</h2>
           <div class="sub">把最近的记忆、知识、笔记和技能汇总，交给 AI 写成成长笔记。</div>
-          <div class="row" style="margin-top:10px">
+          <div class="row mt10" >
             <input id="review-days" type="number" value="7" min="1" max="90" style="width:80px">
             <span class="sub">天</span>
             <button type="button" class="btn" id="btn-review">生成素材包</button>
           </div>
-          <textarea id="review-out" rows="12" style="margin-top:10px" spellcheck="false" placeholder="点上面按钮生成复盘素材"></textarea>
+          <textarea id="review-out" rows="12" class="mt10" spellcheck="false" placeholder="点上面按钮生成复盘素材"></textarea>
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row">
           <h2 style="margin:0">成长时间线</h2>
-          <span class="sub" id="timeline-state" style="margin-left:auto">—</span>
+          <span class="sub mla" id="timeline-state" >—</span>
         </div>
         <div class="sub" style="margin-top:6px">性格跳变、成形时刻、被纠正的节点——成长里的拐点都在这。</div>
-        <div id="growth-timeline" style="margin-top:10px"></div>
+        <div id="growth-timeline" class="mt10"></div>
       </div>
 
-      <div class="split" style="margin-bottom:14px">
+      <div class="split mb14" >
         <div class="card">
           <div class="row" style="align-items:center">
             <h2 style="margin:0" id="daily-card-title">自省心流日记</h2>
-            <span class="sub" id="daily-state" style="margin-left:auto">—</span>
+            <span class="sub mla" id="daily-state" >—</span>
           </div>
           <div class="sub" style="margin-top:6px">记录今日与用户的经历见闻、内心起伏、感情底色与深度顿悟。</div>
           <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
@@ -751,7 +752,7 @@
         <div class="card">
           <div class="row">
             <h2 style="margin:0">灵枢自我总结</h2>
-            <span class="sub" id="selfreview-state" style="margin-left:auto">—</span>
+            <span class="sub mla" id="selfreview-state" >—</span>
           </div>
           <div class="sub" style="margin-top:6px">每 2-3 天做一次：汇总最近的记忆、知识、笔记、技能与进化，回答「哪里更像人、哪里还像工具、下一个想练什么」。</div>
           <div class="row" style="margin-top:12px;flex-wrap:wrap">
@@ -760,13 +761,13 @@
             <button type="button" class="ghost" id="btn-selfreview-due">看是否到期</button>
             <button type="button" class="btn" id="btn-selfreview-run">现在总结</button>
           </div>
-          <textarea id="selfreview-out" rows="10" style="margin-top:10px" spellcheck="false" placeholder="点按钮生成总结素材"></textarea>
+          <textarea id="selfreview-out" rows="10" class="mt10" spellcheck="false" placeholder="点按钮生成总结素材"></textarea>
         </div>
       </div>
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <h2>进化轨迹</h2>
         <div class="sub">每一次真正的自我改进都留一条：改了什么、为什么、怎么验证。</div>
-        <div class="row" style="margin-top:10px">
+        <div class="row mt10" >
           <input id="evo-title" placeholder="这次改了什么" style="flex:1">
           <select id="evo-kind" style="width:130px">
             <option value="persona">人格</option>
@@ -778,7 +779,7 @@
           <button type="button" class="btn" id="btn-evo">记一条</button>
         </div>
         <div class="field"><label>为什么改、怎么验证的</label><textarea id="evo-detail" rows="3" spellcheck="false"></textarea></div>
-        <div id="evo-list" style="margin-top:10px"></div>
+        <div id="evo-list" class="mt10"></div>
       </div>
       <div class="card">
         <h2>初识 · 我是谁</h2>
@@ -788,10 +789,10 @@
 
     <!-- 梦 -->
     <section class="view" id="view-dream">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row">
           <div>
-            <h2 style="margin-bottom:4px">睡眠巩固</h2>
+            <h2 class="mb4">睡眠巩固</h2>
             <div class="sub">重放碎片 → 抽象压缩 → 写入长期记忆 → 淡化细节 → 形成人格洞见</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -799,10 +800,10 @@
             <button type="button" class="btn" id="btn-dream" title="机器自动完成：重放 → 启发式压缩 → 直接沉淀，产出仍标待审核">现在做梦</button>
           </div>
         </div>
-        <div id="dream-summary" class="sub" style="margin-top:12px"></div>
+        <div id="dream-summary" class="sub mt12" ></div>
       </div>
 
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <h2>待整理的碎片</h2>
         <div id="pending-box"><div class="empty">现在没有悬而未决的梦。点上方按钮触发一次。</div></div>
         <div id="apply-box" class="hidden" style="margin-top:16px">
@@ -820,7 +821,7 @@
       </div>
 
       <!-- FEAT-01: 梦抽检样本对照卡 -->
-      <div class="card hidden" id="verify-sample-card" style="margin-bottom:14px">
+      <div class="card hidden mb14" id="verify-sample-card" >
         <div class="row" style="align-items:center">
           <div>
             <h2 style="margin:0">上次做梦合并抽检</h2>
@@ -828,7 +829,7 @@
           </div>
           <button type="button" class="btn" id="btn-verify-done" style="margin-left:auto;padding:4px 12px;font-size:12px">完成复核</button>
         </div>
-        <div id="verify-sample-list" style="margin-top:12px"></div>
+        <div id="verify-sample-list" class="mt12"></div>
       </div>
 
       <div class="card">
@@ -839,36 +840,36 @@
 
     <!-- 自诊断 -->
     <section class="view" id="view-diag">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">自诊断</h2>
+            <h2 class="mb4">自诊断</h2>
             <div class="sub">不只展示记忆，还归因异常：死链（指向不存在的 id）、冲突未裁决、数据膨胀、来源归属完整率。</div>
           </div>
           <button type="button" class="ghost" id="btn-diag-fixlinks" style="margin-left:auto;display:none">清理死链</button>
           <button type="button" class="ghost" id="btn-diag-refresh" style="margin-left:8px">重新体检</button>
         </div>
-        <div id="diag-summary" style="margin-top:12px"></div>
-        <div id="diag-body" style="margin-top:10px"><div class="empty">加载中…</div></div>
+        <div id="diag-summary" class="mt12"></div>
+        <div id="diag-body" class="mt10"><div class="empty">加载中…</div></div>
       </div>
 
       <!-- v5.12 体检历史：灵枢自己的成长账本（doctor 每跑一次追加一条，按天聚合） -->
-      <div class="card" style="margin-bottom:14px">
-        <h2 style="margin-bottom:4px">灵枢体检历史（近 30 天）</h2>
+      <div class="card mb14" >
+        <h2 class="mb4">灵枢体检历史（近 30 天）</h2>
         <div class="sub">doctor 每跑一次就存一条，按天汇总 PASS / WARN / FAIL。红柱越高越糟；绿柱越高越好。</div>
-        <div id="doctor-history" style="margin-top:10px"></div>
+        <div id="doctor-history" class="mt10"></div>
       </div>
 
       <!-- 数据目录（查看 / 迁移） -->
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">数据目录</h2>
+            <h2 class="mb4">数据目录</h2>
             <div class="sub">记忆、人格、知识库都存在这里。想挪到别的盘：填一个空目录的绝对路径，点「迁移」——整库复制过去并记住新位置，旧目录原样保留，重启面板/新会话后生效。</div>
           </div>
-          <button type="button" class="ghost" id="btn-home-refresh" style="margin-left:auto">刷新</button>
+          <button type="button" class="ghost mla" id="btn-home-refresh" >刷新</button>
         </div>
-        <div id="home-info" style="margin-top:12px"><div class="empty">加载中…</div></div>
+        <div id="home-info" class="mt12"><div class="empty">加载中…</div></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
           <input type="text" id="home-target" placeholder="例如 E:\灵枢记忆" style="flex:1;min-width:220px">
           <button type="button" class="btn" id="btn-home-migrate">迁移到此处</button>
@@ -877,13 +878,13 @@
       </div>
 
       <!-- 启动快捷键（写桌面快捷方式的全局热键） -->
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">桌面快捷方式</h2>
+            <h2 class="mb4">桌面快捷方式</h2>
             <div class="sub">换图标 + 设全局热键。写的是 Windows 快捷方式自带字段，不需要额外常驻进程。</div>
           </div>
-          <button type="button" class="ghost" id="btn-hotkey-refresh" style="margin-left:auto">刷新</button>
+          <button type="button" class="ghost mla" id="btn-hotkey-refresh" >刷新</button>
         </div>
 
         <div class="row" style="margin-top:14px;gap:14px;flex-wrap:wrap;align-items:flex-start">
@@ -904,11 +905,11 @@
 
         <div class="row" style="margin-top:16px;flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">启动快捷键</h2>
+            <h2 class="mb4">启动快捷键</h2>
             <div class="sub">在任何程序里按下都能唤起面板。至少要有 CTRL / ALT / SHIFT / WIN 之一。</div>
           </div>
         </div>
-        <div id="hotkey-info" style="margin-top:12px"><div class="empty">读取中…</div></div>
+        <div id="hotkey-info" class="mt12"><div class="empty">读取中…</div></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
           <input type="text" id="hotkey-input" placeholder="例如 CTRL+ALT+L（至少一个修饰键）" style="flex:1;min-width:220px">
           <button type="button" class="btn" id="btn-hotkey-save">设为快捷键</button>
@@ -922,7 +923,7 @@
     <!-- 体检历史���§4：/api/doctor-history 早就有，只差这个页签） -->
     <section class="view" id="view-dochealth">
       <!-- OPS-02: 顶部 P0/P1 分级诊断与一句话判据摘要 -->
-      <div class="card" id="dochealth-p0p1-card" style="margin-bottom:14px">
+      <div class="card mb14" id="dochealth-p0p1-card" >
         <div class="row" style="align-items:center">
           <div>
             <h2 style="margin:0">健康度分级判据 (P0 / P1)</h2>
@@ -930,13 +931,13 @@
           </div>
           <button type="button" class="ghost" id="dochealth-btn-rescan" style="margin-left:auto;padding:4px 12px;font-size:12px">重新诊断</button>
         </div>
-        <div id="dochealth-summary-box" style="margin-top:10px"></div>
+        <div id="dochealth-summary-box" class="mt10"></div>
       </div>
-      <div class="card" style="margin-bottom:14px">
-        <h2 style="margin-bottom:4px">体检历史</h2>
+      <div class="card mb14" >
+        <h2 class="mb4">体检历史</h2>
         <div class="sub">每次 <code>doctor</code> 跑完都会追加一条（数据目录里的 <code>doctor-history.jsonl</code>）。
           按天聚合的 PASS / WARN / FAIL 分布，成长阶段的"体检次数"也来自这里。</div>
-        <div id="dochealth-sum" class="sub" style="margin-top:10px"></div>
+        <div id="dochealth-sum" class="sub mt10" ></div>
       </div>
       <div class="card">
         <div id="dochealth-body" class="empty">加载中…</div>
@@ -945,10 +946,10 @@
 
     <!-- 运行日志 -->
     <section class="view" id="view-logs">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">运行日志</h2>
+            <h2 class="mb4">运行日志</h2>
             <div class="sub">锁冲突 / 内部异常 / 解析报错都留在这里。与数据目录里的 <code>lingshu.log</code> 同源；命令行也可用 <code>python scripts/brain.py logs</code> 查看。</div>
           </div>
           <div class="row" style="margin-left:auto;flex-wrap:wrap">
@@ -966,15 +967,15 @@
             <button type="button" class="danger" id="btn-log-clear">清空日志</button>
           </div>
         </div>
-        <div id="log-list" style="margin-top:12px"><div class="empty">加载中…</div></div>
+        <div id="log-list" class="mt12"><div class="empty">加载中…</div></div>
       </div>
     </section>
 
     <section class="view" id="view-store">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">插件商店</h2>
+            <h2 class="mb4">插件商店</h2>
             <div class="sub">灵枢的宿主适配插件（AstrBot / cordis 等）都在这里。点「安装」导出到
               <code>~/.brain-memory/extensions/installed/</code>，再按各插件说明复制到宿主的插件目录即可启用。</div>
           </div>
@@ -983,7 +984,7 @@
             <button type="button" class="ghost" id="btn-store-folder">打开安装目录</button>
           </div>
         </div>
-        <div id="store-list" style="margin-top:12px"><div class="empty">加载中…</div></div>
+        <div id="store-list" class="mt12"><div class="empty">加载中…</div></div>
       </div>
 
       <!-- v6.33.5：推荐工具 —— 由 /api/recommended 动态渲染（加推荐项只改 panels.py） -->
@@ -991,43 +992,43 @@
     </section>
 
     <section class="view" id="view-ext">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">本地能力</h2>
+            <h2 class="mb4">本地能力</h2>
             <div class="sub">给灵枢加装本地能力：装好的扩展自动接入，卸载只需删目录。</div>
           </div>
-          <div class="row" style="margin-left:auto">
+          <div class="row mla" >
             <button type="button" class="ghost" id="btn-ext-refresh">刷新</button>
           </div>
         </div>
-        <div id="ext-ollama" style="margin-top:12px"><div class="empty">加载中…</div></div>
+        <div id="ext-ollama" class="mt12"><div class="empty">加载中…</div></div>
       </div>
     </section>
 
     <section class="view" id="view-data">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">数据</h2>
+            <h2 class="mb4">数据</h2>
             <div class="sub">备份与恢复。备份是整个记忆库的 zip，恢复前会自动把现状再备份一份。</div>
           </div>
-          <div class="row" style="margin-left:auto">
+          <div class="row mla" >
             <button type="button" class="ghost" id="btn-data-refresh">刷新</button>
             <button type="button" id="btn-data-backup">立即备份</button>
           </div>
         </div>
-        <div id="data-stats" style="margin-top:12px"><div class="empty">加载中…</div></div>
+        <div id="data-stats" class="mt12"><div class="empty">加载中…</div></div>
       </div>
       <!-- IDEA-02: 记忆保留率与衰减分布热力图 -->
-      <div class="card" style="margin-bottom:14px">
-        <h2 style="margin-bottom:4px">记忆保留率与衰减热力 (Ebbinghaus Decay)</h2>
+      <div class="card mb14" >
+        <h2 class="mb4">记忆保留率与衰减热力 (Ebbinghaus Decay)</h2>
         <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。</div>
         <div id="decay-heatmap-wrap" style="overflow-x:auto"></div>
       </div>
       <!-- IDEA-05: 淡忘区���始文本治理与释放可视化 -->
-      <div class="card" style="margin-bottom:14px">
-        <h2 style="margin-bottom:4px">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
+      <div class="card mb14" >
+        <h2 class="mb4">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
         <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
         <div id="dust-governance-wrap"></div>
       </div>
@@ -1039,13 +1040,13 @@
     </section>
 
     <section class="view" id="view-settings">
-      <div class="card" style="margin-bottom:14px">
+      <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
-            <h2 style="margin-bottom:4px">设置</h2>
+            <h2 class="mb4">设置</h2>
             <div class="sub">开关与数值直接写进 config.json，改完即刻生效（标「需重启」的除外）。只列出可安全调整的项。</div>
           </div>
-          <div class="row" style="margin-left:auto">
+          <div class="row mla" >
             <button type="button" class="ghost" id="btn-panel-quit" title="关掉后台面板服务（网页会显示已退出）">退出服务</button>
             <button type="button" class="ghost" id="btn-cfg-reload">重新读取</button>
           </div>
@@ -1156,7 +1157,7 @@
     <div id="upd-dsh-section" style="display:none;margin-top:14px;padding:12px;border:1px solid #e2c27a;border-radius:8px;background:#fffaf0">
       <div style="font-weight:600;margin-bottom:8px">⚠ DSH 插件副本需要修复</div>
       <div id="upd-dsh-detail" style="font-size:13px;color:#5a4a1f;line-height:1.6"></div>
-      <div class="row" style="margin-top:10px">
+      <div class="row mt10" >
         <button type="button" class="btn" id="upd-dsh-repair" style="background:#c47f17">一键修复 DSH 副本</button>
         <button type="button" class="btn hidden" id="upd-dsh-force" style="background:#b03030">强制更新 DSH 副本</button>
       </div>
@@ -1208,7 +1209,7 @@
   <div class="box" style="width:min(600px,94vw);max-height:85vh;overflow-y:auto">
     <div class="row" style="align-items:center;margin-bottom:12px">
       <h3 id="entity-modal-title" style="margin:0">实体档案</h3>
-      <button type="button" class="iconbtn" id="entity-modal-close" style="margin-left:auto">✕</button>
+      <button type="button" class="iconbtn mla" id="entity-modal-close" >✕</button>
     </div>
     <div id="entity-modal-body"><div class="sub">加载中…</div></div>
   </div>
