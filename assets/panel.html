@@ -6737,38 +6737,70 @@ window.__lsConfirmInstall = function (name) {
   });
 };
 
-// ── v6.33.5：推荐工具（从 /api/recommended 渲染）─────────────────────
-// 为什么走接口而不是写死在 HTML：以后加推荐项只改 panels.py 一处，
-// 不用同时改 HTML + 重新构建。目前一个调用方（插件商店页）。
+// ── v6.33.6：推荐工具（从 /api/recommended 渲染）───────────────────
+// 为什么走接口而不是写死 HTML：以后加推荐项只改 panels.py 一处。
+// 内容按 Argus 官方文档（argustask.com/docs/guide/settings/ai-access/）写，
+// 重点是**别让人照抄路径**——路径随安装方式变，且必须先开 AI 访问开关。
 async function renderRecommended() {
   const box = $("reco-list");
   if (!box) return;
   let rows = [];
   try { rows = await api("/api/recommended"); } catch (_) { rows = []; }
   if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ""; return; }
+
+  const stepsHtml = (t) => (t.steps || []).length
+    ? `<div class="sub" style="margin-top:10px;font-weight:600">接入步骤（顺序别换）</div>
+       <ol class="sub" style="margin:6px 0 0 18px;line-height:1.95">${
+         t.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+
+  const pathHtml = (t) => (t.path_variants || []).length
+    ? `<div class="sub" style="margin-top:10px;font-weight:600">程序路径因安装方式而异</div>
+       <div class="sub" style="margin-top:4px;line-height:1.9">${
+         t.path_variants.map(v => `· <b>${esc(v.case)}</b> → <code>${esc(v.command)}</code>`).join("<br>")
+       }</div>
+       ${t.note ? `<div class="sub" style="margin-top:6px;font-size:11.5px;opacity:.75;line-height:1.7">${esc(t.note)}</div>` : ""}`
+    : "";
+
+  const toolsHtml = (t) => (t.tools || []).length
+    ? `<div class="sub" style="margin-top:10px;font-weight:600">可调用的工具（${t.tools.length} 个）</div>
+       <div class="chips" style="margin-top:6px">${
+         t.tools.map(x => `<code style="font-size:11px">${esc(x)}</code>`).join(" ")
+       }</div>` : "";
+
+  const troubleHtml = (t) => (t.troubleshoot || []).length
+    ? `<details style="margin-top:10px"><summary class="sub" style="cursor:pointer">查不到数据时看这里（6 种报错）</summary>
+       <div class="sub" style="margin-top:6px;line-height:1.9">${
+         t.troubleshoot.map(x => `· <code>${esc(x.msg)}</code><br>&nbsp;&nbsp;→ ${esc(x.fix)}`).join("<br>")
+       }</div></details>` : "";
+
   box.innerHTML = rows.map(t => {
     const tags = (t.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join("");
-    const snip = t.mcp && t.mcp.configSnippet
-      ? JSON.stringify(t.mcp.configSnippet, null, 2) : "";
+    const tpl = t.configTemplate ? JSON.stringify(t.configTemplate, null, 2) : "";
     return `<div class="card" style="margin-bottom:14px" data-reco="${esc(t.id)}">
       <div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:14px">
-        <div style="flex:1;min-width:260px">
+        <div style="flex:1;min-width:280px">
           <h2 style="margin-bottom:4px">${esc(t.title || t.name)}</h2>
           <div class="sub" style="line-height:1.75">${esc(t.summary || "")}</div>
           ${t.why ? `<div class="sub" style="margin-top:6px;line-height:1.7;opacity:.8">${esc(t.why)}</div>` : ""}
-          <div class="chips" style="margin-top:10px">${tags}</div>
+          <div class="chips" style="margin-top:10px">${tags}${t.license ? `<span class="chip">${esc(t.license)}</span>` : ""}</div>
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-left:auto">
           <a class="btn" href="${esc(t.url || "#")}" target="_blank" rel="noopener noreferrer"
              data-reco-link="${esc(t.id)}"
              style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">前往 GitHub 下载</a>
+          ${t.docs ? `<a class="ghost" href="${esc(t.docs)}" target="_blank" rel="noopener noreferrer"
+             style="text-decoration:none;display:inline-flex;align-items:center">官方文档</a>` : ""}
         </div>
       </div>
-      ${snip ? `<details style="margin-top:12px">
-        <summary class="sub" style="cursor:pointer">接入方法（MCP stdio 配置）</summary>
-        <div class="sub" style="margin-top:8px;line-height:1.9">${esc(t.install_note || "")}</div>
-        <div class="pre small" style="margin-top:6px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap">${esc(snip)}</div>
+      ${stepsHtml(t)}
+      ${pathHtml(t)}
+      ${tpl ? `<details style="margin-top:10px" open>
+        <summary class="sub" style="cursor:pointer">MCP 配置骨架（把路径换成你自己的）</summary>
+        <div class="pre small" style="margin-top:6px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap">${esc(tpl)}</div>
       </details>` : ""}
+      ${toolsHtml(t)}
+      ${t.privacy ? `<div class="sub" style="margin-top:10px;font-size:11.5px;opacity:.75;line-height:1.75">🔒 ${esc(t.privacy)}</div>` : ""}
+      ${troubleHtml(t)}
     </div>`;
   }).join("");
 }
