@@ -4309,12 +4309,20 @@ function _applyLightUpdate(lightData){
   Object.assign(S.ov, lightData);
   renderOverview();
 }
-function startOverviewSSE(){
+async function startOverviewSSE(){
   if (!window.EventSource) return false;
   try {
-    // EventSource 无法带 Authorization header（浏览器限制）——token 走查询串：
-    // 页面本身已持有 token（HTML 注入），且 EventSource 不写入浏览器历史，泄露面可控。
-    const es = new EventSource("/api/events?token=" + encodeURIComponent(PANEL_TOKEN));
+    // v6.33.3：EventSource 无法带 Authorization 头（浏览器限制），但**不再把主
+    // TOKEN 塞进查询串**（会进浏览器历史/反代日志/Referer）。改为先用 header
+    // 换一张 30 秒一次性票据，再用 ?ticket= 连接；换不到就回退轮询。
+    let es = null;
+    try {
+      const tk = await api("/api/sse-ticket");
+      if (!tk || !tk.ticket) throw new Error("no ticket");
+      es = new EventSource("/api/events?ticket=" + encodeURIComponent(tk.ticket));
+    } catch (_) {
+      return false;   // 换票失败 → 调用方回退 30s 轮询
+    }
     es.onopen = () => { _sseActive = true; };
     es.onerror = () => {
       _sseActive = false;
@@ -4343,10 +4351,9 @@ async function _sseProbeAndStart(){
   if (!PANEL_TOKEN || PANEL_TOKEN.includes("__PANEL_TOKEN__")) return;
   try {
     await api("/api/overview?light=1");   // api() 自带 Bearer token：403 会在 axios 层被 catch
-    _sseStarted = startOverviewSSE();
+    void startOverviewSSE();   // v6.33.3：改 async（换票要 await），返回值不再使用
   } catch { /* 网络不通：轮询会处理 */ }
 }
-let _sseStarted = false;
 _sseProbeAndStart();
 {   // 30s 轮询兜底：SSE 活着时跳过（_sseActive 检查在 interval 内），保留作离线回退
   setInterval(async () => {
@@ -5628,3 +5635,53 @@ window.Skeleton = Skeleton;
     if (window.innerWidth > 980 && document.body.classList.contains("nav-open")) close();
   });
 })();
+
+
+// ── v6.33.3（D1）：带权限说明的安装确认 ─────────────────────────────
+// 用面板已有的 #confirm-modal（自定义样式、支持危险色），而不是原生 confirm——
+// 原生 confirm 只有一行标题，写不下"会执行任意代码 + 能读记忆"这两句关键警告。
+window.__lsConfirmInstall = function (name) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById("confirm-modal");
+    const title = document.getElementById("confirm-title");
+    const text = document.getElementById("confirm-text");
+    const ok = document.getElementById("confirm-ok");
+    const cancel = document.getElementById("confirm-cancel");
+    // #confirm-modal 是面板固定结构（index.html 里常驻），拿不到说明页面被改坏了；
+    // 此时**不降级到原生 confirm**（面板约定统一走自定义弹窗，且原生框写不下权限警告），
+    // 直接拒绝安装——宁可装不上，也不要让人在没看到警告的情况下装上第三方面板。
+    if (!modal || !title || !text || !ok || !cancel) {
+      if (window.toast) window.toast("找不到确认框，已取消安装（请刷新页面重试）", true);
+      resolve(false);
+      return;
+    }
+    title.textContent = "安装第三方「" + name + "」？";
+    text.textContent =
+      "它会以你自己的身份在本机运行：\n" +
+      "· 可以执行任意 HTML/JS（页面里写什么就跑什么）\n" +
+      "· 能读到你的记忆内容（后端只给只读、当日有效的 token）\n" +
+      "· 不能删除或修改记忆\n\n" +
+      "只安装你信任来源的面板。装完后如发现异常，可在「已安装」里删掉。";
+    ok.textContent = "我信任它，安装";
+    ok.style.background = "var(--amber)";
+    modal.classList.remove("hidden");
+
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      modal.classList.add("hidden");
+      ok.removeEventListener("click", onOk);
+      cancel.removeEventListener("click", onNo);
+      document.removeEventListener("keydown", onKey, true);
+      resolve(v);
+    };
+    const onOk = () => finish(true);
+    const onNo = () => finish(false);
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); finish(false); } };
+    ok.addEventListener("click", onOk);
+    cancel.addEventListener("click", onNo);
+    document.addEventListener("keydown", onKey, true);
+    setTimeout(() => { try { cancel.focus(); } catch (_) {} }, 30);
+  });
+};
