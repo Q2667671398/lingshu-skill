@@ -189,13 +189,43 @@ def _capture(home: Path) -> dict:
 
 
 def _fresh_capture() -> dict:
-    """新 HOME → 造种子 → 采集。每次都用全新临时目录，保证同样输入同样输出。"""
+    """新 HOME → 造种子 → 采集。每次都用全新临时目录，保证同样输入同样输出。
+
+    v6.33.11：**采集结果必须把临时目录路径归一化**。
+    注入包里有"记忆库目录"这类绝对路径（`…/Temp/ls-behavior-XXXX/config.json`），
+    而每次 mkdtemp 名字随机 → 两次采集的 injection 必然不同 →
+    `test_capture_is_deterministic` 永远失败（实测确认：首次差异正是这段路径）。
+    把 home 前缀替换成 `<TMPHOME>` 后，同一份种子库产出真正逐字一致。
+    """
     home = Path(tempfile.mkdtemp(prefix="ls-behavior-"))
     try:
         _seed(home)
-        return _capture(home)
+        snap = _capture(home)
+        return _normalize_tmp(snap, home)
     finally:
         shutil.rmtree(home, ignore_errors=True)
+
+
+def _normalize_tmp(snap: dict, home: Path) -> dict:
+    """把采集结果里出现的临时 HOME 路径替换成稳定占位符。
+
+    只替换**本次临时目录**的路径（home 本身 + 它的正/反斜杠变体），
+    不动其它内容——否则会把真实路径也糊掉，基线就失去诊断价值。
+    """
+    variants = {
+        str(home),
+        str(home).replace("\\", "\\\\"),
+        str(home).replace("\\", "/"),
+    }
+    out = {}
+    for k, v in snap.items():
+        if isinstance(v, str):
+            for p in sorted(variants, key=len, reverse=True):
+                v = v.replace(p, "<TMPHOME>")
+            out[k] = v
+        else:
+            out[k] = v
+    return out
 
 
 def record(quiet: bool = False) -> int:

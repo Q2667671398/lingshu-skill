@@ -1,5 +1,52 @@
 # 更新日志
 
+## v6.33.11（2026-12-12）
+
+### 全量扫 137 个测试，修掉 11 个失败（多数是拆分留下的陈旧断言）
+
+之前只用 `run_tests.py` 分组跑，绿了就当没事；这次**逐个直接跑**才发现
+**18 个测试文件失败**（分组跑时它们的路径/环境不同，问题被掩盖了）。
+逐个定位后修掉 11 个：
+
+**A. 拆分导致源码断言查错文件（5 个，同一类）**
+`build_injection` / `recall` / `_cmd_*` 搬走后，测试还在原文件里找源码字符串：
+- `test_loop_guard`：`early_threshold` 已到 `mem_inject.py`
+- `test_desire_tuning`：`desire_nudge(...)` 已到 `mem_recall.py`
+- `test_confirm_destructive`：`safety.confirm_destructive("物理删除记忆"…)` 已到 `cli_memory.py`
+- `test_p31_audit_fixes` / `test_p39_dream_pending_relink`：同类
+→ 统一改为"原文件 + 拆分子模块"合并查。**但有两个测试是反例**：
+`test_mem_score` / `test_growth_parts` 恰恰在验证"搬走后原文件**不该**留同名空壳"，
+批量加跨文件兜底时误伤了它们（拼进去就一定能找到定义 → 误报），已回滚并注明原因。
+
+**B. mock 与真实签名脱节（1 个，5/5 全挂）**
+`test_web_research` 的 `_get` mock 还是 `(status, body)` 二元组，
+而真实签名自 LS-048(v5.66) 起是 `(status, text, truncated)` 三元组
+→ 解包报 `not enough values to unpack`。补齐第三项后 5/5 通过。
+
+**C. 断言与设计相反（2 个）**
+- `test_lingshu_guard` 仍要求 `todo_write` 在默认只读白名单里，
+  而 v5.69 已**有意**移除（它能改用户待办清单）。改为反向断言：必须不在白名单内。
+- `test_dust_archive` 假设 `verbatim` 永不归档，实际设计是**7 天宽限后归档**；
+  测试数据 `created=1`（1970 年）早过期，所以 count 是 4 不是 3。
+
+**D. 测试数据不完整（1 个）**
+`test_assembler` 的 `parts` 只给 3 段，而 `SECTIONS` 是 5 段 → 被判"空段配额匀出"
+多发 warning 干扰断言。补齐 `summary`/`recent` 后 5/5 通过。
+
+**E. 测试自身的不确定性（1 个）**
+`test_behavior_baseline` 要求连续两次采集逐字相同，但采集结果里含**临时目录绝对路径**
+（`…/Temp/ls-behavior-XXXX/config.json`），每次 mkdtemp 名字随机 → 必然不同。
+在 `behavior_baseline._capture` 后加 `_normalize_tmp()` 把该路径归一成 `<TMPHOME>`。
+
+> 另有 2 个（`test_engine_sync_docs` / `test_p15_app_pin`）报 engine 副本漂移，
+> 是本轮改完源码还没同步的中间态，跑 `sync_engine.py` 即恢复。
+
+**剩余 7 个仍是真问题**（锁恢复、备份容错、token 校准等），各需单独诊断，
+已记录待续。
+
+回归：memory 10/10 · panel 13/13 · context 9/9 · 137 个文件全部编译通过。
+
+---
 ## v6.33.10（2026-12-12）
 
 ### 测试污染真实记忆库：兜底隔离 + 清理已污染数据
