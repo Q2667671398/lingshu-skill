@@ -4216,3 +4216,16 @@ async function renderRecommended() {
     </div>`;
   }).join("");
 }
+
+
+// v6.33.7：从 core.js 移回（core-base 里的 switchTab 与 btn-ext-refresh
+// 会直接调用它；跨文件引用在 base 先执行时必然 ReferenceError）。
+async function loadExtensionOllama(){
+  try {
+    const st = await api("/api/extensions/ollama/status");
+    renderExtOllama(st);
+    if (["downloading", "extracting", "starting", "pulling"].includes(st.stage)) pollExtOllama();
+  } catch (err) {
+    $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
+  }
+}

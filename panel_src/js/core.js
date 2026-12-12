@@ -1399,15 +1399,6 @@ async function pollExtOllama(){
     if (busy.includes(st.stage)) _ollamaPollTimer = setTimeout(pollExtOllama, 1500);
   } catch (err) { /* 轮询失败静默，下次手动刷新 */ }
 }
-async function loadExtensionOllama(){
-  try {
-    const st = await api("/api/extensions/ollama/status");
-    renderExtOllama(st);
-    if (["downloading", "extracting", "starting", "pulling"].includes(st.stage)) pollExtOllama();
-  } catch (err) {
-    $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
-  }
-}
 async function doDailyPreview(){
   try {
     const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({dry_run: true})});
