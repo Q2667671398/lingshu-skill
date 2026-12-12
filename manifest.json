@@ -1,24 +1,24 @@
 {
-  "version": "6.33.3",
+  "version": "6.33.4",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "a7d578132004e340b89c5f8bc26f2491c20997385ddb83f0ede2e0c2327c6d8f",
-      "size": 607817
+      "sha256": "5809ca852bccae5e6a4d0a8f1281dda979b8b3cfe73371ce47984ae2c5173f33",
+      "size": 609864
     },
     "README.md": {
-      "sha256": "48b36d55298f01b6ad974fd2df9c880471b3151b0f548841609894941e375cf2",
+      "sha256": "f9f03326ff09c6daef595024246393c194b034cea80ecf0f65d76fdcf796e4a9",
       "size": 121301
     },
     "SKILL-lite.md": {
-      "sha256": "a3ae7a5bf8467e269eeb41d19b7cdd26967b6c16f1961ff3885ce0b46b54e866",
+      "sha256": "53a16b64e044f766704b4623a49e65a0d2600a5f5de1f23d4c1ce917d5f9fd50",
       "size": 4869
     },
     "SKILL-tiny.md": {
-      "sha256": "8c70dda3679235a1d0543b857b41d403143690a7ef970894eb09aaaeab429ad4",
+      "sha256": "05a5db06b5656f631fb9507fa5f458f506794b302cee2a8d53bd51c8921571ba",
       "size": 2438
     },
     "SKILL.md": {
-      "sha256": "0b16c2e1d32afd4384dfc41063d27aa1708b57fb01f393dee25b7294dfd3739a",
+      "sha256": "2a337324c05acd41e2db0eb1ce68c137018cb2543deb1b77194687960cdddef9",
       "size": 31037
     },
     "assets/lingshu-icon-preview.png": {
@@ -38,8 +38,8 @@
       "size": 180
     },
     "assets/panel.html": {
-      "sha256": "eb1d2ccecc4e38148eb945a54b6f9b0eecb0ac2c9b1e70e50797fd4c7ad77e98",
-      "size": 506285
+      "sha256": "6a023516bca6e521812313660dcef69b2a9d2896ea070ed880ed94e72f9688c5",
+      "size": 507181
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -150,7 +150,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "8c36bad16b88f309096723aab1b313abf66c9a47370e1d17d89812954dcb01e1",
+      "sha256": "00481c52240dccc0a3e5de4c1741fbb6f6d1cb35c6d8af6471784bba5e5494ec",
       "size": 1775
     },
     "scripts/anchor_retention.py": {
@@ -366,8 +366,8 @@
       "size": 8097
     },
     "scripts/panel_build.py": {
-      "sha256": "2cd0c3c709a2039962f7f9cc4456013abea9ff28568af9e541c5d21590daf9e9",
-      "size": 7268
+      "sha256": "fe8aeaeb10d3ffc200cb15e100c49c6f434a1c2e1c8ed40253715c9d04cafd99",
+      "size": 7573
     },
     "scripts/panel_cloud.py": {
       "sha256": "1e8b36a46831c84fd9dab886d0b61298d2c568c65f8936ad2f10bba16e26a831",

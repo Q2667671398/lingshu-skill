@@ -28,7 +28,10 @@ OUT = ROOT / "assets" / "panel.html"
 BLOCK_RE = re.compile(rb"(<(style|script)\b[^>]*>)(.*?)(</\2>)", re.S)
 NAMES = {
     "style": ["base.css", "views.css", "enhance.css"],
-    "script": ["app.js", "core.js", "panels.js", "enhance.js"],
+    # v6.33.4（面板建议 C1）：core.js 拆成"基础设施 / 视图渲染"两文件。
+    # **顺序有意义**：core-base.js 必须先于 core.js——视图渲染函数直接引用
+    # 基础设施里的 S/$/esc/api/toast，经典脚本靠加载顺序成立，没有 import。
+    "script": ["app.js", "core-base.js", "core.js", "panels.js", "enhance.js"],
 }
 
 
