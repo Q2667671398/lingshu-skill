@@ -916,7 +916,7 @@ function renderNotes(rows){
         <button class="iconbtn" title="删除" data-ndel="${esc(n.id)}">✕</button>
       </div>
     </article>`).join("")
-    : `<div class="empty">还没有笔记。写下今天想留下的一句话。</div>`;
+    : `<div class="empty">还没有笔记。跑一次 <code>brain.py daily</code> 让它写今天的日记，或点上方自己留一句。</div>`;
 }
 function renderSkills(out){
   if (!S.ws) return;
@@ -1122,7 +1122,7 @@ async function renderData(force){
         `<div class="metric"><div class="k">${esc(k)}</div><div class="v">${v.count}</div>`
         + `<div class="sub">${_fmtSize(v.bytes)}</div></div>`).join("")}`
       + `<div class="metric"><div class="k">合计</div><div class="v">${_fmtSize(st.total_bytes)}</div></div></div>`
-    : '<div class="empty">记忆库还是空的。</div>';
+    : '<div class="empty">还没有记忆。点右上角「＋ 写一条」，或直接在对话里说「记住这个」。</div>';
 
   // IDEA-02: 渲染记忆衰减与保留率热力表
   const hmBox = $("decay-heatmap-wrap");

@@ -696,7 +696,7 @@ function renderLayerBar(){
     ["archive", "归档层", "var(--violet)"]
   ];
   const total = defs.reduce((s, [k]) => s + (Number(lc[k]) || 0), 0);
-  if (!total) { bar.innerHTML = `<span class="sub">记忆库还是空的，先写一条吧。</span>`; return; }
+  if (!total) { bar.innerHTML = `<span class="sub">记忆库还���空的——点上方「＋ 写一条记忆」，或让 AI 用 <code>remember</code> 记点什么。</span>`; return; }
   const segs = defs.map(([k, label, color]) => {
     const n = Number(lc[k]) || 0;
     return `<i style="width:${(n / total * 100).toFixed(2)}%;background:${color}" title="${label} ${n} 条"></i>`;
