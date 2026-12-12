@@ -437,27 +437,67 @@ _RECOMMENDED_TOOLS = [
     {
         "id": "argus",
         "name": "Argus",
-        "title": "Argus · Windows 任务管理器型监控",
+        "title": "Argus · Windows 任务管理器（可作 MCP 只读监控）",
         "url": "https://github.com/Ray-lea/Argus",
-        "license": "见仓库",
+        "docs": "https://argustask.com/docs/guide/settings/ai-access/",
+        "site": "https://argustask.com",
+        "license": "AGPL-3.0",
         "tags": ["MCP", "stdio", "只读", "Windows"],
-        "summary": "读取进程 / CPU / 内存 / 磁盘 / 网络的实时值与历史记录，"
-                   "以 MCP 服务器形式接入 AI 客户端，只读不改系统。",
-        "why": "配合灵枢：Argus 提供\u201c这台机器此刻在干什么\u201d的实时视角，"
-               "灵枢负责记住过去发生过什么。",
-        "mcp": {
-            "serverName": "argus",
-            "transport": "stdio",
-            "command": "D:\\Argus\\argus.exe",
-            "args": ["--mcp"],
-            "configSnippet": {
-                "mcpServers": {
-                    "argus": {"command": "D:\\Argus\\argus.exe", "args": ["--mcp"]}
+        "summary": "Rust 写的现代任务管理器：进程/性能/服务/启动项/连接/文件占用/历史回溯。"
+                   "以 MCP 服务器形式让 AI 客户端只读查询，默认关闭、不开网络端口。",
+        "why": "配合灵枢：Argus 提供「这台机器此刻在干什么」的实时视角与最近 30 天历史，"
+               "灵枢负责记住跨会话发生过的决策与结论。",
+        # ⚠ 顺序很重要：必须**先开开关再配 MCP**。官方文档明确写了
+        # 「允许 AI 客户端访问」默认关闭，没开时 argus.exe --mcp 只回
+        # "AI access is turned off in Argus."，客户端看不到任何工具。
+        "steps": [
+            "安装 Argus 并**让它保持运行**（可在托盘常驻）——"
+            "查询期间 Argus 必须活着，`argus.exe --mcp` 只是转发请求。",
+            "Argus 设置 → **AI 访问** → 打开「允许 AI 客户端访问」。"
+            "这一步没做的话，后面配好了也只报 `AI access is turned off`。",
+            "拿到**你这台机器上的真实路径**：同一页的「客户端配置」卡片点"
+            "「复制配置」，路径以卡片显示的为准（不同安装方式路径不同，见下）。",
+            "把配置合并进你所用 AI 客户端的 MCP 配置，然后重启客户端（或重载 MCP）。",
+        ],
+        # 路径随安装方式变化——这是最容易踩的坑，单独列清楚
+        "path_variants": [
+            {"case": "安装版（setup.exe，默认装到 Program Files）",
+             "command": "C:\\Program Files\\Argus\\argus.exe"},
+            {"case": "免安装版（portable）", "command": "程序所在目录下的 argus.exe；移动程序后须重新复制配置"},
+            {"case": "以管理员身份运行", "command": "指向\u201c授权记录中的源程序\u201d，不是当前进程路径"},
+            {"case": "由替换后的任务管理器入口（Ctrl+Shift+Esc）打开",
+             "command": "指向安装程序登记的主程序"},
+        ],
+        "note": "以上两种特殊情形（管理员运行 / 替换入口）各自仅在找不到对应程序时才回退到当前程序路径。"
+                "**不要照抄别人博客里的路径**——用 Argus 卡片「复制配置」给的路径最稳。",
+        "tools": [
+            "get_overview", "list_processes", "get_process",
+            "list_history_metrics", "get_history_series", "find_history_events",
+            "get_history_processes", "get_history_moment",
+            "list_services", "list_startup_items",
+        ],
+        "privacy": "只读：不能结束进程、不能改服务/启动项/设置；仅限本机同一 Windows 用户"
+                   "（命名管道通信，不开网络端口）。不提供命令行、窗口标题、账户名、"
+                   "网络连接与 IP、硬件序列号、SMART 数据；用户目录以环境变量代替。",
+        "troubleshoot": [
+            {"msg": "Argus is not running.", "fix": "启动 Argus"},
+            {"msg": "AI access is turned off in Argus.", "fix": "设置 → AI 访问 → 打开开关"},
+            {"msg": "Argus is busy answering another request.", "fix": "稍后重试（同一时刻只答一个）"},
+            {"msg": "answers only programs of the same Windows user that are not sandboxed",
+             "fix": "以运行 Argus 的同一用户、在沙盒外启动 AI 客户端"},
+            {"msg": "answered in a form this program cannot read.", "fix": "版本不一致，重启 Argus"},
+            {"msg": "Argus has not taken its first sample yet.", "fix": "刚启动，稍等再试"},
+        ],
+        # 通用配置骨架：占位符明确标注，避免用户以为能照抄
+        "configTemplate": {
+            "mcpServers": {
+                "argus": {
+                    "command": "<按 Argus「客户端配置」卡片填真实路径>",
+                    "args": ["--mcp"],
                 }
-            },
+            }
         },
-        "install_note": "从 GitHub 下载发行版安装后，把上面的 MCP 配置加到你所用 "
-                        "AI 客户端的配置文件里，重启客户端生效。",
+        "mcp": {"serverName": "argus", "transport": "stdio", "args": ["--mcp"]},
     },
 ]
 
