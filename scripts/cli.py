@@ -585,7 +585,12 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     try:
         _drive = zip_path.drive or ""
         if _drive and not _drive.startswith(("C:", "c:")):  # 非 C 盘视为可能网络盘
-            with open(zip_path, "rb") as _f:
+            # v6.33.13：**必须用可写句柄**。原来 `open(..., "rb")` 是只读句柄，
+            # 在 Windows 上对只读 fd 调 os.fsync 会抛 EBADF →
+            # 日志里那条 "fsync 落盘失败（不阻断备份）：[Errno 9] Bad file descriptor"。
+            # 用 "rb+" 打开（存在即可写，不改内容），fsync 才真正落到设备。
+            with open(zip_path, "rb+") as _f:
+                _f.flush()
                 os.fsync(_f.fileno())
             log_event("backup", f"网络盘备份已 fsync 落盘：{zip_path.name}")
     except OSError as _fe:

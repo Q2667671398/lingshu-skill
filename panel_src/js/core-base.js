@@ -878,6 +878,11 @@ function switchTab(tab){
     if (_rb && !_rb.children.length && typeof renderRecommended === "function") {
       setTimeout(() => { try { renderRecommended(); } catch (_) {} }, 120);
     }
+    // v6.33.7：DSH 插件推荐（同样只拉一次）
+    const _rp = $("reco-plugins");
+    if (_rp && !_rp.children.length && typeof renderRecommendedPlugins === "function") {
+      setTimeout(() => { try { renderRecommendedPlugins(); } catch (_) {} }, 160);
+    }
   }
   // 从人格页切走且还有未读高亮 → 看过即已读，下次进来不再闪
   if (S.tab !== "persona" && document.querySelector("#ai-changes tr.unread")) markAiChangesViewed();
@@ -4271,6 +4276,75 @@ async function renderRecommended() {
       ${troubleHtml(t)}
     </div>`;
   }).join("");
+}
+
+
+// ── v6.33.7：DSH 插件推荐（从 /api/recommended-plugins 渲染）──────────
+// 与 renderRecommended 同构但独立：内容是"装进 DSH 本体的插件"，安装命令统一
+// 是 `dsh plugin --profile <profile> add <包名>`，所以每条都带 install 字段，
+// 并提供一键复制——照手写很容易把 profile 名打错。
+async function renderRecommendedPlugins(){
+  const box = $("reco-plugins");
+  if (!box) return;
+  let rows = [];
+  try { rows = await api("/api/recommended-plugins"); } catch (_) { rows = []; }
+  if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ""; return; }
+
+  const stepsHtml = (t) => (t.steps || []).length
+    ? `<ol class="sub" style="margin:8px 0 0 18px;line-height:1.95">${
+        t.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+
+  box.innerHTML = rows.map(t => {
+    const tags = (t.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join("");
+    const meta = [t.author ? `作者 ${esc(t.author)}` : "", t.license ? esc(t.license) : ""]
+      .filter(Boolean).join(" · ");
+    return `<div class="card" style="margin-bottom:14px" data-reco-plugin="${esc(t.id)}">
+      <div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:14px">
+        <div style="flex:1;min-width:280px">
+          <h2 style="margin-bottom:4px">${esc(t.title || t.name)}</h2>
+          <div class="sub" style="line-height:1.75">${esc(t.summary || "")}</div>
+          ${t.why ? `<div class="sub" style="margin-top:6px;line-height:1.7;opacity:.8">${esc(t.why)}</div>` : ""}
+          <div class="chips" style="margin-top:10px">${tags}</div>
+          ${meta ? `<div class="sub" style="margin-top:8px;font-size:11.5px;opacity:.7">${meta}</div>` : ""}
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-left:auto">
+          <a class="btn" href="${esc(t.url || "#")}" target="_blank" rel="noopener noreferrer"
+             data-reco-plugin-link="${esc(t.id)}"
+             style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">前往 GitHub</a>
+        </div>
+      </div>
+      ${t.install ? `<div class="sub" style="margin-top:12px;font-weight:600">安装命令</div>
+        <div class="row" style="gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+          <code style="background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-family:ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere">${esc(t.install)}</code>
+          <button type="button" class="ghost" data-copy-install="${esc(t.install)}">复制</button>
+        </div>` : ""}
+      ${stepsHtml(t)}
+    </div>`;
+  }).join("");
+
+  // 复制按钮：事件委托绑一次即可（重复渲染也只绑一轮，用 dataset 标记）
+  if (!box._copyBound) {
+    box._copyBound = true;
+    box.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-copy-install]");
+      if (!btn) return;
+      const text = btn.dataset.copyInstall || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("安装命令已复制");
+      } catch (_) {
+        // 非安全上下文（file:// 等）没有 clipboard API —— 退化成选中文本让人手动复制
+        const code = btn.parentElement.querySelector("code");
+        if (code) {
+          const rng = document.createRange();
+          rng.selectNodeContents(code);
+          const sel = window.getSelection();
+          sel.removeAllRanges(); sel.addRange(rng);
+          toast("已选中命令，按 Ctrl+C 复制", false);
+        }
+      }
+    });
+  }
 }
 
 

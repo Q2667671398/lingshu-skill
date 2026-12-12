@@ -1625,6 +1625,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/panels":
             self._json(panels.list_panels())
             return
+        if path == "/api/recommended-plugins":
+            # v6.33.7：DSH 插件推荐（与"推荐工具"分开，见 panels._RECOMMENDED_PLUGINS）
+            self._json(panels.list_recommended_plugins())
+            return
         if path == "/api/recommended":
             # v6.33.5：推荐工具清单（外部独立项目，只读、只介绍不代装）
             self._json(panels.list_recommended())

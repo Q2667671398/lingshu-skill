@@ -89,7 +89,12 @@ def _scene_from_events(mems: list) -> str:
         r"(?:\bv\d+\.\d+|\b\w+\.(?:py|js|mjs|json|md|ps1|yaml|ts)\b|/api/|localhost"
         r"|\bTypeError\b|\bError\b|\bcommit\b|\bnpm\b|\bgit\b|浏览器控制台"
         r"|content-script|node_modules|provider|baseUrl|webhook|endpoint"
-        r"|\bDOM\b|Exception|Traceback|\bThe node before|harness)", re.I)
+        r"|\bDOM\b|Exception|Traceback|\bThe node before|harness"
+        # v6.33.14：抓取/探测类的调试输出——实测被当成"今天的场景"写进日记
+        # （"今天印象最深的一件事：HTTP=200 size=1012152"），必须拦住。
+        r"|\bHTTP[=:\s]*\d{3}\b|\bsize[=:]\s*\d+\b|\bbytes?=\d+"
+        r"|\bstatus[=:]\s*\d{3}\b|\belapsed[=:]|\bms\b.*\bsize\b"
+        r"|\b(?:GET|POST|PUT|DELETE)\s+/\S+|\b\d{3}\s+OK\b)", re.I)
     _NOISE = re.compile(
         r"^(?:The node before|又重复了|怎么不会停止|[AB）)]\s|.{0,2}\s*[AB][（(]"
         r"|a later semantic summary|Vision Router|trusted execution metadata"

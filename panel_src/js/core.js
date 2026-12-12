@@ -896,9 +896,20 @@ function renderKnowledge(rows){
 }
 function renderNotes(rows){
   if (!S.ws) return;
-  const type = $("note-type").value;
+  let type = $("note-type").value;
+  // v6.33.13：归档留痕默认不进"全部类型"（否则笔记页混着大段记忆正文）。
+  const _isTrace = (n) => /^归档记事\s*[·:：]/.test(String(n.title || ""))
+                      || (Array.isArray(n.tags) && n.tags.includes("归档")
+                          && /条经历|一组事情/.test(String(n.body || "").slice(0, 80)));
+  if (type === "archive-trace") type = "__trace__";
   let list = rows || S.ws.notes || [];
-  if (!rows && type) list = list.filter(n => n.type === type);
+  if (!rows && type) {
+    list = type === "__trace__"
+      ? list.filter(_isTrace)                 // 只看归档留痕
+      : list.filter(n => n.type === type && !_isTrace(n));   // 正常类型里排除留痕
+  } else if (!rows && !type) {
+    list = list.filter(n => !_isTrace(n));    // "全部类型"也排除留痕
+  }
   const label = {journal: "日记", log: "日志", growth: "复盘"};
   $("note-list").innerHTML = list.length ? list.map(n => `<article class="mem">
       <div class="mem-body w100">
