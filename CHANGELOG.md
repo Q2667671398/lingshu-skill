@@ -1,5 +1,71 @@
 # 更新日志
 
+## v6.33.1（2026-12-12）
+
+### 骨架屏长驻 + 名字丢失：两个 `window.S` 和一个漏字段
+
+**① 骨架屏一直挂在首屏（用户截图）**
+v6.32.12 修了"透明块"，但骨架仍会**长时间留存**。根因是我把判断写成
+`window.S && S.ov` —— 而 `const S = {...}` 在经典脚本里进**全局词法环境、不挂到
+window 上**，`window.S` 恒为 `undefined`，整个条件**恒假**：
+- 数据早就到了也照样插骨架（"每次打开都闪一块空白"的真凶）；
+- 到了也不会被移除，只能等 8s 超时（"过一会自己消失"的真相）。
+
+改回 `S.ov`（同作用域直接引用）后：数据在 400ms 前到 → 根本不出骨架；
+400ms 后才出 → 数据一到立即移除。
+
+**② 名字退回"还没有名字"**
+`overview(light=True)` 的 persona 段**只返回 traits、漏了 identity**，
+而 SSE 推送与部分刷新走的正是 light —— 拿不到 identity 就显示"还没有名字"。
+补上 identity（只有两三个短字段，几乎不增负载）。
+
+> 两个 bug 是同一个特征：**没有在真实运行环境里核对，只按语法正确性推演**。
+> `window.S` 在浏览器里"看起来能用"，实际 const 不挂 window —— 这类错误
+> 只能靠"打开页面看一眼"发现，静态检查全绿也没用。
+
+---
+---
+
+## v6.33.0（2026-12-12）
+
+### 面板无障碍与交互打磨（按《面板改进建议》落地 P0 + 部分 P1）
+
+改动全部在 `panel_src/`，产物 `assets/panel.html` 由 `panel_build.py` 内联后 488 KB。
+
+**P0（建议 A1/A2/A3/A4）**
+- **键盘焦点可见**：全仓按钮用 `all:unset` 清掉了 outline，键盘用户完全没有定位感。
+  加全局 `:focus-visible`（琥珀描边 + 2px 偏移）与 `color-scheme`，
+  浅色主题下原生滚动条/表单控件也跟着变（`base.css`）。
+- **弹窗无障碍**：9 个 `.modal` 补 `role="dialog" aria-modal="true"` + `aria-label`
+  （取各自 h3 标题）+ `tabindex="-1"`；`core.js` 加统一焦点管理——
+  打开记原焦点→移入弹窗→Tab 循环→Esc 关闭→焦点归还；用 `MutationObserver`
+  监听 `hidden` 类变化实现，**零调用点改动**即覆盖全部 9 个弹窗的约 30 处开关。
+- **toast/横幅读屏可见**：`#toast` 容器 `role="status" aria-live="polite"`，
+  `#net-banner` `role="alert" aria-live="assertive"`。
+- **当前页语义**：`switchTab` 同步 `aria-current="page"`。
+
+**P1（建议 B3/C3 与检查器发现项）**
+- **toast 队列化**：单例覆盖 → 可堆叠（最多 3 条）；普通提示 2.6s 自动退，
+  **错误常驻到点击关闭**（错误不该抢时间消失）。渲染实测可见两条错误并存。
+- **跟随系统主题实时生效**：原来 `matchMedia` 只在启动判断一次，系统切浅色页面不动；
+  现监听 `prefers-color-scheme` change，且仅在用户选 `auto` 时跟随。
+- **字号与对比度**：导航分组标签、品牌副标 10px → 11px（检查器报"字太小"）；
+  错误 toast 白字配 `#c96b5f` 仅 3.65:1 → 加深到底色 `#a8423a`（≈5:1）；
+  `.iconbtn`/`#ls-refresh`/`#ls-toggle` 兜底 `min-height:24px`（WCAG 2.5.8 点击区）。
+- **品牌图标兜底**：`/icon.png` 取不到时 JS 隐藏，不留破图。
+
+**测试**
+- `测试/tests/test_xss_innerhtml_guard.py` 的 SAFE_LINES 行号随插入代码漂移
+  （core.js 344 → 367），已同步；守卫 19 处登记全过。
+- 面板相关回归：`test_panel_build` 5/5、`test_panel_contract_group` 7/7、
+  `test_p21_panel_lifecycle` 7/7、`test_panel_data` 6/6。
+- 无头浏览器实测 1280×900 与 390×844：无溢出/叠字/对比度/点击区问题
+  （剩余两项为预览外壳的红绿灯遮挡，真实 DSH 侧栏不存在）。
+
+**未做（留待后续）**：移动端抽屉导航（B1）、骨架屏通用化（B2）、
+草稿保护（B4）、统一 confirm（B5）、星图键盘操作（B6）、按视图拆 JS（C1）、
+ETag（C4）、市场信任提示（D1）、内联样式收敛（E）。
+
 
 ## v6.32.13（2026-12-12）
 
