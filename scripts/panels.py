@@ -502,6 +502,98 @@ _RECOMMENDED_TOOLS = [
 ]
 
 
+# ---------------------------------------------------------------- DSH 插件推荐（v6.33.7）
+# 与 _RECOMMENDED_TOOLS 分开：那些是外部程序（Argus 之类），这些是**装进 DSH 本体**的插件。
+# 字段：id/name/title/url/summary/why/tags/author/license/install/steps
+# 安装方式统一是 `dsh plugin --profile <profile> add <包名>`，但有的走 npm、有的走本地源码，
+# 所以每条给 install 字段而不是写死。
+_RECOMMENDED_PLUGINS = [
+    {
+        "id": "dsh-mobile",
+        "name": "DSH Mobile",
+        "title": "AI-HUB · 手机远程操控 DSH（iOS / Android 客户端）",
+        "url": "https://github.com/WNLUO/dsh-mobile-plugin",
+        "author": "WNLUO",
+        "license": "",
+        "summary": "给 DSH 加移动端：手机上看会话、发消息、点审批、管文件。"
+                   "自带 /api/mobile/v1 移动接口、外联中继隧道、局域网配对，"
+                   "**不需要公网 IP**，也能以 headless 方式常驻宿主。",
+        "why": "配合灵枢：人不在电脑前也能让灵枢继续干活并当场拍板审批，"
+               "记忆与任务状态仍留在本机。",
+        "tags": ["移动端", "远程", "中继隧道", "局域网配对"],
+        "install": "dsh plugin --profile desktop add dsh-mobile-plugin",
+        "steps": [
+            "按仓库 README 安装插件并重启 DSH（插件会起移动端接口）。",
+            "手机装对应的 iOS/Android 客户端，选「局域网配对」或「中继隧道」。",
+            "扫码/配对码完成绑定，之后即可在手机上查看会话与处理审批。",
+        ],
+    },
+    {
+        "id": "dsh-design-studio",
+        "name": "Design Studio",
+        "title": "AI 设计工作台 · DSH 右侧栏（模板 + 组件 + 图标 + 转代码）",
+        "url": "https://github.com/OrderG-X/dsh-design-studio",
+        "author": "OrderG-X",
+        "license": "",
+        "summary": "把设计工作台塞进 DSH 右侧栏：138 套模板、50 套风格墙、"
+                   "157 个真组件、1506 个单色图标（含嵌入式 HMI），"
+                   "点选即改，改完一键转成代码，并做像素级校验。",
+        "why": "配合灵枢：出设计稿和写前端代码在同一个窗口里完成，"
+               "灵枢负责记住你反复强调的视觉规范与返工原因。",
+        "tags": ["设计工作台", "右侧栏", "模板", "一键转代码"],
+        "install": "dsh plugin --profile desktop add dsh-design-studio",
+        "steps": [
+            "安装插件并重启 DSH，右侧栏会出现设计工作台入口。",
+            "从模板/风格墙挑起点，拖组件、换图标。",
+            "改完点「转代码」，产物可直接交给前端工程继续改。",
+        ],
+    },
+    {
+        "id": "dsh-context",
+        "name": "Context Insight",
+        "title": "上下文洞察 · 看清上下文组成与演进（官方推荐）",
+        "url": "https://github.com/bowenliang123/dsh-context",
+        "author": "bowenliang123",
+        "license": "",
+        "summary": "透视上下文的组成与演进：哪一块占了多少 token、什么时候涨上去的；"
+                   "还覆盖多 Agent 协作与通讯的可视化。",
+        "why": "配合灵枢：灵枢按水位做压缩与做梦，这个插件让你直接看见"
+               "「水位为什么涨」，两者互补——一个负责治理，一个负责观测。",
+        "tags": ["上下文", "Token 占比", "多 Agent", "官方推荐"],
+        "install": "dsh plugin --profile desktop add dsh-context",
+        "steps": [
+            "安装插件并重启 DSH。",
+            "在上下文面板查看各段占比与时间线。",
+            "对照灵枢的水位提醒定位膨胀来源（长回复、工具输出、注入块）。",
+        ],
+    },
+    {
+        "id": "dsh-usage",
+        "name": "DeepSeek Usage",
+        "title": "账号余额与单价 · DSH 侧边栏（含峰谷时段灯）",
+        "url": "https://github.com/dougen/dsh-deepseek-usage",
+        "author": "dougen",
+        "license": "",
+        "summary": "侧边栏显示你的账号余额、当前模型档的单价，以及峰谷时段指示灯，"
+                   "花钱和排队情况一眼可见。",
+        "why": "配合灵枢：灵枢管记忆与任务，这个插件管花费透明——"
+               "批量做梦/复盘这类贵操作之前先看一眼余额与时段。",
+        "tags": ["余额", "单价", "峰谷时段", "侧边栏"],
+        "install": "dsh plugin --profile desktop add dsh-deepseek-usage",
+        "steps": [
+            "安装插件并重启 DSH，侧边栏出现用量入口。",
+            "按提示填入账号凭据（只存本机）。",
+            "余额与单价会在侧边栏常驻显示，峰谷时段用灯色区分。",
+        ],
+    },
+]
+
+
+def list_recommended_plugins() -> list:
+    """推荐 DSH 插件清单（面板「插件商店」页展示，只读）。"""
+    return [dict(x) for x in _RECOMMENDED_PLUGINS]
+
+
 def list_recommended() -> list:
     """推荐工具清单（面板「插件商店」页展示，只读）。"""
     return [dict(x) for x in _RECOMMENDED_TOOLS]

@@ -1747,9 +1747,26 @@ def write_pressure(pct: float, source: str = "") -> None:
     """写上下文压力（由插件调用；CLI 侧一般不用，留给测试与手工标定）。"""
     if READONLY:
         return
+    # v6.33.13：**必须同时写 tier**。原来只写 {"pct","at","source"}，
+    # 而注入侧读的是 `_pressure.get("tier") or "full"` —— 缺 tier 就永远按 full 算，
+    # 高水位也不降档。实测日志每轮刷
+    #   "注入包超 char_budget（7008>720），丢光可丢段仍超（1545>560）"
+    # 就是这个原因：pct 70% 本该 lazy（×0.7），却按 full（×1.0）出包，
+    # 于是永远超预算、永远 warn，且真正该省的没省下来。
+    _tier = "full"
+    try:
+        _p = float(pct)
+        _th = pressure_thresholds(load_config())
+        if _p >= _th["minimal_at"]:
+            _tier = "minimal"
+        elif _p >= _th["lazy_at"]:
+            _tier = "lazy"
+    except Exception:
+        _tier = "full"
     try:
         atomic_json(HOME / _PRESSURE_FILE, {
             "pct": round(float(pct), 1),
+            "tier": _tier,
             "at": now_ts(),
             "source": source or "cli",
         })

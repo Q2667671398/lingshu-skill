@@ -386,6 +386,11 @@
           <option value="journal">日记</option>
           <option value="log">工作日志</option>
           <option value="growth">成长复盘</option>
+          <!-- v6.33.13：归档留痕单独一档。auto-archive 会把每条被归档的记忆写成
+               一条 "归档记事 · …" 的 log（v5.55 从 journal 改到 log 就是为了不污染日记），
+               但它仍在"全部类型"里，于是笔记页看起来混了一堆记忆内容。
+               默认视图排除它，想查时再单独选。 -->
+          <option value="archive-trace">归档留痕</option>
         </select>
         <button type="button" class="ghost" id="note-btn-search">检索</button>
         <button type="button" class="btn" id="note-btn-add">＋ 写笔记</button>
@@ -989,6 +994,14 @@
 
       <!-- v6.33.5：推荐工具 —— 由 /api/recommended 动态渲染（加推荐项只改 panels.py） -->
       <div id="reco-list"></div>
+
+      <!-- v6.33.7：DSH 插件推荐 —— 由 /api/recommended-plugins 动态渲染。
+           和上面「推荐工具」分开：那些是外部程序，这些是装进 DSH 本体的插件。 -->
+      <div class="row" style="align-items:baseline;gap:10px;margin:22px 0 10px">
+        <h2 style="margin:0">DSH 插件推荐</h2>
+        <span class="sub">装进 DSH 本体、和灵枢并排工作的插件（`dsh plugin add`）</span>
+      </div>
+      <div id="reco-plugins"></div>
     </section>
 
     <section class="view" id="view-ext">

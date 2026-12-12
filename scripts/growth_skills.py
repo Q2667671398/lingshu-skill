@@ -3132,10 +3132,48 @@ def doctor_history(limit: int = 0) -> list:
 
 
 def _recent_failures(days: int = 7) -> int:
-    """近 N 天的被吞异常条数（failures.jsonl）。拿不到返回 0。"""
+    """近 N 天的被吞异常条数（failures.jsonl）。拿不到返回 0。
+
+    v6.33.14：**排除"所属能力已关闭"的失败**。
+    背景：健康度阶段（蛋→幼体…）用"近 7 天 failures < 3"当门槛。实测有 3 条
+    `summary.model` 的 403 把阶段从幼体压回蛋 —— 而那 3 条是灵枢试着用
+    模型做摘要时产生的：本机 18791 是 DSH 自签中转，外部拿不到 key，注定 403。
+    后来已把 `summary.enabled` 改成 false（改用 textrank 抽取式），
+    这个能力**根本不运行了**，它的历史失败却还在拖低健康度 —— 会让用户以为
+    系统在退化。同理，任何被配置关掉的能力都不该继续计分。
+    """
+    def _disabled_prefixes() -> set:
+        try:
+            cfg = _brain().load_config()
+            out = set()
+            summ = cfg.get("summary") or {}
+            if not summ.get("enabled"):
+                out.add("summary.")        # 摘要模型未启用
+            return out
+        except Exception:
+            return set()
+    _skip = _disabled_prefixes()
+
+    def _keep(item) -> bool:
+        if not _skip:
+            return True
+        kind = ""
+        try:
+            kind = str(item.get("kind") or item.get("where") or "")
+        except Exception:
+            return True
+        return not any(kind.startswith(p) for p in _skip)
+
     try:
         import failures as _f
-        return len(_f.recent(days=days, limit=10000) or [])
+        # v6.33.14：**real 签名是 recent(n=20, *, home=None)**，不接受 days/limit。
+        # 原来写 `_f.recent(days=days, limit=10000)` 必然 TypeError → 被 except 吞掉
+        # → 静默退化到下面的"数全部行"兜底（按天过滤也失效）。这是长期存在的真 bug，
+        # 与"能力已关闭的失败该不该计分"无关——先让参数对，过滤才有机会生效。
+        rows = _f.recent(10000) or []
+        cutoff = time.time() - days * 86400
+        rows = [r for r in rows if float(r.get("ts") or 0) >= cutoff]
+        return len([r for r in rows if _keep(r)])
     except Exception:  # noqa: BLE001
         pass
     try:
