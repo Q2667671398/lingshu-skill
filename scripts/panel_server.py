@@ -224,7 +224,13 @@ def overview(light: bool = False) -> dict:
             # LS2-UI（v5.93）：light 轮询附 traits 基准值——概览页「内驱实时 · 基准」
             # 副注在 30s 轮询时也有数据来源（此前 light 模式 personas 缺 traits，
             # 基准副注轮询时显示为空）。
-            "persona": {"traits": _safe("traits", lambda: (brain.load_persona().get("traits") or {}), {})},
+            # v6.32.14：light 模式原来只带 traits，**漏了 identity**——于是 SSE 推送
+            # 或任何 light 刷新后，名字会退回"还没有名字"（实测用户截图）。identity
+            # 只有两三个短字段，带上几乎不增负载，但页头名字靠它。
+            "persona": _safe("persona", lambda: {
+                "traits": (brain.load_persona().get("traits") or {}),
+                "identity": (brain.load_persona().get("identity") or {}),
+            }, {}),
             # v6.28.3 修：light 模式补 desires（六欲）。缺了它，特质雷达图在 30s
             # 轮询下只剩「好奇心/理智/亲和度」三维——用户看到的"怎么就3个"就是这个。
             # desires 是 6 个数字的小结构，读一个 json，开销可忽略。
@@ -713,15 +719,36 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
-              headers: dict | None = None):
+              headers: dict | None = None, etag: str | None = None):
         # 客户端刷新/关页面会立刻掐断连接，此时 send_response/write 都会抛
         # ConnectionAbortedError(WinError 10053)/BrokenPipeError。这是常态，不是故障：
         # 整个响应写出过程兜底吞掉并标记关闭连接，绝不打印 traceback（否则控制台被刷屏）。
         try:
+            # v6.33.1（面板建议 C4）：静态响应的 ETag / If-None-Match → 304 空体。
+            # 为什么值得做：面板外壳是 488KB 的单文件 HTML，浏览器每次刷新/侧栏重开
+            # 都全量重传。token 在进程内稳定 → 注入后的内容也稳定，天然适合 ETag。
+            # 注意：304 不能带 Content-Length/body，且仍要回 CORS（跨端口页面要读状态）。
+            if etag and code == 200:
+                inm = (self.headers.get("If-None-Match") or "").strip()
+                if inm and inm == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    _co0 = self._cors_origin()
+                    if _co0:
+                        self.send_header("Access-Control-Allow-Origin", _co0)
+                        self.send_header("Vary", "Origin")
+                    self.end_headers()
+                    return
             self.send_response(code)
+            if etag:
+                # no-cache 而不是 no-store：允许缓存但每次都要协商（内容变了立刻生效）
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if not etag:
+                self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")  # 防止把响应当 HTML 解析
             self.send_header("Referrer-Policy", "no-referrer")
             _co = self._cors_origin()
@@ -946,7 +973,11 @@ class Handler(BaseHTTPRequestHandler):
                                       f'<script>window.__LINGSHU_ACTIVE__ = {active_js};</script>\n</head>', 1)
             # 注入随机 token：页面里每个 API 请求都会带上，杜绝无 Origin 直连偷读
             content = content.replace("/*__PANEL_TOKEN__*/", TOKEN)
-            self._send(200, content.encode("utf-8"), "text/html; charset=utf-8")
+            _body = content.encode("utf-8")
+            # v6.33.1（C4）：内容哈希作 ETag——激活面板名/token 变了才会变，
+            # 正常刷新命中 304，省掉 488KB 全量重传。
+            _etag = '"%s"' % hashlib.sha256(_body).hexdigest()[:32]
+            self._send(200, _body, "text/html; charset=utf-8", etag=_etag)
             return
         if path == "/manifest.webmanifest":
             # v6.32.8（LS3-176）：PWA manifest——支持"添加到主屏幕"。
@@ -989,7 +1020,9 @@ class Handler(BaseHTTPRequestHandler):
             icon = ASSETS / "lingshu-icon.png"
             try:
                 if icon.is_file():
-                    self._send(200, icon.read_bytes(), "image/png")
+                    _st = icon.stat()
+                    self._send(200, icon.read_bytes(), "image/png",
+                               etag='"%x-%x"' % (int(_st.st_mtime), _st.st_size))
                     return
             except OSError:
                 pass
@@ -1174,7 +1207,9 @@ class Handler(BaseHTTPRequestHandler):
             ico = ASSETS / "lingshu.ico"
             try:
                 if ico.is_file():
-                    self._send(200, ico.read_bytes(), "image/x-icon")
+                    _st2 = ico.stat()
+                    self._send(200, ico.read_bytes(), "image/x-icon",
+                               etag='"%x-%x"' % (int(_st2.st_mtime), _st2.st_size))
                     return
             except OSError:
                 pass

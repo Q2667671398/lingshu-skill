@@ -1,7 +1,7 @@
 ---
 name: lingshu-tiny
 title: 灵枢-tiny
-version: 6.32.13
+version: 6.33.1
 description: 灵枢记忆系统的最小试用版说明书。只剩三件事：startup 带回上次的记忆、remember 记下值得记的、recall 想不起来时捞回来。给第一次接触灵枢的人或最小模型：先跑通这三条拿到真实收益；功能一样都在，想看全量能力换读同一包里的 SKILL.md 即可（不需重装）。当用户提到"记住这个""你还记得吗"且你不想背整套机制时使用。
 ---
 

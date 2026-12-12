@@ -5022,14 +5022,17 @@ function mdToHtml(src) {
   let shown = false;
   const warm = setTimeout(() => {
     if (shown) return;                 // 已经显示过（或已撤），不重复插
-    if (window.S && S.ov) return;      // 已经加载好了，不插
+    // v6.32.14：**不能写 window.S**——`const S` 在经典脚本里进全局词法环境、
+    // 不挂到 window 上，`window.S` 恒为 undefined，整个条件恒假 →
+    // 数据早就到了也照样插骨架（这正是"每次打开都闪一块空白"的根因）。
+    if (S && S.ov) return;             // 已经加载好了，不插
     box = build();
     shown = true;
   }, 400);
   // 数据回来（S.ov 有值）或超时 8s 就撤掉骨架
   const timer = setInterval(() => {
     n++;
-    if (window.S && S.ov) {
+    if (S && S.ov) {                   // 同样不能写 window.S（见上）
       shown = true;                    // 标记：别再插（防止定时器竞态把骨架插回来）
       clearTimeout(warm); remove(); clearInterval(timer);
     } else if (n > 32) {
