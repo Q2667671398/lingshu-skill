@@ -429,6 +429,44 @@ _BUILTIN_EXTENSIONS = [
 ]
 
 
+# v6.33.5：推荐工具（第三方项目，**不随灵枢分发、不代下载**）。
+# 与 _BUILTIN_EXTENSIONS 的区别：那些是"灵枢的宿主适配插件"，点安装会真的
+# 复制到 extensions/installed/；这里是**外部独立项目**，灵枢只做介绍与跳转。
+# 加进来的标准只有三条：①与灵枢互补而非重复；②开源可查；③不捆绑、不代装。
+_RECOMMENDED_TOOLS = [
+    {
+        "id": "argus",
+        "name": "Argus",
+        "title": "Argus · Windows 任务管理器型监控",
+        "url": "https://github.com/Ray-lea/Argus",
+        "license": "见仓库",
+        "tags": ["MCP", "stdio", "只读", "Windows"],
+        "summary": "读取进程 / CPU / 内存 / 磁盘 / 网络的实时值与历史记录，"
+                   "以 MCP 服务器形式接入 AI 客户端，只读不改系统。",
+        "why": "配合灵枢：Argus 提供\u201c这台机器此刻在干什么\u201d的实时视角，"
+               "灵枢负责记住过去发生过什么。",
+        "mcp": {
+            "serverName": "argus",
+            "transport": "stdio",
+            "command": "D:\\Argus\\argus.exe",
+            "args": ["--mcp"],
+            "configSnippet": {
+                "mcpServers": {
+                    "argus": {"command": "D:\\Argus\\argus.exe", "args": ["--mcp"]}
+                }
+            },
+        },
+        "install_note": "从 GitHub 下载发行版安装后，把上面的 MCP 配置加到你所用 "
+                        "AI 客户端的配置文件里，重启客户端生效。",
+    },
+]
+
+
+def list_recommended() -> list:
+    """推荐工具清单（面板「插件商店」页展示，只读）。"""
+    return [dict(x) for x in _RECOMMENDED_TOOLS]
+
+
 def _extension_meta(d: Path) -> dict:
     """尽力读一个适配插件的元信息（yaml/py 头注释），读不到给默认值。"""
     meta = {"version": "?", "author": ""}

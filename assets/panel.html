@@ -1405,6 +1405,9 @@
         </div>
         <div id="store-list" style="margin-top:12px"><div class="empty">加载中…</div></div>
       </div>
+
+      <!-- v6.33.5：推荐工具 —— 由 /api/recommended 动态渲染（加推荐项只改 panels.py） -->
+      <div id="reco-list"></div>
     </section>
 
     <section class="view" id="view-ext">
@@ -3456,6 +3459,13 @@ function switchTab(tab){
   // v6.32.8（LS3-178）：记忆页首次进入时懒加载实体气泡图
   if (S.tab === "memories" && typeof window.__lsEntCloud === "function") {
     setTimeout(() => { try { window.__lsEntCloud(); } catch (_) {} }, 120);
+  }
+  // v6.33.5：商店页进入时渲染推荐工具（只拉一次，之后复用 DOM）
+  if (S.tab === "store") {
+    const _rb = $("reco-list");
+    if (_rb && !_rb.children.length && typeof renderRecommended === "function") {
+      setTimeout(() => { try { renderRecommended(); } catch (_) {} }, 120);
+    }
   }
   // 从人格页切走且还有未读高亮 → 看过即已读，下次进来不再闪
   if (S.tab !== "persona" && document.querySelector("#ai-changes tr.unread")) markAiChangesViewed();
@@ -6727,6 +6737,41 @@ window.__lsConfirmInstall = function (name) {
   });
 };
 
+// ── v6.33.5：推荐工具（从 /api/recommended 渲染）─────────────────────
+// 为什么走接口而不是写死在 HTML：以后加推荐项只改 panels.py 一处，
+// 不用同时改 HTML + 重新构建。目前一个调用方（插件商店页）。
+async function renderRecommended() {
+  const box = $("reco-list");
+  if (!box) return;
+  let rows = [];
+  try { rows = await api("/api/recommended"); } catch (_) { rows = []; }
+  if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ""; return; }
+  box.innerHTML = rows.map(t => {
+    const tags = (t.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join("");
+    const snip = t.mcp && t.mcp.configSnippet
+      ? JSON.stringify(t.mcp.configSnippet, null, 2) : "";
+    return `<div class="card" style="margin-bottom:14px" data-reco="${esc(t.id)}">
+      <div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:14px">
+        <div style="flex:1;min-width:260px">
+          <h2 style="margin-bottom:4px">${esc(t.title || t.name)}</h2>
+          <div class="sub" style="line-height:1.75">${esc(t.summary || "")}</div>
+          ${t.why ? `<div class="sub" style="margin-top:6px;line-height:1.7;opacity:.8">${esc(t.why)}</div>` : ""}
+          <div class="chips" style="margin-top:10px">${tags}</div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-left:auto">
+          <a class="btn" href="${esc(t.url || "#")}" target="_blank" rel="noopener noreferrer"
+             data-reco-link="${esc(t.id)}"
+             style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">前往 GitHub 下载</a>
+        </div>
+      </div>
+      ${snip ? `<details style="margin-top:12px">
+        <summary class="sub" style="cursor:pointer">接入方法（MCP stdio 配置）</summary>
+        <div class="sub" style="margin-top:8px;line-height:1.9">${esc(t.install_note || "")}</div>
+        <div class="pre small" style="margin-top:6px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap">${esc(snip)}</div>
+      </details>` : ""}
+    </div>`;
+  }).join("");
+}
 </script>
 <script>/* 灵枢面板 · 视图渲染（v6.33.4 从 core.js 拆出，面板建议 C1）
  *
