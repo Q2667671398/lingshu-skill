@@ -1614,6 +1614,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/panels":
             self._json(panels.list_panels())
             return
+        if path == "/api/recommended":
+            # v6.33.5：推荐工具清单（外部独立项目，只读、只介绍不代装）
+            self._json(panels.list_recommended())
+            return
         if path == "/api/extensions":
             # 拓展商店清单：内置宿主适配插件 + 自定义已装拓展
             self._json(panels.list_extensions())

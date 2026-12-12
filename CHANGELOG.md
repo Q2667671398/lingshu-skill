@@ -1,5 +1,31 @@
 # 更新日志
 
+## v6.33.5（2026-12-12）
+
+### 面板加「推荐工具」：Argus（MCP 只读监控）
+
+插件商店页新增推荐区，首个条目是 **Argus** —— Windows 任务管理器型监控，
+以 MCP 服务器（stdio）接入 AI 客户端，只读不改系统。
+定位说明：Argus 提供"这台机器**此刻**在干什么"的实时视角，灵枢负责"过去发生过什么"。
+
+**实现（走接口而不是写死 HTML）**
+- `panels.py` 新增 `_RECOMMENDED_TOOLS` + `list_recommended()`：
+  与 `_BUILTIN_EXTENSIONS`（灵枢的宿主适配插件，点安装会真复制）**刻意分开** ——
+  推荐项是外部独立项目，灵枢只介绍、不代下载、不代装。
+  收录标准三条：与灵枢互补而非重复 / 开源可查 / 不捆绑。
+- 新增只读端点 `GET /api/recommended`（不进写端点白名单）。
+- 前端 `renderRecommended()` 从接口渲染，进入商店页时懒加载。
+  **加推荐项以后只改 `panels.py` 一处**，不用动 HTML 也不用重建。
+- 每项含 `url` / `tags` / `summary` / `why` / `mcp`（含 `configSnippet`）/ `install_note`，
+  页面上是「前往 GitHub 下载」按钮（`target=_blank` + `rel=noopener noreferrer`）
+  加一个可展开的 MCP 配置片段。
+
+顺带把 XSS 守卫的行号漂移问题再压一层：又补了一批**内容签名**登记
+（`"图标已更新"` / `"dream-summary"` / `"出现频次"` 等），以后插代码不再误报。
+
+回归：panel 13/13 · xss 4/4。
+
+---
 ## v6.33.4（2026-12-12）
 
 ### C1 面板 JS 按关注点拆分：core.js 5688 → base 4144 + views 1558
