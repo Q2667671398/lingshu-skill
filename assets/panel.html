@@ -4531,6 +4531,62 @@ $("btn-log-clear") && $("btn-log-clear").addEventListener("click", async () => {
   try { await post("/api/logs", {action: "clear"}); loadLogs(); }
   catch (err) { console.error("清空日志:", err); toast(err.message, true); }
 });
+// v6.33.12：从 core.js 移回——base 顶层 `$("btn-log-refresh")`
+// 直接传函数引用 `loadLogs`，跨块时那一刻 views 还没加载 → ReferenceError。
+async function loadLogs(){
+  const box = $("log-list"); if (!box) return;
+  box.innerHTML = `<div class="sub">加载中…</div>`;
+  try {
+    const lvl = $("log-level").value;
+    const { data: r, headers } = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl), { _withHeaders: true });
+    const rows = r.logs || [];
+    if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; renderLogTruncHint(null); return; }
+
+    const shouldAgg = $("log-aggregate") && $("log-aggregate").checked;
+    let displayList = rows;
+    if (shouldAgg) {
+      const groups = new Map();
+      rows.forEach(x => {
+        const fp = logFingerprint(x);
+        if (!groups.has(fp)) {
+          groups.set(fp, { ...x, count: 1, first_ts: x.ts, latest_ts: x.ts, items: [x] });
+        } else {
+          const g = groups.get(fp);
+          g.count++;
+          g.first_ts = Math.min(g.first_ts, x.ts || g.first_ts);
+          g.latest_ts = Math.max(g.latest_ts, x.ts || g.latest_ts);
+          g.items.push(x);
+        }
+      });
+      displayList = Array.from(groups.values());
+    }
+
+    box.innerHTML = displayList.map(x => {
+      const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN").slice(5, 17) : "??";
+      const color = x.level === "error" ? "#e66450" : (x.level === "warn" ? "var(--amber)" : "var(--muted)");
+      const sig = [x.ts, x.kind, x.msg].map(v => v == null ? "" : String(v));
+      const countBadge = (x.count && x.count > 1) ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber);font-weight:bold" title="相同根因出现 ${x.count} 次">${x.count} 次聚合</span>` : "";
+      const timeSpan = (x.count && x.count > 1 && x.first_ts !== x.latest_ts)
+        ? `<span class="date" title="首次: ${new Date(x.first_ts*1000).toLocaleString('zh-CN')}">首: ${new Date(x.first_ts*1000).toLocaleString('zh-CN').slice(5,17)} ~ 尾: ${t}</span>`
+        : `<span class="date">${esc(t)}</span>`;
+
+      return `<div class="mem" style="padding:10px 14px"><div class="mem-body w100">
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="badge" style="color:${color};border:1px solid ${color}">${esc(x.level || "info")}</span>
+          <span class="badge">${esc(x.kind || "?")}</span>
+          ${countBadge}
+          ${timeSpan}
+          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志" style="margin-left:auto"
+            data-logdel="${esc(JSON.stringify(sig))}">✕</button>` : ""}
+        </div>
+        <p style="margin-top:6px;margin-bottom:0">${esc(x.msg || "")}</p>
+        ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
+      </div></div>`;
+    }).join("");
+    renderLogTruncHint(headers);   // N13: 还有更早日志时提示「仅显示最近 N 条」
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); renderLogTruncHint(null); }
+}
+
 $("btn-log-refresh").addEventListener("click", loadLogs);
 $("log-level").addEventListener("change", loadLogs);
 $("log-aggregate") && $("log-aggregate").addEventListener("change", loadLogs);
@@ -6836,6 +6892,51 @@ async function loadExtensionOllama(){
     $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
   }
 }
+
+
+// v6.33.12：从 core.js 移回——base 顶层 `addEventListener("click", doDailyPreview)`
+// 会**立即求值函数引用**，而 views 还没加载 → ReferenceError: doDailyPreview is not defined。
+// 注意：回调体内引用是安全的（执行时 views 已加载），但**直接传函数引用**不安全。
+async function doDailyPreview(){
+  try {
+    const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({dry_run: true})});
+    const res = r.result || {};
+    [$("daily-out"), $("diary-out")].forEach(dOut => {
+      if (dOut) {
+        dOut.style.display = "block";
+        dOut.textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
+      }
+    });
+  } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
+}
+
+
+async function doDailyRun(btnTrigger){
+  const btns = [btnDailyR, btnDiaryR].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; b.textContent = "正在例行…"; });
+  try {
+    const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})});
+    const res = r.result || {};
+    if (res.skipped) { toast("今天已经例行过了"); }
+    else {
+      [$("daily-out"), $("diary-out")].forEach(dOut => {
+        if (dOut) {
+          dOut.style.display = "block";
+          dOut.textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
+        }
+      });
+      toast("每日例行完成：日记 + 知识沉淀" + (res.dreamed ? " + 做梦" : ""));
+    }
+    await load(); if (S.ws) await loadWS();
+    renderDailyCards();
+  } catch (e) { console.error("每日例行:", e); toast(e.message, true); }
+  finally {
+    btns.forEach(b => {
+      b.disabled = !!(S.ov && S.ov.readonly);
+      b.textContent = "执行今日例行";
+    });
+  }
+}
 </script>
 <script>/* 灵枢面板 · 视图渲染（v6.33.4 从 core.js 拆出，面板建议 C1）
  *
@@ -8238,44 +8339,6 @@ async function pollExtOllama(){
     if (busy.includes(st.stage)) _ollamaPollTimer = setTimeout(pollExtOllama, 1500);
   } catch (err) { /* 轮询失败静默，下次手动刷新 */ }
 }
-async function doDailyPreview(){
-  try {
-    const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({dry_run: true})});
-    const res = r.result || {};
-    [$("daily-out"), $("diary-out")].forEach(dOut => {
-      if (dOut) {
-        dOut.style.display = "block";
-        dOut.textContent = `【预览 · 不落盘】\n${res.note_body || ""}\n\n预计沉淀知识 ${res.knowledge_added ?? 0} 条 · 距上次做梦 >24h 则自动做梦（${res.dreamed ? "会做" : "不会"}）`;
-      }
-    });
-  } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
-}
-async function doDailyRun(btnTrigger){
-  const btns = [btnDailyR, btnDiaryR].filter(Boolean);
-  btns.forEach(b => { b.disabled = true; b.textContent = "正在例行…"; });
-  try {
-    const r = await api("/api/daily", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})});
-    const res = r.result || {};
-    if (res.skipped) { toast("今天已经例行过了"); }
-    else {
-      [$("daily-out"), $("diary-out")].forEach(dOut => {
-        if (dOut) {
-          dOut.style.display = "block";
-          dOut.textContent = `【已执行 ${res.date}】\n${res.note_body || ""}\n\n沉淀知识 ${res.knowledge_added} 条（合并 ${res.knowledge_merged}）· ${res.dreamed ? "自动做了一次梦" : "距离做梦还不到 24h"}`;
-        }
-      });
-      toast("每日例行完成：日记 + 知识沉淀" + (res.dreamed ? " + 做梦" : ""));
-    }
-    await load(); if (S.ws) await loadWS();
-    renderDailyCards();
-  } catch (e) { console.error("每日例行:", e); toast(e.message, true); }
-  finally {
-    btns.forEach(b => {
-      b.disabled = !!(S.ov && S.ov.readonly);
-      b.textContent = "执行今日例行";
-    });
-  }
-}
 // ---- 运行日志
 // OPS-05: 根因指纹提取算法（忽略动态数字、内存地址、文件名中的临时字符串）
 function logFingerprint(x){
@@ -8283,59 +8346,6 @@ function logFingerprint(x){
   const kind = String(x.kind || "?");
   const level = String(x.level || "info");
   return `${level}|${kind}|${msg}`;
-}
-async function loadLogs(){
-  const box = $("log-list"); if (!box) return;
-  box.innerHTML = `<div class="sub">加载中…</div>`;
-  try {
-    const lvl = $("log-level").value;
-    const { data: r, headers } = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl), { _withHeaders: true });
-    const rows = r.logs || [];
-    if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; renderLogTruncHint(null); return; }
-
-    const shouldAgg = $("log-aggregate") && $("log-aggregate").checked;
-    let displayList = rows;
-    if (shouldAgg) {
-      const groups = new Map();
-      rows.forEach(x => {
-        const fp = logFingerprint(x);
-        if (!groups.has(fp)) {
-          groups.set(fp, { ...x, count: 1, first_ts: x.ts, latest_ts: x.ts, items: [x] });
-        } else {
-          const g = groups.get(fp);
-          g.count++;
-          g.first_ts = Math.min(g.first_ts, x.ts || g.first_ts);
-          g.latest_ts = Math.max(g.latest_ts, x.ts || g.latest_ts);
-          g.items.push(x);
-        }
-      });
-      displayList = Array.from(groups.values());
-    }
-
-    box.innerHTML = displayList.map(x => {
-      const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN").slice(5, 17) : "??";
-      const color = x.level === "error" ? "#e66450" : (x.level === "warn" ? "var(--amber)" : "var(--muted)");
-      const sig = [x.ts, x.kind, x.msg].map(v => v == null ? "" : String(v));
-      const countBadge = (x.count && x.count > 1) ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber);font-weight:bold" title="相同根因出现 ${x.count} 次">${x.count} 次聚合</span>` : "";
-      const timeSpan = (x.count && x.count > 1 && x.first_ts !== x.latest_ts)
-        ? `<span class="date" title="首次: ${new Date(x.first_ts*1000).toLocaleString('zh-CN')}">首: ${new Date(x.first_ts*1000).toLocaleString('zh-CN').slice(5,17)} ~ 尾: ${t}</span>`
-        : `<span class="date">${esc(t)}</span>`;
-
-      return `<div class="mem" style="padding:10px 14px"><div class="mem-body w100">
-        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-          <span class="badge" style="color:${color};border:1px solid ${color}">${esc(x.level || "info")}</span>
-          <span class="badge">${esc(x.kind || "?")}</span>
-          ${countBadge}
-          ${timeSpan}
-          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志" style="margin-left:auto"
-            data-logdel="${esc(JSON.stringify(sig))}">✕</button>` : ""}
-        </div>
-        <p style="margin-top:6px;margin-bottom:0">${esc(x.msg || "")}</p>
-        ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
-      </div></div>`;
-    }).join("");
-    renderLogTruncHint(headers);   // N13: 还有更早日志时提示「仅显示最近 N 条」
-  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); renderLogTruncHint(null); }
 }
 // ── v6.32.5（LS3-158）：内驱演化折线（数据在 persona.history 的 drives.*）────
 // 把 history 里 drives.curiosity / drives.reason 等从→到记录按时间画成折线，
