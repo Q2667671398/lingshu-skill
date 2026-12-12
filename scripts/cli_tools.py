@@ -1285,7 +1285,7 @@ def _cmd_check_context(args) -> int:
         used = _tp["pct"]
         print(f"[水位] 来源：DSH tokenMeter（{_tp['pressure_tokens']}/{_tp['context_window']} tokens）")
     elif _cfg_num(cfg, "last_session_pct", -1) >= 0:
-        used = _cfg_num(cfg, "last_session_pct")
+        used = _cfg_num(cfg, "last_session_pct", -1)
         print("[水位] 来源：最近一次手工 check-context（DSH tokenMeter 未采集到）")
     else:
         print("[错误] 拿不到上下文水位：请先让 DSH 跑一轮（tokenMeter 会采集），"
@@ -1333,9 +1333,16 @@ def _cmd_check_context(args) -> int:
         print("    python scripts/brain.py capture \"<把这一段上下文粘进来>\" --tag 逃生 --kind episode")
         print("  （capture 原文落盘 + 归档，100% 不丢；做完再考虑做梦压缩）")
     elif used >= dream_pct:
-        print("  [做梦] 该压缩了：")
-        print("    1) python scripts/brain.py dream --auto            # 机器自愈：重放→启发式合并→沉淀")
+        # v6.33.8：这一段原来写"该压缩了 → dream --auto"，**严重误导**。
+        # dream 压的是**灵枢记忆库**（碎片合并成长期记忆），一行都不减 DSH 对话 token；
+        # 用户照着做完发现水位没降，白费功夫。现在把两者分开讲清楚。
+        print("  [做梦] 记忆库该整理了（注意：这**不减** DSH 上下文）：")
+        print("    1) python scripts/brain.py dream --auto            # 重放→碎片合并→沉淀（压的是记忆库）")
         print("    2) 或人工三步：dream --trigger context → 填 apply.json → dream --apply apply.json")
+        print("")
+        print("  想真降当前 %d%% 的对话上下文，只有两条路：" % int(used))
+        print("    · 开新会话——上下文归零，灵枢 startup 会把人格/记忆/交接摘要带回来，信息不丢；")
+        print("    · 等 DSH 自己触发 compaction（到它的阈值会压），灵枢无法代为触发。")
     elif used >= review:
         print("  [清点] 先补记，别急着压缩——清点本轮哪些该记没记：")
         print("    · 约定 / 稳定偏好 / 身份事实   → remember --kind preference|fact --importance 8")
