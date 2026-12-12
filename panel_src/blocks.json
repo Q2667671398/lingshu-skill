@@ -2,56 +2,73 @@
   {
     "kind": "style",
     "open": "<style>",
-    "file": "styles/base.css"
+    "file": "styles/base.css",
+    "index": 0
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/app.js"
+    "file": "js/app.js",
+    "index": 1
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/graph.js"
+    "file": "js/graph.js",
+    "index": 2
+  },
+  {
+    "kind": "script",
+    "file": "js/core-base.js",
+    "open": "<script>",
+    "index": 3
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/core.js"
+    "file": "js/core.js",
+    "index": 4
   },
   {
     "kind": "style",
     "open": "<style>",
-    "file": "styles/views.css"
+    "file": "styles/views.css",
+    "index": 5
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/panels.js"
+    "file": "js/panels.js",
+    "index": 6
   },
   {
     "kind": "style",
     "open": "<style id=\"ls-enhance-style\">",
-    "file": "styles/enhance.css"
+    "file": "styles/enhance.css",
+    "index": 7
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/enhance.js"
+    "file": "js/enhance.js",
+    "index": 8
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/virtual-list.js"
+    "file": "js/virtual-list.js",
+    "index": 9
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/command-palette.js"
+    "file": "js/command-palette.js",
+    "index": 10
   },
   {
     "kind": "script",
     "open": "<script>",
-    "file": "js/dochealth.js"
+    "file": "js/dochealth.js",
+    "index": 11
   }
 ]
