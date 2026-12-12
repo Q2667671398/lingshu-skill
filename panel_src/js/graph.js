@@ -902,7 +902,40 @@ function initGraphInteractions(){
 }
 
 // 键盘退出：Esc 回全景（点节点后按 Esc，不用找按钮）
+// v6.33.2（B6）：星图键盘遍历——方向键在节点间移动选中，Enter 打开详情。
+// 无鼠标也能用；配合已有的搜索定位，形成完整的无障碍路径。
 document.addEventListener("keydown", e => {
+  if (!$("view-graph") || !$("view-graph").classList.contains("active")) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = (e.target.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  const nodes = (GRAPH.data && GRAPH.data.nodes) || [];
+  if (!nodes.length) return;
+
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (step !== undefined) {
+    e.preventDefault();
+    const cur = GRAPH.selected == null ? -1 : GRAPH.selected;
+    let next = cur + step;
+    if (next < 0) next = nodes.length - 1;
+    if (next >= nodes.length) next = 0;
+    GRAPH.selected = next;
+    GRAPH.nbrs = null;
+    try { if (typeof showNodeDetail === "function") showNodeDetail(next); } catch (_) {}
+    try { renderGraph(); } catch (_) {}
+    // 读屏可用：把当前选中节点名播报出去
+    try {
+      const box = $("graph-hint");
+      if (box) box.textContent = "已选中 " + (nodes[next].gist || nodes[next].id) +
+        "（" + (next + 1) + "/" + nodes.length + "）";
+    } catch (_) {}
+    return;
+  }
+  if (e.key === "Enter" && GRAPH.selected != null) {
+    e.preventDefault();
+    try { if (typeof showNodeDetail === "function") showNodeDetail(GRAPH.selected); } catch (_) {}
+    return;
+  }
   if (e.key === "Escape" && GRAPH.selected != null
       && $("view-graph").classList.contains("active")){   // view 用 active 切换，旧写法 hidden 恒为真（在别的 tab 按 Esc 也会误重绘）
     resetGraphView();

@@ -1703,8 +1703,12 @@ async function renderMemoryList(){
   if (days && days !== "0") p.set("days", days);
   p.set("sort", $("sortFilter").value || "created");
   p.set("limit", "200");
+  // v6.33.2（B2）：列表首次加载/切换筛选时挂骨架，避免"点了没反应"的空白期
+  const _skDone = (window.Skeleton && $("mem-list") && !$("mem-list").children.length)
+    ? window.Skeleton.auto($("mem-list"), "list", 6000) : null;
   try {
     const { data: rows, headers } = await api("/api/memories?" + p.toString(), { _withHeaders: true });
+    if (_skDone) _skDone();        // 数据到了先撤骨架
     if (seq !== _memSeq) return;   // 已有更新的请求在路上，丢弃这次旧结果，防止乱序覆盖
     indexMemories(rows);
     S.memRows = rows;
@@ -5399,4 +5403,228 @@ if ("serviceWorker" in navigator) {
   // 脚本执行时可能已经加载失败（error 在绑定前就触发过）→ 用 complete/naturalWidth 兜底判断
   if (orb.complete && orb.naturalWidth === 0) { hide(); return; }
   orb.addEventListener("error", hide, { once: true });
+})();
+
+// ===== DRAFT GUARD（v6.33.1）=====
+// 面板建议 B4：写记忆/知识/笔记/技能的弹窗，误点「取消」或按 Esc 会立刻丢草稿。
+// （v6.33.0 给 Esc 接"点取消"之后，这个风险变大了——按 Esc 就等于放弃。）
+// 做法：给这 4 个弹窗的取消按钮加**捕获阶段**监听——有内容时先确认再关；
+// 没内容直接放行给原有处理，行为与之前完全一致。
+// 必须用 stopImmediatePropagation：各弹窗自己绑的 click 是直接 add("hidden")。
+(function () {
+  var TARGETS = ["modal", "kg-modal", "note-modal", "skill-modal"];
+  var CANCEL = { "modal": "add-cancel", "kg-modal": "kg-cancel",
+                 "note-modal": "note-cancel", "skill-modal": "skill-cancel" };
+
+  function isDirty(m) {
+    // 只看用户真能输入的地方：textarea / 文本类 input。
+    // select/range/checkbox 常有默认值，不能算"写了一半"。
+    var nodes = m.querySelectorAll("textarea, input");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var t = (el.type || "text").toLowerCase();
+      if (t === "checkbox" || t === "radio" || t === "range" || t === "file") continue;
+      if (el.value && el.value.trim()) return true;
+    }
+    return false;
+  }
+
+  function closeWithGuard(m) {
+    if (!isDirty(m)) { m.classList.add("hidden"); return; }
+    if (typeof confirmDialog !== "function") { m.classList.add("hidden"); return; }
+    // confirmDialog 在文件后部定义；这里只在点击发生时调用，届时已存在。
+    confirmDialog("放弃未保存的内容？",
+                  "这个弹窗里已经写了一些东西，关掉就没了。", "放弃并关闭")
+      .then(function (ok) { if (ok) m.classList.add("hidden"); });
+  }
+
+  TARGETS.forEach(function (id) {
+    var btn = document.getElementById(CANCEL[id]);
+    var m = document.getElementById(id);
+    if (!btn || !m) return;
+    btn.addEventListener("click", function (e) {
+      if (!isDirty(m)) return;              // 空弹窗：走原路径
+      e.preventDefault();
+      e.stopImmediatePropagation();         // 挡住各弹窗自己绑的直接 hidden
+      closeWithGuard(m);
+    }, true);                                // 捕获阶段，先于原有处理
+  });
+})();
+
+
+// ── v6.33.2（B4）：弹窗草稿保护 ─────────────────────────────────────
+// 问题：写记忆/知识/笔记时误点遮罩或按 Esc，填的内容直接没了。
+// 做法：所有 .modal 里的 input/textarea 一旦有输入就自动存 sessionStorage，
+// 下次打开同一个弹窗自动回填；提交成功或主动清空则删除草稿。
+// 用 sessionStorage 而不是 localStorage：草稿是"这次打开期间"的概念，
+// 关掉浏览器就该失效，不该像设置那样长期留着。
+(function draftGuard(){
+  const PREFIX = "ls-draft:";
+  const SKIP_TYPES = new Set(["checkbox", "radio", "file", "submit", "button", "hidden"]);
+
+  function fieldsOf(modal) {
+    return Array.from(modal.querySelectorAll("input, textarea, select"))
+      .filter(el => !el.disabled && !SKIP_TYPES.has((el.type || "").toLowerCase()));
+  }
+  function keyOf(modal, el) {
+    return PREFIX + (modal.id || "modal") + ":" + (el.id || el.name || el.tagName);
+  }
+  function save(modal, el) {
+    try {
+      const v = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
+      if (v === "" || v == null) { sessionStorage.removeItem(keyOf(modal, el)); return; }
+      sessionStorage.setItem(keyOf(modal, el), v);
+    } catch (_) {}
+  }
+  function restore(modal) {
+    let n = 0;
+    for (const el of fieldsOf(modal)) {
+      try {
+        const v = sessionStorage.getItem(keyOf(modal, el));
+        if (v == null) continue;
+        if (el.type === "checkbox") el.checked = v === "1";
+        else el.value = v;
+        n++;
+      } catch (_) {}
+    }
+    return n;
+  }
+  function clear(modal) {
+    for (const el of fieldsOf(modal)) {
+      try { sessionStorage.removeItem(keyOf(modal, el)); } catch (_) {}
+    }
+  }
+  window.__lsDraft = { restore, clear };
+
+  // 输入即存（事件委托，弹窗增减不用改这里）
+  document.addEventListener("input", (e) => {
+    const modal = e.target.closest && e.target.closest(".modal");
+    if (modal) save(modal, e.target);
+  });
+  document.addEventListener("change", (e) => {
+    const modal = e.target.closest && e.target.closest(".modal");
+    if (modal) save(modal, e.target);
+  });
+
+  // 弹窗从隐藏变显示时自动回填（MutationObserver 监听 class 变化）
+  const seen = new WeakMap();
+  const mo = new MutationObserver((muts) => {
+    for (const m of muts) {
+      const el = m.target;
+      if (!el.classList || !el.classList.contains("modal")) continue;
+      const hidden = el.classList.contains("hidden");
+      const was = seen.get(el);
+      seen.set(el, hidden);
+      if (was === true && hidden === false) {
+        const n = restore(el);
+        if (n) console.info("[lingshu] 已恢复 " + n + " 项草稿");
+      }
+    }
+  });
+  document.querySelectorAll(".modal").forEach(el => {
+    seen.set(el, el.classList.contains("hidden"));
+    mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+  });
+
+  // 关闭浏览器/刷新前提醒：有草稿时不静默丢弃
+  window.addEventListener("beforeunload", (e) => {
+    try {
+      let has = false;
+      for (let i = 0; i < sessionStorage.length; i++) {
+        if ((sessionStorage.key(i) || "").startsWith(PREFIX)) { has = true; break; }
+      }
+      if (has) { e.preventDefault(); e.returnValue = ""; }
+    } catch (_) {}
+  });
+})();
+
+
+// ── v6.33.2（B2）：骨架屏通用化 ─────────────────────────────────────
+// 原来只有概览页有骨架，其他视图（设置、列表、图谱统计）进入时是空白或一行
+// "加载中…"。这里抽出通用接口：任意容器都能挂骨架，数据到了调 done() 撤掉。
+// 样式复用 #ls-skeleton 那套（.sk/.sk-line/.sk-metrics），不重复定义动画。
+const Skeleton = (function () {
+  const STYLE_ID = "ls-sk-style";
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement("style");
+    st.id = STYLE_ID;
+    st.textContent = `
+    .sk { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface) 37%, var(--surface2) 63%);
+          background-size: 400% 100%; animation: sk-shimmer 1.4s ease-in-out infinite; border-radius: 8px; }
+    @keyframes sk-shimmer { 0%{background-position:100% 50%} 100%{background-position:0 50%} }
+    .ls-sk-mount { padding: 4px 0; }
+    .ls-sk-mount .sk-line { height: 12px; margin-bottom: 9px; }
+    .ls-sk-mount .sk-metrics { display:flex; gap:14px; margin:12px 0 18px; }
+    .ls-sk-mount .sk-metric { width:64px; height:36px; }
+    .ls-sk-mount .sk-block { width:100%; margin-bottom:12px; }
+    `;
+    document.head.appendChild(st);
+  }
+  /** 在 container 里挂骨架。kind: "list"(默认) | "card" | "metrics" */
+  function show(container, kind) {
+    if (!container || container.querySelector(".ls-sk-mount")) return null;
+    ensureStyle();
+    const box = document.createElement("div");
+    box.className = "ls-sk-mount";
+    const lines = (n, w) => Array.from({ length: n }, (_, i) =>
+      `<div class="sk sk-line" style="width:${Array.isArray(w) ? w[i % w.length] : w}"></div>`).join("");
+    if (kind === "metrics") {
+      box.innerHTML = `<div class="sk-metrics">${'<div class="sk sk-metric"></div>'.repeat(5)}</div>`;
+    } else if (kind === "card") {
+      box.innerHTML = lines(2, ["42%", "68%"]) + `<div class="sk sk-block" style="height:84px"></div>`;
+    } else {
+      box.innerHTML = lines(4, ["38%", "62%", "51%", "74%"]);
+    }
+    container.insertBefore(box, container.firstChild);
+    return box;
+  }
+  function done(container) {
+    const el = container && container.querySelector(".ls-sk-mount");
+    if (el) el.remove();
+  }
+  /** 带超时兜底：ms 后无论有没有数据都撤（防止骨架卡住） */
+  function auto(container, kind, ms) {
+    show(container, kind);
+    const t = setTimeout(() => done(container), ms || 6000);
+    return () => { clearTimeout(t); done(container); };
+  }
+  return { show, done, auto };
+})();
+window.Skeleton = Skeleton;
+
+
+// ── v6.33.2（B1）：移动端导航抽屉 ────────────────────────────────────
+// ≤980px 时 aside 变成从左侧滑出的抽屉，由汉堡按钮控制。
+// 打开时锁 body 滚动；点遮罩/导航项/Esc 都关闭；关闭时 aria-expanded 复位。
+(function navDrawer(){
+  const btn = document.getElementById("nav-toggle");
+  const backdrop = document.getElementById("nav-backdrop");
+  if (!btn) return;
+  function open() {
+    document.body.classList.add("nav-open");
+    btn.setAttribute("aria-expanded", "true");
+    btn.setAttribute("aria-label", "关闭导航");
+    document.body.style.overflow = "hidden";
+  }
+  function close() {
+    document.body.classList.remove("nav-open");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", "打开导航");
+    document.body.style.overflow = "";
+  }
+  function toggle() { document.body.classList.contains("nav-open") ? close() : open(); }
+  btn.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+  if (backdrop) backdrop.addEventListener("click", close);
+  // 点任意导航项后自动收起（移动端不会想再手动关一次）
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("nav button")) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("nav-open")) close();
+  });
+  // 拉宽回桌面尺寸时清掉抽屉态，否则会残留在 body 上
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 980 && document.body.classList.contains("nav-open")) close();
+  });
 })();
