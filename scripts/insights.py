@@ -48,10 +48,15 @@ def _checkpoints() -> dict:
     st = checkpoint._load_state()
     items = [(k, v) for k, v in st.items() if isinstance(v, dict)]
     items.sort(key=lambda kv: -int(kv[1].get("ts") or 0))
-    return {"count": len(items),
-            "last": ({"repo": Path(k).name, "head": v.get("head"),
-                      "ts": v.get("ts"), "version": v.get("version")}
-                     if items else None)}
+    # v6.35.1：修先天 NameError——Python 3 的推导式变量不外泄，
+    # 下面 return 里引用 k/v 永远 NameError，"收尾清点"卡片因此恒显 0。
+    # 改从 items[0] 取（已按 ts 倒序，第一个就是最近的仓库）。
+    last = None
+    if items:
+        _rk, _rv = items[0]
+        last = {"repo": Path(_rk).name, "head": _rv.get("head"),
+                "ts": _rv.get("ts"), "version": _rv.get("version")}
+    return {"count": len(items), "last": last}
 
 
 def _guard() -> dict:

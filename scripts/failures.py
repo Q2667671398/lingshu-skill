@@ -106,3 +106,33 @@ def summarize(days: float = 7, top: int = 10, *, home=None) -> dict:
 def recent(n: int = 20, *, home=None) -> list[dict]:
     rows = sorted(_read(home), key=lambda r: -int(r.get("ts") or 0))
     return rows[:max(1, int(n))]
+
+def clear(kind: str | None = None, *, home=None) -> int:
+    """清掉 failures（可选按 kind 过滤）。返回清掉的条数。
+
+    用途：一个已修复的 bug 可能在修复前刷出几十条同 kind 记录，
+    拖着 failures_7d 让成长阶段倒退（v6.35.1 实测：insights.checkpoints
+    的 NameError 刷了 37 条，阶段从成年掉回蛋）。修完 bug 就该能清账，
+    而不是干等 7 天窗口自然滚出。
+    """
+    p = path(home)
+    try:
+        rows = _read(home)
+    except Exception:
+        return 0
+    keep, removed = [], 0
+    for r in rows:
+        if kind and (r.get("kind") or "") == kind:
+            removed += 1
+            continue
+        keep.append(r)
+    if removed:
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".jsonl.tmp")
+            tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in keep),
+                           encoding="utf-8")
+            tmp.replace(p)
+        except OSError:
+            return 0
+    return removed

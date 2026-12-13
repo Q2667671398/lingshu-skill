@@ -188,8 +188,11 @@
       dot.className = "ls-dot" + (res.warnings && res.warnings.length ? " bad" : "");
       kpis.innerHTML = "";
       kpis.appendChild(kpi("版本", d.version || "—", "灵枢"));
-      kpis.appendChild(kpi("原文库", (d.rag && d.rag.messages != null) ? d.rag.messages : "—",
-                           (d.rag && d.rag.sessions != null) ? d.rag.sessions + " 个会话" : "未建库"));
+      // v6.35.1：库里 0 条时显示"未建库"而不是"0 个会话"——0 是真没数据，
+      // 不是坏了；显示成 0 会让用户以为记忆丢了来问（真实发生过）。
+      kpis.appendChild(kpi("原文库",
+                           (d.rag && d.rag.messages) ? d.rag.messages : "未建库",
+                           (d.rag && d.rag.messages) ? ((d.rag.sessions || 0) + " 个会话") : "用 context fold 折叠后出现"));
       kpis.appendChild(kpi("收尾清点", (d.checkpoints && d.checkpoints.count) || 0, "个仓库有记录"));
       kpis.appendChild(kpi("群聊鉴权", d.guard ? (d.guard.enabled ? (d.guard.shadow ? "影子" : "拦截中") : "关闭") : "—",
                            d.guard && d.guard.events ? ("最近 " + d.guard.events.length + " 条") : ""));

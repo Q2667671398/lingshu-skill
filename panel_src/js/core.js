@@ -234,6 +234,8 @@ function renderOverview(){
     + `<br><br><b>人格档案</b><br>persona.json`
     + (ov.source && ov.source.version ? `<br><br><b>代码版本</b><br>v${esc(ov.source.version)}<br><span style="font-size:10px">${esc(ov.source.script_dir || "")}</span>` : "")
     + `<br><br><b>模型档位</b><br>${esc(tierLabel(ov.model_tier))}`
+    // v6.34.7：构建时间戳——手机上"页面是空的"多半是旧缓存，这行让新旧一眼可辨。
+    + (window.__LS_BUILD__ ? `<br><br><b>页面构建</b><br>${esc(window.__LS_BUILD__)}` : "")
     + `<br><br><b>会话模式</b><br>${esc(modeLabel(ov.mode))} <a href="javascript:void 0" data-mode-cycle style="color:var(--amber)">切换</a>`
     // v5.12 内心独白：灵枢此刻对自己的简短态度评价（纯模板，LLM-free）
     + (ov.inner_voice ? `<br><br><b style="font-style:italic;color:var(--muted)">灵枢自语</b><br><span style="font-style:italic;color:var(--muted);font-size:11px;opacity:.85">${esc(ov.inner_voice)}</span>` : "")
@@ -305,7 +307,7 @@ function renderOverview(){
         }
         return `<div class="trait"${note}><span>${esc(k)}</span><div class="bar"><i style="width:${val}%"></i></div><b>${val}</b></div>`;
       }).join("")
-    : `<div class="sub">还没有性格设定��等初识，或由它自己决定。</div>`;
+    : `<div class="sub">还没有性格设定，等初识，或由它自己决定。</div>`;
 
   const evo = p.evolved || {};
   const likesAll = [...new Set([...(p.likes || []), ...(evo.learned_likes || [])].map(chipText))];
@@ -1252,6 +1254,40 @@ async function renderData(force){
   };
   _dataLoaded = true;
 }
+// v6.34.1：设置搜索过滤。只切 display，不重建 DOM（保留已填未保存的值）。
+let _settingsFilter = "";
+
+function applySettingsFilter(){
+  const kw = (_settingsFilter || "").toLowerCase();
+  const body = $("settings-body");
+  if (!body) return;
+  let shown = 0;
+  body.querySelectorAll(".set-group").forEach(card => {
+    const gname = (card.dataset.group || "").toLowerCase();
+    let anyVisible = false;
+    card.querySelectorAll(".set-row").forEach(row => {
+      if (!kw) { row.style.display = ""; anyVisible = true; shown++; return; }
+      const txt = (row.innerText || "").toLowerCase();
+      const key = ((row.querySelector("[data-key]") || {}).dataset || {}).key || "";
+      // v6.34.1：匹配范围按"精确度"分档——名称/key 命中 > 说明文字命中 > 组名命中。
+      // 组名命中只用于"搜组名时看到整组"，不该因为组名叫"水位与节奏"
+      // 就让该组所有行都被别处的关键词顺带捞出来。
+      const nameEl = row.querySelector(".set-name");
+      const nameTxt = (nameEl ? nameEl.innerText : "").toLowerCase();
+      const hit = nameTxt.includes(kw) || key.toLowerCase().includes(kw)
+                  || txt.includes(kw) || gname.includes(kw);
+      row.style.display = hit ? "" : "none";
+      if (hit) { anyVisible = true; shown++; }
+    });
+    card.style.display = anyVisible ? "" : "none";
+  });
+  const cnt = $("settings-q-count");
+  if (cnt) cnt.textContent = kw ? `${shown} 项匹配` : "";
+  const empty = $("settings-q-empty");
+  if (empty) empty.style.display = (kw && !shown) ? "" : "none";
+}
+
+
 function _settingRow(it){
   const id = "cfg-" + String(it.key).replace(/[^\w]/g, "-");
   const def = (it.default === undefined || it.default === null || it.default === "")
@@ -1309,11 +1345,31 @@ async function renderSettings(force){
     if (!byGroup.has(it.group)){ byGroup.set(it.group, []); order.push(it.group); }
     byGroup.get(it.group).push(it);
   }
-  box.innerHTML = order.map(g => `<div class="card set-group">
+  // v6.34.1：设置项一多就只能滚动找——顶部加搜索，实时过滤。
+  // 借鉴 VS Code 设置页：匹配 组名 / 名称 / 说明 / key 任意一处即可。
+  const _searchBar = `<div class="row" style="gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <input id="settings-q" type="search" placeholder="搜索设置项（名称、说明或 key）…"
+             style="flex:1;min-width:200px">
+      <span class="sub" id="settings-q-count" style="white-space:nowrap"></span>
+    </div>`;
+
+  box.innerHTML = _searchBar + order.map(g => `<div class="card set-group" data-group="${esc(g)}">
       <h2 style="margin-bottom:2px">${esc(g)}</h2>
       ${byGroup.get(g).map(_settingRow).join("")}
     </div>`).join("") + '<div class="sub" style="margin-top:6px">改完即生效；标「需重启」的要重启面板。'
-    + '更细的配置项用 <code>brain.py config show</code> 查看。</div>';
+    + '更细的配置项用 <code>brain.py config show</code> 查看。</div>'
+    + '<div class="empty" id="settings-q-empty" style="display:none">没有匹配的设置项。</div>';
+
+  // 过滤逻辑：按 data-key 找到行，按组名/label/hint/key 文本匹配
+  const q = $("settings-q");
+  if (q) {
+    q.value = _settingsFilter || "";
+    q.addEventListener("input", () => {
+      _settingsFilter = q.value.trim();
+      applySettingsFilter();
+    });
+    applySettingsFilter();
+  }
   box.onchange = async (ev) => {
     const el = ev.target;
     const key = el && el.dataset ? el.dataset.key : "";

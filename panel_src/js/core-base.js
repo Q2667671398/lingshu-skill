@@ -122,12 +122,80 @@ const PANEL_TOKEN = "/*__PANEL_TOKEN__*/";
   document.addEventListener("visibilitychange", () => _startBeat(document.hidden ? 60000 : 30000));
 })();
 
+// ===== v6.34.6：ES2023 老内核 polyfill =====
+// 手机上的国产浏览器/旧 WebView 可能缺 findLast / findLastIndex / at，
+// 这些一抛就是整段渲染中断（实测旧内核上人格历史表直接空白）。
+// 只补缺失的，不覆盖原生实现——现代浏览器零改动。
+(function () {
+  if (!Array.prototype.findLast) {
+    Object.defineProperty(Array.prototype, "findLast", {
+      value: function (fn, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (fn.call(thisArg, this[i], i, this)) return this[i];
+        }
+        return undefined;
+      }, writable: true, configurable: true,
+    });
+  }
+  if (!Array.prototype.findLastIndex) {
+    Object.defineProperty(Array.prototype, "findLastIndex", {
+      value: function (fn, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (fn.call(thisArg, this[i], i, this)) return i;
+        }
+        return -1;
+      }, writable: true, configurable: true,
+    });
+  }
+  if (!Array.prototype.at) {
+    Object.defineProperty(Array.prototype, "at", {
+      value: function (n) {
+        var i = Math.trunc(n) || 0;
+        if (i < 0) i += this.length;
+        return (i < 0 || i >= this.length) ? undefined : this[i];
+      }, writable: true, configurable: true,
+    });
+  }
+})();
+
+// v6.34.6：超时信号兼容层。
+// 为什么必须包一层：`AbortSignal.timeout()` 要 Chrome 103+/Safari 16+，
+// 手机上（国产浏览器旧内核 / 老系统 WebView）会抛
+// "AbortSignal.timeout is not a function"——而它原来写在 api() 的**参数默认值**处、
+// 又在 try 之外，一抛就把所有请求打死，catch 也抓不到。
+// 降级实现用 AbortController + setTimeout，到点 abort，行为等价。
+function withTimeout(ms, msFallback){
+  const t = Number(ms) || Number(msFallback) || 15000;
+  try {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      return AbortSignal.timeout(t);
+    }
+  } catch (_) { /* 落到降级实现 */ }
+  const ctrl = new AbortController();
+  setTimeout(() => { try { ctrl.abort(new Error("timeout")); } catch (_) {} }, t);
+  return ctrl.signal;
+}
+
 async function api(path, opts){
   opts = opts || {};
-  opts.headers = Object.assign({}, opts.headers || {}, {Authorization: "Bearer " + PANEL_TOKEN});
-  if (opts.signal == null) opts.signal = AbortSignal.timeout(opts.timeoutMs || 15000); // 网络挂起不能死等，15s 兜底；长操作传 timeoutMs 放宽
+  // v6.35.0：配对闸门期间页面没有任何凭据。此时放行请求只会换来一串 403
+  // 和控制台噪音（用户还会以为坏了）。直接短路成"未配对"，由闸门接管。
+  if (typeof window !== "undefined" && window.__LS_NEED_PAIR__
+      && !deviceToken() && !/^\/api\/(pair|ping)/.test(path)) {
+    const e = new Error("这台设备还没配对");
+    e.__needPair = true;
+    throw e;
+  }
+  // v6.35.0：凭据优先级——设备令牌（手机）> 注入的 PANEL_TOKEN（电脑）。
+  // 服务端在"局域网+要求配对"时故意不注入 PANEL_TOKEN，手机靠这里的
+  // 设备令牌工作；电脑端没有设备令牌，自然走 PANEL_TOKEN。
+  const _cred = deviceToken() || PANEL_TOKEN;
+  opts.headers = Object.assign({}, opts.headers || {}, {Authorization: "Bearer " + _cred});
   let r, data;
   try {
+    // 放进 try：即使极老的环境连 AbortController 都没有，也只是这次请求失败，
+    // 不会把整个脚本打断（v6.34.6）。
+    if (opts.signal == null) opts.signal = withTimeout(opts.timeoutMs || 15000);
     r = await fetch(path, opts);
     data = await r.json().catch(() => ({}));
   } catch (err) {
@@ -356,7 +424,8 @@ function markAiChangesViewed(){
   try {
     fetch("/api/persona/changes-viewed", {
       method: "POST", keepalive: true,
-      headers: {"Content-Type": "application/json", Authorization: "Bearer " + PANEL_TOKEN},
+      headers: {"Content-Type": "application/json",
+                Authorization: "Bearer " + (deviceToken() || PANEL_TOKEN)},
       body: "{}"
     }).catch(() => {});
   } catch (_) { /* 老浏览器不支持 keepalive：放弃上报，不影响页面 */ }
@@ -646,6 +715,18 @@ function renderAlerts(ov){
 }
 
 async function load(){
+  // v6.34.0：手机上扫码打开时 URL 带 ?pair=，先把票据换成长期令牌再拉数据
+  // （换完会清掉地址栏里的票据）。电脑端没票据，这里是一次空跑。
+  if (!load._pairTried) {
+    load._pairTried = true;
+    // v6.35.0：服务端在"局域网+要求配对"时不注入 token，只给这个标志。
+    // 没令牌就先要码——否则用户对着空面板只会以为坏了。
+    if (typeof window !== "undefined" && window.__LS_NEED_PAIR__ && !deviceToken()) {
+      showPairGate();
+      return;
+    }
+    try { await redeemPairIfPresent(); } catch (_) {}
+  }
   const seq = ++_ovSeq;
   try {
     // LAZY-MEM（v5.51）：首屏只拉 light 概览（2.7KB），memories 99KB 不再阻塞首屏——
@@ -656,9 +737,54 @@ async function load(){
     renderOverview();
     // 只有当前页签就是记忆页时才立刻拉列表；其他页签切过去时 switchTab 会触发
     if (S.tab === "memories") renderMemoryList();
-  } catch (e) { if (seq === _ovSeq) toast(e.message, true); }
+  } catch (e) {
+    if (seq !== _ovSeq) return;
+    if (e && e.__needPair) { showPairGate(); return; }   // 闸门接管，不弹错误
+    toast(e.message, true);
+    // v6.34.3：首屏失败不能只 toast——骨架屏会一直转，用户以为"还在加载"。
+    // 手机端最常见（防火墙挡了/不在同一 Wi-Fi/服务没起）。清掉骨架，给可读错误 + 重试。
+    try {
+      const sk = document.getElementById("ls-skeleton");
+      if (sk) sk.remove();
+      showBootFail(e);
+    } catch (_) {}
+  }
 }
 
+// v6.34.3：首屏加载失败的兜底面板（替换骨架屏位置）。幂等、可重试。
+function showBootFail(err){
+  const view = document.getElementById("view-overview");
+  if (!view) return;
+  let box = document.getElementById("boot-fail");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "boot-fail";
+    box.className = "card";
+    box.style.cssText = "border-color:rgba(201,107,95,.45);background:rgba(201,107,95,.07)";
+    view.insertBefore(box, view.firstChild);
+  }
+  const msg = (err && err.message) ? err.message : String(err || "未知错误");
+  const isNet = /无法连接|请求超时|network|fetch/i.test(msg);
+  box.innerHTML = `
+    <h2 style="margin-bottom:6px">${isNet ? "连不上面板服务" : "加载失败"}</h2>
+    <div class="sub" style="line-height:1.8">${esc(msg)}</div>
+    ${isNet ? `<div class="sub" style="margin-top:10px;line-height:1.9;font-size:12px;opacity:.85">
+      按顺序查三处：<br>
+      ① 面板服务是否在跑（电脑上双击「灵枢面板」或 <code>brain.py serve</code>）；<br>
+      ② 手机与电脑是否在<strong>同一个 Wi-Fi</strong>（不同网段/访客网络连不上）；<br>
+      ③ 电脑防火墙是否放行 8765 入站（Windows 默认拦入站）。<br>
+      诊断用地址：<code>${esc(location.origin)}/api/ping</code> —— 手机能打开它并看到
+      <code>{"ok":true,...}</code> 就说明网络通了，问题在页面。
+    </div>` : ""}
+    <div class="row" style="gap:8px;margin-top:14px">
+      <button type="button" class="btn" id="boot-retry">重试</button>
+    </div>`;
+  const btn = $("boot-retry");
+  if (btn) btn.addEventListener("click", () => {
+    if (box) box.remove();
+    load();
+  }, { once: true });
+}
 
 let _memSeq = 0, _memTimer = null;
 
@@ -696,7 +822,7 @@ function renderLayerBar(){
     ["archive", "归档层", "var(--violet)"]
   ];
   const total = defs.reduce((s, [k]) => s + (Number(lc[k]) || 0), 0);
-  if (!total) { bar.innerHTML = `<span class="sub">记忆库还���空的——点上方「＋ 写一条记忆」，或让 AI 用 <code>remember</code> 记点什么。</span>`; return; }
+  if (!total) { bar.innerHTML = `<span class="sub">记忆库还是空的——点上方「＋ 写一条记忆」，或让 AI 用 <code>remember</code> 记点什么。</span>`; return; }
   const segs = defs.map(([k, label, color]) => {
     const n = Number(lc[k]) || 0;
     return `<i style="width:${(n / total * 100).toFixed(2)}%;background:${color}" title="${label} ${n} 条"></i>`;
@@ -871,6 +997,10 @@ function switchTab(tab){
   // v6.32.8（LS3-178）：记忆页首次进入时懒加载实体气泡图
   if (S.tab === "memories" && typeof window.__lsEntCloud === "function") {
     setTimeout(() => { try { window.__lsEntCloud(); } catch (_) {} }, 120);
+  }
+  // v6.33.15：设置页进入时渲染「手机访问」卡片（每次进入都刷，开关状态可能变）
+  if (S.tab === "settings" && typeof renderLanCard === "function") {
+    setTimeout(() => { try { renderLanCard(); } catch (_) {} }, 140);
   }
   // v6.33.5：商店页进入时渲染推荐工具（只拉一次，之后复用 DOM）
   if (S.tab === "store") {
@@ -2710,12 +2840,12 @@ $("skill-list").addEventListener("click", async (e) => {
       try {
         try {
           r = await post("/api/skill", {action: "install", name: ins.dataset.skinstall, force: false},
-                        {signal: AbortSignal.timeout(630000)});   // 整包安装超时对齐更新（> 后端 600s）
+                        {signal: withTimeout(630000)});   // 整包安装超时对齐更新（> 后端 600s）
         } catch (netErr) {
           // 网络抖动/限流重试一次：原子部署保证重试不会装到一半
           if (!await confirmDialog("安装请求失败：" + (netErr.message || "网络错误") + "\n\n要自动重试一次吗？")) throw netErr;
           r = await post("/api/skill", {action: "install", name: ins.dataset.skinstall, force: false},
-                        {signal: AbortSignal.timeout(630000)});
+                        {signal: withTimeout(630000)});
         }
       } catch (err) {
         // 只对"已存在/冲突"弹覆盖确认，403 readonly、文件占用等直接 toast
@@ -2921,7 +3051,10 @@ async function startOverviewSSE(){
 let _sseFails = 0;
 async function _sseProbeAndStart(){
   // token 未注入（PANEL_TOKEN 还是哨兵值）= 冒烟/无凭据环境，SSE 必 403，直接跳过。
-  if (!PANEL_TOKEN || PANEL_TOKEN.includes("__PANEL_TOKEN__")) return;
+  // v6.35.0：手机端的凭据是设备令牌（PANEL_TOKEN 在配对模式下是空的），
+  // 所以这里要看"有没有任何一种可用凭据"，而不是只认 PANEL_TOKEN。
+  const _c = deviceToken() || PANEL_TOKEN;
+  if (!_c || _c.includes("__PANEL_TOKEN__")) return;
   try {
     await api("/api/overview?light=1");   // api() 自带 Bearer token：403 会在 axios 层被 catch
     void startOverviewSSE();   // v6.33.3：改 async（换票要 await），返回值不再使用
@@ -2991,7 +3124,7 @@ async function checkUpdate(auto){
     // 浏览器刷新绝不触发联网），秒回；手动点「检查更新」才 refresh=1 重新拉远程源
     progress.indet();
     const r = await api("/api/self-update?" + (auto ? "auto=1" : "refresh=1"),
-                        {signal: AbortSignal.timeout(120000)});
+                        {signal: withTimeout(120000)});
     progress.done();
     updLastCheck = r;
     if (!auto) { btn.disabled = false; btn.classList.remove("loading"); setLabel("检查更新"); }
@@ -3253,7 +3386,7 @@ $("upd-apply").addEventListener("click", async () => {
       r = await post("/api/skill", {action: "install", name: "lingshu",
                                     force: true, source: pickedSrc === "auto" ? undefined : pickedSrc,
                                     yes: updRiskAccepted ? true : undefined},
-                    {signal: AbortSignal.timeout(APPLY_TIMEOUT)});
+                    {signal: withTimeout(APPLY_TIMEOUT)});
     } catch (netErr) {
       // 网络层失败（超时/断连）：给一次自动重试的机会——远程源拉取对匿名风控
       // 很敏感，偶发抖动重试常能过。成功后端是原子替换，重试不会装到一半。
@@ -3263,7 +3396,7 @@ $("upd-apply").addEventListener("click", async () => {
       r = await post("/api/skill", {action: "install", name: "lingshu",
                                     force: true, source: pickedSrc === "auto" ? undefined : pickedSrc,
                                     yes: updRiskAccepted ? true : undefined},
-                    {signal: AbortSignal.timeout(APPLY_TIMEOUT)});
+                    {signal: withTimeout(APPLY_TIMEOUT)});
     }
     const st = r.result && r.result.state;
     if (st === "risk_required") {
@@ -4278,6 +4411,319 @@ async function renderRecommended() {
   }).join("");
 }
 
+
+// ── v6.35.0：手机端配对闸门 ─────────────────────────────────────
+// 服务端在"局域网 + 要求配对"时**不注入真实 token**，只注入 __LS_NEED_PAIR__。
+// 页面没有凭据就什么都拉不到——所以这里必须盖住界面先要码，而不是让用户
+// 对着空面板猜"是不是坏了"。输对之后令牌存 localStorage，下次直接进。
+let _pinCountdown = null;
+
+function showPairGate(msg){
+  if (document.getElementById("pin-gate")) {
+    if (msg) {
+      const e = document.getElementById("pin-gate-err");
+      if (e) e.textContent = msg;
+    }
+    return;
+  }
+  const layer = document.createElement("div");
+  layer.id = "pin-gate";
+  layer.style.cssText = [
+    "position:fixed", "inset:0", "z-index:9999",
+    "background:var(--bg,#0f0f12)", "display:flex",
+    "align-items:center", "justify-content:center", "padding:24px",
+  ].join(";");
+  layer.innerHTML = `
+    <div style="max-width:340px;width:100%;text-align:center">
+      <div style="margin-bottom:6px;font-size:20px;font-weight:600">需要配对这台设备</div>
+      <div class="sub" style="line-height:1.8;margin-bottom:18px">
+        在电脑上面板「设置 → 手机访问」里点「生成 6 位配对码」，
+        把 6 位数字输到下面。这台手机会记住，以后不用再输。
+      </div>
+      <input id="pin-input" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+             placeholder="000000"
+             style="width:100%;text-align:center;font-family:ui-monospace,monospace;
+                    font-size:30px;letter-spacing:12px;padding:14px 10px;border-radius:12px;
+                    border:1px solid var(--line);background:var(--surface2);color:var(--text)">
+      <div id="pin-gate-err" style="color:#e66450;font-size:12.5px;margin-top:10px;min-height:18px"></div>
+      <button type="button" class="btn" id="pin-go"
+              style="width:100%;margin-top:6px;padding:12px">配对</button>
+      <div class="sub" style="margin-top:16px;font-size:11.5px;opacity:.7;line-height:1.7">
+        没有电脑在旁边？先在电脑上打开面板生成码。
+      </div>
+    </div>`;
+  document.body.appendChild(layer);
+  const inp = document.getElementById("pin-input");
+  if (inp) { inp.focus(); }
+  const go = async () => {
+    const v = (inp.value || "").replace(/\D/g, "").slice(0, 6);
+    if (v.length !== 6) { showPairGate("请输入完整的 6 位数字"); return; }
+    const btn = document.getElementById("pin-go");
+    if (btn) { btn.disabled = true; btn.textContent = "配对中…"; }
+    try {
+      const r = await fetch("/api/pair/pin", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: v }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d || !d.ok) {
+        showPairGate((d && d.error) || "配对码不正确或已过期");
+        if (btn) { btn.disabled = false; btn.textContent = "配对"; }
+        return;
+      }
+      try {
+        localStorage.setItem(LS_DEVICE_TOKEN, d.token);
+        localStorage.setItem(LS_DEVICE_NAME, (d.device && d.device.name) || "");
+      } catch (_) {}
+      // 拿到令牌后**不依赖 location.reload**（实测在某些环境里不生效，
+      // 结果就是"配对成功但闸门还在"）。直接自己接管：
+      //   ① 拆掉闸门层，用户立刻能看界面
+      //   ② 重置 load() 的一次性标记，让它带着设备令牌重跑
+      const layer = document.getElementById("pin-gate");
+      if (layer) layer.remove();
+      try {
+        load._pairTried = false;
+        await load();
+        toast("配对成功，这台设备以后不用再输码");
+        return;
+      } catch (_) { /* 落到 reload 兜底 */ }
+      try { location.reload(); } catch (_) {}
+    } catch (err) {
+      showPairGate("请求失败：" + (err && err.message ? err.message : err));
+      if (btn) { btn.disabled = false; btn.textContent = "配对"; }
+    }
+  };
+  const gb = document.getElementById("pin-go");
+  if (gb) gb.addEventListener("click", go);
+  if (inp) inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") go();
+  });
+  // 输入时只留数字并自动补位
+  if (inp) inp.addEventListener("input", () => {
+    inp.value = (inp.value || "").replace(/\D/g, "").slice(0, 6);
+  });
+}
+
+
+// ── v6.34.0：设备配对（扫码一次，之后免扫）──────────────────────────
+const LS_DEVICE_TOKEN = "lingshu.device.token";
+const LS_DEVICE_NAME  = "lingshu.device.name";
+
+function deviceToken(){ try { return localStorage.getItem(LS_DEVICE_TOKEN) || ""; } catch (_) { return ""; } }
+
+// 手机扫码进来时 URL 带 ?pair=<ticket>：用它换长期令牌，然后**清掉地址栏**
+// （票据留在历史/地址栏里，截图或分享都会泄露；换完立刻抹掉）。
+async function redeemPairIfPresent(){
+  let ticket = "";
+  try {
+    const u = new URL(location.href);
+    ticket = u.searchParams.get("pair") || "";
+    // 兼容 #pair=xxx 形式
+    if (!ticket && u.hash.startsWith("#pair=")) ticket = u.hash.slice(6);
+  } catch (_) { return false; }
+  if (!ticket) return false;
+
+  try {
+    const r = await fetch("/api/pair/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket: ticket }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data || !data.ok) {
+      toast((data && data.error) || "配对失败，请在电脑上重新生成二维码", true);
+      return false;
+    }
+    try {
+      localStorage.setItem(LS_DEVICE_TOKEN, data.token);
+      localStorage.setItem(LS_DEVICE_NAME, (data.device && data.device.name) || "");
+    } catch (_) {}
+    // 清 URL：去掉查询串与 hash，但保留路径
+    try { history.replaceState(null, "", location.pathname); } catch (_) {}
+    toast("配对成功，这台设备以后不用再扫码");
+    return true;
+  } catch (err) {
+    toast("配对请求失败：" + (err && err.message ? err.message : err), true);
+    return false;
+  }
+}
+
+// 让所有 api() 请求自动带上设备令牌（有才带；电脑端用的是注入的主 token，不受影响）
+(function patchApiForDeviceToken(){
+  if (typeof window === "undefined") return;
+  const wrap = (fn) => (path, opts) => {
+    const t = deviceToken();
+    if (t) {
+      opts = opts || {};
+      const h = Object.assign({}, opts.headers || {});
+      if (!h.Authorization) h.Authorization = "Bearer " + t;
+      opts = Object.assign({}, opts, { headers: h });
+    }
+    return fn(path, opts);
+  };
+  // api 是 function 声明（已提升），这里换掉全局引用
+  if (typeof api === "function") {
+    const orig = api;
+    api = wrap(orig);
+  }
+})();
+
+
+// ── v6.33.15：手机访问卡片（局域网模式）────────────────────────────
+// 只负责展示 /api/lan-info 的结果：开了就列地址 + 一键复制，没开就说清怎么开。
+// 不在这里改配置——改 config.json 要重启面板才生效，放在设置页按钮里容易让人以为
+// 点了就立刻能用，反而更困惑。
+// ── v6.34.0：手机访问 = 扫码配对 ─────────────────────────────────
+// 逻辑：点「生成二维码」才向服务端要一次性票据（2 分钟），把返回的 SVG 插进页面；
+// 列表每 3 秒轻刷一次（配对成功后设备会立刻出现在这里）。
+let _pairTimer = null;
+
+// ── v6.35.0：设置页「手机访问」─────────────────────────────────
+// 三块内容：访问地址（一眼能看到、可复制）、6 位配对码、已配对设备（可踢）。
+// 二维码已去掉——手机有键盘，输 6 位比扫码快，也不用开摄像头。
+let _pinTimer = null;
+
+async function renderLanCard(){
+  const card = $("lan-card");
+  if (!card) return;
+  let info = null;
+  try { info = await api("/api/lan-info"); } catch (_) { return; }
+  if (!info) return;
+
+  const hint = $("lan-hint");
+  const urlBox = $("lan-url-box");
+  const pinBox = $("pin-box");
+
+  if (!info.lan_enabled) {
+    card.style.display = "";
+    if (urlBox) urlBox.style.display = "none";
+    if (pinBox) pinBox.style.display = "none";
+    hint.innerHTML = esc(info.hint || "局域网访问未开启。");
+    return;
+  }
+
+  card.style.display = "";
+  const urls = info.urls || [];
+  const url = urls[0] || "";
+  hint.innerHTML = info.require_pair
+    ? "手机连同一个 Wi-Fi 打开下面的地址，第一次要输 6 位配对码；输过之后这台手机记住，下次直接进。"
+    : "手机连同一个 Wi-Fi 打开下面的地址即可（当前未要求配对，同一 Wi-Fi 下任何设备都能访问）。";
+
+  // 访问地址
+  if (urlBox) {
+    if (url) {
+      urlBox.style.display = "";
+      const uEl = $("lan-url");
+      if (uEl) uEl.textContent = url;
+    } else {
+      urlBox.style.display = "none";
+      hint.innerHTML += `<br><span style="color:#e66450">没检测到局域网地址——请确认这台电脑已连上 Wi-Fi 或网线。</span>`;
+    }
+  }
+  if (pinBox) pinBox.style.display = url ? "" : "none";
+
+  bindPinButtons();
+  loadPairDevices();
+}
+
+function bindPinButtons(){
+  const copyBtn = $("btn-lan-copy");
+  if (copyBtn && !copyBtn._bound) {
+    copyBtn._bound = true;
+    copyBtn.addEventListener("click", async () => {
+      const t = ($("lan-url") && $("lan-url").textContent) || "";
+      if (!t) return;
+      try { await navigator.clipboard.writeText(t); toast("地址已复制"); }
+      catch (_) { toast("复制失败，请长按选择", true); }
+    });
+  }
+
+  const newBtn = $("btn-pin-new");
+  if (newBtn && !newBtn._bound) {
+    newBtn._bound = true;
+    newBtn.addEventListener("click", newPin);
+  }
+
+  const allBtn = $("btn-pair-revoke-all");
+  if (allBtn && !allBtn._bound) {
+    allBtn._bound = true;
+    allBtn.addEventListener("click", async () => {
+      const ok = await confirmDialog("踢掉所有手机？",
+        "所有已配对的设备会立刻失去访问权限，需要重新输配对码才能再连。", "全部踢掉");
+      if (!ok) return;
+      try {
+        await api("/api/pair/revoke", { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) });
+        toast("已全部踢掉");
+        loadPairDevices();
+      } catch (e) { toast("操作失败：" + e.message, true); }
+    });
+  }
+}
+
+async function newPin(){
+  const disp = $("pin-display"), codeEl = $("pin-code"), cd = $("pin-countdown");
+  try {
+    const r = await api("/api/pair/pin-new", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r || !r.ok) { toast("生成失败：" + ((r && r.error) || "未知原因"), true); return; }
+    if (disp) disp.style.display = "";
+    if (codeEl) codeEl.textContent = r.pin || "";
+    clearInterval(_pinTimer);
+    let left = r.expire_in || 300;
+    const tick = () => {
+      if (cd) cd.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 内有效` : "已过期，请重新生成";
+      if (left <= 0) {
+        clearInterval(_pinTimer);
+        if (codeEl) codeEl.textContent = "—";
+      }
+      left -= 1;
+    };
+    tick();
+    _pinTimer = setInterval(tick, 1000);
+    loadPairDevices();
+  } catch (e) { toast("生成失败：" + e.message, true); }
+}
+
+async function loadPairDevices(){
+  const wrap = $("pair-devices-wrap"), box = $("pair-devices");
+  if (!wrap || !box) return;
+  let r = null;
+  try { r = await api("/api/pair/devices"); } catch (_) { return; }
+  const devs = (r && r.devices) || [];
+  if (!devs.length) { wrap.style.display = "none"; box.innerHTML = ""; return; }
+  wrap.style.display = "";
+  box.innerHTML = devs.map(d => {
+    const seen = d.last_seen ? new Date(d.last_seen * 1000) : null;
+    const seenTxt = seen && !isNaN(seen)
+      ? `${seen.getMonth() + 1}-${String(seen.getDate()).padStart(2, "0")} ${String(seen.getHours()).padStart(2, "0")}:${String(seen.getMinutes()).padStart(2, "0")}`
+      : "—";
+    return `<div class="row" style="align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+      <div style="flex:1;min-width:180px">
+        <div style="font-size:13px">${esc(d.name)}</div>
+        <div class="sub" style="font-size:11.5px;opacity:.7">最近使用 ${esc(seenTxt)}${d.last_ip ? " · " + esc(d.last_ip) : ""}</div>
+      </div>
+      <button type="button" class="ghost" data-revoke="${esc(d.id)}">踢掉</button>
+    </div>`;
+  }).join("");
+  if (!box._bound) {
+    box._bound = true;
+    box.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-revoke]");
+      if (!b) return;
+      const ok = await confirmDialog("踢掉这台设备？",
+        "它会立刻失去访问权限，需要重新输配对码才能再连。", "踢掉");
+      if (!ok) return;
+      try {
+        await api("/api/pair/revoke", { method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: b.dataset.revoke }) });
+        toast("已踢掉");
+        loadPairDevices();
+      } catch (err) { toast("操作失败：" + err.message, true); }
+    });
+  }
+}
 
 // ── v6.33.7：DSH 插件推荐（从 /api/recommended-plugins 渲染）──────────
 // 与 renderRecommended 同构但独立：内容是"装进 DSH 本体的插件"，安装命令统一

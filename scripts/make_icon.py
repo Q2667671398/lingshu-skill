@@ -140,6 +140,15 @@ def main() -> int:
     brand_png = Path(a.out).with_name("lingshu-icon.png")
     draw_icon(128).save(brand_png, format="PNG")
     print(f"已生成面板图标 {brand_png}（{brand_png.stat().st_size} bytes）")
+
+    # v6.34.5：PWA manifest 声明的 192/512 图标。
+    # 之前 manifest 写的是 192 与 512，但实际只有一个 128px 的文件——
+    # 浏览器 Console 报 "Resource size is not correct - typo in the manifest?"。
+    # 这里按声明的尺寸真出一份，别让清单说谎。
+    for pwa_size in (192, 512):
+        pp2 = Path(a.out).with_name(f"lingshu-icon-{pwa_size}.png")
+        draw_icon(pwa_size).save(pp2, format="PNG")
+        print(f"已生成 PWA 图标 {pp2.name}（{pp2.stat().st_size} bytes）")
     return 0
 
 
