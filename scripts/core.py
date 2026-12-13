@@ -358,6 +358,15 @@ DEFAULT_CONFIG = {
     "weights": {"relevance": 0.55, "recency": 0.10, "importance": 0.35,
                 "core_bias": 0.20, "primacy": 0.03},
     "panel_port": 8765,
+    # v6.33.15：手机（局域网）访问。默认关——开了且配了固定 token 之后，
+    # 面板才绑 0.0.0.0，手机在同一 Wi-Fi 下能打开。
+    # ⚠ 不配 panel_token 就开 panel_lan 会被服务端拒绝（防同一网络的人读走记忆）。
+    "panel_lan": False,
+    "panel_token": "",
+    # v6.35.0：手机是否必须先配对（输 6 位码）才能看面板。默认开——
+    # 面板里是整库记忆与人格档案，不该对同一 Wi-Fi 下任意设备敞开。
+    # 关掉 = 信任局域网（等价 Home Assistant 的 trusted_networks）。
+    "panel_require_pair": True,
     # 模型档位：auto 不干预；small 时注入"小模型模式"提示，劝退高风险自动能力
     # （dream --apply 自动合并 / knowledge tidy 提炼 / emotion evaluate 自动判读）。
     "model_tier": "auto",

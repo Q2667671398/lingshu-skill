@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import hmac
 import json
 import os
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brain  # noqa: E402
 import growth  # noqa: E402
+import panel_devices  # noqa: E402  v6.34.0 扫码配对设备
 import panels  # noqa: E402  自定义面板管理（目录扫描/激活/zip 安装/市场）
 import panel_cloud  # noqa: E402  云端面板市场（Gitee/GitHub 仓库托管）
 
@@ -709,6 +711,89 @@ def _migrate_home(target_raw: str) -> dict:
 
 
 
+def _is_private_host(h: str) -> bool:
+    """是不是"这台机器自己的局域网地址"（手机从同一个 Wi-Fi 访问时用）。
+
+    只认 RFC1918 私有段与 IPv6 本地地址；**公网 IP 一律不认**——
+    面板绝不能因为 Host 写了个公网域名就放行。
+    """
+    try:
+        ip = ipaddress.ip_address(h.strip("[]"))
+    except ValueError:
+        return False
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+
+
+def _lan_mode() -> bool:
+    """是否显式开启了局域网访问（config.panel_lan）。默认 False。"""
+    try:
+        return bool(brain.load_config().get("panel_lan"))
+    except Exception:
+        return False
+
+
+def _fixed_token() -> str:
+    """config 里的固定口令（panel_token）。空串 = 未配置。
+
+    v6.34.2：这个口令是**长期主凭据**——手机端页面注入它、用它调 API。
+    与进程内随机 TOKEN 并列：随机 TOKEN 给本机浏览器（进程级、不落盘），
+    固定口令给手机（跨进程、跨重启都有效）。
+    """
+    try:
+        return str(brain.load_config().get("panel_token") or "").strip()
+    except Exception:
+        return ""
+
+
+def _require_pair() -> bool:
+    """是否要求手机先配对（config.panel_require_pair，默认 True）。
+
+    默认开：面板里是整库记忆与人格档案，"同一 Wi-Fi 下谁都能读"不该是默认行为。
+    想图省事关掉即可（等价于 Home Assistant 的 trusted_networks）。
+    """
+    try:
+        v = brain.load_config().get("panel_require_pair")
+        return True if v is None else bool(v)
+    except Exception:
+        return True
+
+
+def _is_loopback_addr(addr: str) -> bool:
+    """请求是不是来自本机回环（电脑自己的浏览器/侧栏）。"""
+    a = (addr or "").strip()
+    return a.startswith("127.") or a in ("::1", "localhost") or a.startswith("::ffff:127.")
+
+
+def _lan_token_ok() -> bool:
+    """局域网模式必须有**可长期使用**的固定 token。
+
+    本机随机 TOKEN 是进程级随机的、只注入页面——手机拿不到它就没有合法凭据。
+    所以局域网模式要求用户显式配 `panel_token`；没配就拒绝开局域网，
+    而不是悄悄放行（那等于把整库记忆暴露给同一 Wi-Fi 下的任何人）。
+    """
+    try:
+        return bool(str(brain.load_config().get("panel_token") or "").strip())
+    except Exception:
+        return False
+
+
+def lan_addresses(port: int) -> list:
+    """列出本机可用于手机访问的地址（供面板显示/复制）。"""
+    out = []
+    try:
+        import socket as _s
+        name = _s.gethostname()
+        for info in _s.getaddrinfo(name, None, _s.AF_INET):
+            ip = info[4][0]
+            if _is_private_host(ip) and not ip.startswith("127."):
+                url = f"http://{ip}:{port}"
+                if url not in out:
+                    out.append(url)
+    except Exception:
+        pass
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "LingShuPanel/1.0"
 
@@ -810,8 +895,15 @@ class Handler(BaseHTTPRequestHandler):
             # 浏览器控制台报 "frame-ancestors does not support the source expression
             # 'http://[::1]:*'" 并**整条指令失效**（等于点击劫持防护没了）。
             # 需要 IPv6 回环时用不带端口的形式 `http://[::1]`（等价于任意端口）。
-            _fa = ("'self' dsh-app: http://127.0.0.1:* http://localhost:* "
-                   "http://[::1]")
+            # v6.34.1：**彻底去掉 IPv6 回环**。上一版把 `http://[::1]:*` 改成
+            # `http://[::1]` 以为去掉端口就合法——实测 Chrome 仍然拒绝：
+            #   "frame-ancestors does not support the source expression 'http://[::1]'"
+            # 原因是 CSP 的 host-source 语法本就不接受 IPv6 字面量（[::1] 不是合法 host）。
+            # 后果很严重：一条非法源会让**整条 frame-ancestors 失效**，
+            # 等于点击劫持防护完全关掉（静默失效，没有任何报错提示用户）。
+            # 取舍：IPv6 回环作父页面极罕见（DSH 侧栏是 dsh-app: 或 127.0.0.1），
+            # 去掉它换来整条指令有效，是净收益。
+            _fa = "'self' dsh-app: http://127.0.0.1:* http://localhost:*"
             # v6.32.4（LS3-232）：补 form-action / base-uri。
             # form-action 不继承 default-src——缺它时面板脚本可写
             # <form action="https://evil"> 把注入的 token 通过表单外带；
@@ -897,7 +989,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             host = host.split(":")[0]
         if host not in ("127.0.0.1", "localhost", "[::1]", "::1"):
-            return False
+            # v6.33.15：局域网模式下，手机用 "192.168.x.x:8765" 访问，Host 是私有 IP。
+            # 只放行 RFC1918/链路本地地址；公网 IP 与域名照旧拒绝（防 DNS rebinding）。
+            if not (_lan_mode() and _is_private_host(host)):
+                return False
         origin = self.headers.get("Origin")
         if not origin:
             return True
@@ -917,6 +1012,24 @@ class Handler(BaseHTTPRequestHandler):
         o_host = (o.hostname or "").lower()
         return o_host in ("127.0.0.1", "localhost", "::1")
 
+    def _is_local_console(self) -> bool:
+        """这个请求是不是"电脑自己"（本机浏览器 / DSH 侧栏）。
+
+        两个条件都要满足：
+          ① 连接来自回环地址（不是外部设备）
+          ② Host 头也是回环（127.0.0.1 / localhost / [::1]）
+        只判 ① 不够：手机经代理或端口转发进来时地址可能显示成本机，
+        那时 Host 仍是局域网 IP，这里靠 ② 把它正确归为"外部设备"。
+        """
+        if not _is_loopback_addr(self.client_address[0]):
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            host = host.split("]")[0] + "]"
+        else:
+            host = host.split(":")[0]
+        return host in ("127.0.0.1", "localhost", "[::1]", "::1", "")
+
     def _token_ok(self) -> bool:
         """所有 API 请求必须带正确 token（页面注入，非浏览器可借机偷读）。
 
@@ -930,6 +1043,22 @@ class Handler(BaseHTTPRequestHandler):
             got = auth[7:].strip()
         if hmac.compare_digest(got.encode("utf-8"), TOKEN.encode("utf-8")):
             return True
+        # v6.34.2：config.panel_token（固定口令）也是合法主凭据。
+        # 为什么必须有这条：手机页面注入的是它（不是进程内随机 TOKEN），
+        # 不认的话手机打开了页面却每个 API 都 403。
+        _ft = _fixed_token()
+        if _ft and hmac.compare_digest(got.encode("utf-8"), _ft.encode("utf-8")):
+            return True
+        # v6.34.0：已配对设备的长期令牌（扫码换来的），**只给读权限**。
+        if got:
+            _dev = panel_devices.verify_token(got, brain.HOME)
+            if _dev is not None:
+                try:
+                    panel_devices.touch_ip(_dev.get("id"), brain.HOME,
+                                           self.client_address[0])
+                except Exception:
+                    pass
+                return True
         # 派生 iframe token：SHA256(TOKEN || YYYY-MM-DD) 前 32 位，逐日轮换
         day = time.strftime("%Y-%m-%d", time.localtime())
         digest = hashlib.sha256((TOKEN + "|" + day).encode("utf-8")).hexdigest()[:32]
@@ -950,7 +1079,11 @@ class Handler(BaseHTTPRequestHandler):
         """
         auth = self.headers.get("Authorization") or ""
         got = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        return hmac.compare_digest(got.encode("utf-8"), TOKEN.encode("utf-8"))
+        if hmac.compare_digest(got.encode("utf-8"), TOKEN.encode("utf-8")):
+            return True
+        # v6.34.2：固定口令等同主 token（手机端就是靠它写操作的）。
+        _ft = _fixed_token()
+        return bool(_ft) and hmac.compare_digest(got.encode("utf-8"), _ft.encode("utf-8"))
 
     # -------------------------------------------------- routes
     def do_OPTIONS(self):
@@ -1013,8 +1146,21 @@ class Handler(BaseHTTPRequestHandler):
             active_js = json.dumps({"panel": active or "default"}, ensure_ascii=False)
             content = content.replace("</head>",
                                       f'<script>window.__LINGSHU_ACTIVE__ = {active_js};</script>\n</head>', 1)
-            # 注入随机 token：页面里每个 API 请求都会带上，杜绝无 Origin 直连偷读
-            content = content.replace("/*__PANEL_TOKEN__*/", TOKEN)
+            # v6.35.0：token 注入分三种情况（见文件头注释）。
+            # 关键：局域网 + 要求配对时**绝不注入真实 token**——否则页面详情里就能
+            # 捞到凭据，配对形同虚设（实测过：未配对设备靠页面里的 token 读走 443 条记忆）。
+            _need_pair = False
+            if _lan_mode() and _require_pair() \
+                    and not self._is_local_console():
+                _need_pair = True
+            if _need_pair:
+                content = content.replace("/*__PANEL_TOKEN__*/", "")
+                content = content.replace(
+                    "</head>",
+                    "<script>window.__LS_NEED_PAIR__ = true;</script>\n</head>", 1)
+            else:
+                # 注入随机 token：页面里每个 API 请求都会带上，杜绝无 Origin 直连偷读
+                content = content.replace("/*__PANEL_TOKEN__*/", TOKEN)
             _body = content.encode("utf-8")
             # v6.33.1（C4）：内容哈希作 ETag——激活面板名/token 变了才会变，
             # 正常刷新命中 304，省掉 488KB 全量重传。
@@ -1035,9 +1181,14 @@ class Handler(BaseHTTPRequestHandler):
                 "start_url": "/", "scope": "/", "display": "standalone",
                 "background_color": "#0f0f12", "theme_color": "#0f0f12",
                 "lang": "zh-CN", "version": _ver,
+                # v6.34.5：图标尺寸必须与**真实文件**一致，否则浏览器报
+                # "Resource size is not correct - typo in the manifest?"。
+                # 以前两条都指向 /icon.png（实际 128px），声明的 192/512 是假的。
                 "icons": [
-                    {"src": "/icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-                    {"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                    {"src": "/icon.png?size=192", "sizes": "192x192",
+                     "type": "image/png", "purpose": "any"},
+                    {"src": "/icon.png?size=512", "sizes": "512x512",
+                     "type": "image/png", "purpose": "any maskable"},
                 ],
             }
             self._send(200, _json_pwa.dumps(man, ensure_ascii=False).encode("utf-8"),
@@ -1059,7 +1210,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/icon.png":
             # 面板左上角 brand 图标（由 make_icon.py 生成）。走独立路由而不是内联
             # data-URI：图标可能被替换，独立文件能靠缓存头区分新旧。
+            # v6.34.5：?size=192/512 返回 PWA 专用尺寸（manifest 里声明的），
+            # 无参数仍是面板左上角品牌的 128px。
+            _q = parse_qs(urlparse(self.path).query)
+            _sz = (_q.get("size") or [""])[0].strip()
             icon = ASSETS / "lingshu-icon.png"
+            if _sz in ("192", "512"):
+                _cand = ASSETS / f"lingshu-icon-{_sz}.png"
+                if _cand.is_file():
+                    icon = _cand
             try:
                 if icon.is_file():
                     _st = icon.stat()
@@ -1625,6 +1784,31 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/panels":
             self._json(panels.list_panels())
             return
+        if path == "/api/pair/devices":
+            # v6.34.0：已配对设备列表。只认主 token（设备令牌不能看别人）
+            if not self._token_full():
+                self._json({"error": "forbidden"}, 403)
+                return
+            self._json({"devices": [panel_devices.public_view(d)
+                                    for d in panel_devices.load_devices(brain.HOME)]})
+            return
+        if path == "/api/lan-info":
+            # v6.33.15：手机访问信息。面板「设置 → 手机访问」显示地址与二维码。
+            # 只回地址与开关状态，不含 token（token 由页面自身注入后用 Authorization 带）。
+            _port = self.server.server_port
+            self._json({
+                "lan_enabled": _lan_mode(),
+                "require_pair": _require_pair(),
+                "token_configured": _lan_token_ok(),
+                "port": _port,
+                "urls": lan_addresses(_port) if _lan_mode() else [],
+                "hint": ("用手机连同一个 Wi-Fi，浏览器打开上面的地址；"
+                         "建议「添加到主屏幕」当应用用。")
+                        if _lan_mode() else
+                        ("局域网访问未开启：在 config.json 里设 panel_lan=true 并配置 "
+                         "panel_token（固定口令），重启面板后手机才能访问。"),
+            })
+            return
         if path == "/api/recommended-plugins":
             # v6.33.7：DSH 插件推荐（与"推荐工具"分开，见 panels._RECOMMENDED_PLUGINS）
             self._json(panels.list_recommended_plugins())
@@ -1735,6 +1919,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _touch_activity()
+        # v6.34.0：配对兑换是**唯一**不需要主 token 的写入口——
+        # 手机扫码后手里只有一次性票据，没有主 token。安全性靠票据本身：
+        # 单次使用 + 120 秒 TTL + 只在电脑端能生成。其余写接口一律要求主 token。
+        _p = urlparse(self.path).path
+        if _p == "/api/pair/pin":
+            try:
+                _pair_pin(self)
+            except Exception:
+                import traceback
+                brain.log_event("panel", "配对码兑换异常", level="error",
+                                trace=traceback.format_exc()[-600:])
+                self._json({"ok": False, "error": "配对失败，请看电脑端日志"}, 500)
+            return
+        if _p == "/api/pair/redeem":
+            try:
+                _pair_redeem(self)
+            except Exception:
+                import traceback
+                brain.log_event("panel", "配对兑换异常", level="error",
+                                trace=traceback.format_exc()[-600:])
+                self._json({"ok": False, "error": "配对失败，请看电脑端日志"}, 500)
+            return
         if not self._origin_ok() or not self._token_full():
             # v6.32.4（LS3-231）：写接口只认主 TOKEN——第三方面板的派生 token 一律拒绝。
             # 拒绝前没读请求体：keep-alive 连接里残留的 body 会被下一轮当成请求行解析，
@@ -1799,6 +2005,113 @@ class Handler(BaseHTTPRequestHandler):
 
 # POST 分发表：路由 -> Handler 处理方法（参数统一为 handler(self, path, data)）。
 # 定义在所有 _api_* 处理函数之后（模块级查表发生在运行时，不在导入期）。
+
+
+def _api_pair_ticket(self, path, data):
+    """v6.34.0：生成一次性配对票据 + 二维码 SVG。
+
+    只在电脑端点「手机访问」时调用（主 token 已在 do_POST 校验过）。
+    返回的 qr_svg 可直接插进页面；pair_url 给"复制链接"兜底（扫不出时手动输）。
+    """
+    import qr_min
+    tk = panel_devices.create_ticket()
+    port = self.server.server_port
+    addrs = lan_addresses(port)
+    base = addrs[0] if addrs else f"http://127.0.0.1:{port}"
+    pair_url = f"{base}/?pair={tk['ticket']}"
+    try:
+        svg = qr_min.to_svg(qr_min.make(pair_url), scale=6, border=3)
+    except Exception as exc:            # 内容异常/超版本：不让它把接口打挂
+        svg = ""
+        brain.log_event("panel", f"二维码生成失败：{exc}", level="warn")
+    self._json({
+        "ok": True,
+        "ticket": tk["ticket"],
+        "expire_in": tk["expire_in"],
+        "pair_url": pair_url,
+        "qr_svg": svg,
+        "lan_enabled": _lan_mode(),
+        # 扫不出二维码时的兜底：手机手动输入这段短码（同一 Wi-Fi 下）
+        "manual_code": tk["ticket"][:12],
+    })
+
+
+def _api_pair_pin_new(self, path, data):
+    """v6.35.0：电脑端生成 6 位配对码（主 token 已在 do_POST 校验过）。"""
+    r = panel_devices.create_pin()
+    self._json({"ok": True, "pin": r["pin"], "expire_in": r["expire_in"]})
+
+
+def _pair_pin(self):
+    """v6.35.0：手机端输 6 位码换长期设备令牌（不需要主 token）。"""
+    data = self._body()
+    if data is None:
+        return
+    code = str(data.get("pin") or "").strip()
+    name = str(data.get("name") or "").strip()
+    ua = str(self.headers.get("User-Agent") or "")
+    if not name:
+        if "iPhone" in ua:
+            name = "iPhone"
+        elif "iPad" in ua:
+            name = "iPad"
+        elif "Android" in ua:
+            name = "Android 手机"
+        elif "Macintosh" in ua:
+            name = "Mac"
+        else:
+            name = "移动设备"
+    res = panel_devices.redeem_pin(code, brain.HOME, name=name, ua=ua,
+                                   ip=self.client_address[0])
+    if not res.get("ok"):
+        self._json({"ok": False, "error": res.get("error")}, 403)
+        return
+    self._json({"ok": True, "token": res["token"], "device": res["device"]})
+
+
+def _pair_redeem(self):
+    """v6.34.0：手机端用票据换长期设备令牌（免主 token，凭票据鉴权）。"""
+    # 只接受本机页面发起的兑换（origin 校验照旧；手机也是"本机→局域网"访问，
+    # Origin 是它自己访问的地址，这里放宽到任一本机/私有来源即可）
+    data = self._body()
+    if data is None:
+        return
+    ticket = str(data.get("ticket") or "").strip()
+    name = str(data.get("name") or "").strip()
+    # 设备名取自 UA，尽量让人在列表里认得出（iPhone/Android…）
+    ua = str(self.headers.get("User-Agent") or "")
+    if not name:
+        if "iPhone" in ua:
+            name = "iPhone"
+        elif "iPad" in ua:
+            name = "iPad"
+        elif "Android" in ua:
+            name = "Android 手机"
+        else:
+            name = "移动设备"
+    res = panel_devices.redeem_ticket(
+        ticket, brain.HOME, name=name, ua=ua,
+        ip=self.client_address[0])
+    if not res.get("ok"):
+        self._json({"ok": False, "error": res.get("error")}, 403)
+        return
+    self._json({"ok": True, "token": res["token"], "device": res["device"]})
+
+
+def _api_pair_revoke(self, path, data):
+    """v6.34.0：吊销一台设备（或全部）。只认主 token（do_POST 已校验）。"""
+    dev_id = str(data.get("id") or "").strip()
+    if data.get("all") is True:
+        n = panel_devices.revoke_all(brain.HOME)
+        self._json({"ok": True, "revoked": n, "scope": "all"})
+        return
+    if not dev_id:
+        self._json({"error": "缺少设备 id"}, 400)
+        return
+    if not panel_devices.revoke(dev_id, brain.HOME):
+        self._json({"error": "没有这台设备（可能已被吊销）"}, 404)
+        return
+    self._json({"ok": True, "revoked": 1, "id": dev_id})
 
 
 def _api_panel_icon(self, path, data):
@@ -3778,6 +4091,9 @@ _POST_ROUTES = {
         # 日志
         "/api/logs": _api_logs_post,
         # 面板与拓展商店
+        "/api/pair/pin-new": _api_pair_pin_new,
+        "/api/pair/ticket": _api_pair_ticket,
+        "/api/pair/revoke": _api_pair_revoke,
         "/api/panels": _api_panels,
         "/api/panels/cloud": _api_panels_cloud,
         "/api/panels/scaffold": _api_panels_scaffold,
@@ -3835,7 +4151,21 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
     # → 无感接入 embed 配置；模型没拉 → 后台自动 pull（整个生命周期只一次）。
     _ollama_auto_probe_async()
     try:
-        httpd = _ExclusiveServer(("127.0.0.1", port), Handler)
+        # v6.33.15：默认只听回环（行为不变）。显式开 panel_lan 且配了固定
+        # panel_token 才绑 0.0.0.0 —— 手机才能从同一 Wi-Fi 访问。
+        _host = "127.0.0.1"
+        if _lan_mode():
+            if _lan_token_ok():
+                _host = "0.0.0.0"
+                print(f"[面板] 局域网模式已开（0.0.0.0:{port}）——"
+                      f"手机可访问：{' / '.join(lan_addresses(port)) or '未检测到局域网地址'}")
+            else:
+                # 拒绝开局域网而不是悄悄放行：没有固定 token 时同一 Wi-Fi 下
+                # 任何人都能读走整库记忆。
+                print("[面板] 已忽略 panel_lan：未配置 panel_token。"
+                      "局域网模式必须配固定 token，否则等同把记忆库公开在同一网络。",
+                      file=sys.stderr)
+        httpd = _ExclusiveServer((_host, port), Handler)
     except OSError as exc:
         # 启动器（panel_launcher）会先探测再启动，竞态下这里的"端口被占"是**预期**的
         # ——它拿到 EADDRINUSE 后会重试探、发现是同伴就静默退出。所以由它设

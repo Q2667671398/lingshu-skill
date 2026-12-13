@@ -25,6 +25,16 @@
   :focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:6px}
   /* 极少数元素在深色底上琥珀色对比不足（如琥珀实心按钮）——用内嵌白环补偿 */
   button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+
+  /* v6.33.15（移动端）：刘海屏安全区。viewport-fit=cover 之后页面会铺到
+     状态栏/圆角/底部小白条下面，必须把内容让开，否则顶部标题被刘海压住、
+     底部按钮被手势条挡住点不到。env() 不支持的浏览器按回退值 0 处理。 */
+  body{
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+    padding-left:env(safe-area-inset-left,0px);
+    padding-right:env(safe-area-inset-right,0px);
+  }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
   body{
@@ -142,7 +152,7 @@
   .btn.mini{padding:3px 9px;font-size:11px;flex-shrink:0}
   .metrics{display:flex;gap:26px;text-align:right}
   .metric .n{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
-  .metric .l{font-size:11px;color:var(--faint);letter-spacing:.6px}
+  .metric .l{font-size:11px;color:var(--faint);letter-spacing:.6px;white-space:nowrap}   /* v6.33.15：窄屏下「总记忆」曾被拆成两行 */
   .traits{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 22px;margin-top:18px}
   .trait{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
   .trait span:first-child{width:52px;flex-shrink:0}
@@ -181,7 +191,7 @@
   .ring b{position:relative;font-size:9px;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
   .mem-body{flex:1;min-width:0}
   .mem-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:3px}
-  .badge{font-size:10.5px;padding:1.5px 7px;border-radius:5px;background:#1b2129;color:#9aa3ae;letter-spacing:.3px}
+  .badge{font-size:11px;padding:1.5px 7px;border-radius:5px;background:#1b2129;color:#9aa3ae;letter-spacing:.3px}  /* v6.35.1：10.5px 低于可读下限，提到 11 */
   .badge.cortex{background:rgba(217,164,65,.12);color:#e3b96c}
   .badge.hippo{background:rgba(95,168,160,.12);color:#9fd2cb}
   .badge.dust{background:#191d23;color:#5d646e}
@@ -287,6 +297,13 @@
   }
   @media(max-width:600px){
     main{padding:14px}
+    /* v6.33.15：指标组在窄屏改为可横向滑动，比强行压缩换行好读；
+       配合 .metric .l 的 nowrap，保证每个标签整体不拆行。 */
+    .metrics{gap:14px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .metrics::-webkit-scrollbar{display:none}
+    .metric .n{font-size:20px}
+    /* 手指可点：iOS Safari 里 <16px 的输入框聚焦会自动放大页面，很烦 */
+    input,select,textarea{font-size:16px}
     .toolbar input,.toolbar select{flex:1;min-width:130px}
     .mem{padding:12px}
     .hero .name{font-size:21px}

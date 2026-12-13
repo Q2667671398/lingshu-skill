@@ -26,6 +26,16 @@ SRC = ROOT / "panel_src"
 OUT = ROOT / "assets" / "panel.html"
 
 BLOCK_RE = re.compile(rb"(<(style|script)\b[^>]*>)(.*?)(</\2>)", re.S)
+
+# v6.35.0：构建时间戳占位。时间戳每次构建都变，但它不影响"源码与产物是否同步"
+# 这个判断——比对时两边都抹成占位，--check 才有意义。
+_STAMP_PLACEHOLDER = b"__BUILD_STAMP__"
+
+
+def _norm_stamp(b: bytes) -> bytes:
+    """把 window.__LS_BUILD__ 的值抹成固定占位，供 --check 比对。"""
+    return re.sub(rb'window\.__LS_BUILD__ = "[^"]*"',
+                  b'window.__LS_BUILD__ = "__BUILD_STAMP__"', b)
 NAMES = {
     "style": ["base.css", "views.css", "enhance.css"],
     # v6.33.4（面板建议 C1）：core.js 拆成"基础设施 / 视图渲染"两文件。
@@ -114,7 +124,23 @@ def build(src: Path = SRC, out: Path | None = OUT) -> bytes:
             shell = _re.sub(rb"^\s+", b"", shell, flags=_re.M)
             shell = _re.sub(rb"\n{2,}", b"\n", shell)
             print(f"[panel] minify 已启用：{len(shell)} 字节")
+        # v6.34.7：把构建时间戳写进产物。
+        # 为什么需要：手机端"页面是空的"最常见的原因是**旧缓存**——而旧页面和新页面
+        # 长得一样，无从分辨。有了这行，侧栏底部会显示"构建 12-13 18:05"，
+        # 用户一眼就能确认手机跑的是哪一版，省掉一整轮来回猜。
+        import time as _time
+        _stamp = _time.strftime("%m-%d %H:%M")
+        shell = shell.replace(
+            b"</head>",
+            ('<script>window.__LS_BUILD__ = "%s";</script>\n</head>' % _stamp).encode(), 1)
         out.write_bytes(shell)
+    else:
+        # v6.35.0：`--check`（out=None）也插入时间戳，但用**固定占位**。
+        # 比对前两边都会把时间戳抹成同一个占位（_norm_stamp），
+        # 否则"有真实时间戳的现成文件 vs 占位的重建结果"永远不相等。
+        STAMP_TAG = (b'<script>window.__LS_BUILD__ = "'
+                     + _STAMP_PLACEHOLDER + b'";</script>' + b"\n" + b"</head>")
+        shell = shell.replace(b"</head>", STAMP_TAG, 1)
     return shell
 
 
@@ -125,7 +151,7 @@ def main(argv=None) -> int:
     if "--check" in argv:
         old = OUT.read_bytes() if OUT.exists() else b""
         new = build(out=None)          # 只读：检查不能顺手把产物重写掉
-        if _norm_bytes(old) != _norm_bytes(new):
+        if _norm_stamp(_norm_bytes(old)) != _norm_stamp(_norm_bytes(new)):
             print("[panel] 不同步：assets/panel.html != panel_src 重建结果"
                   "（改了源码就跑 python scripts/panel_build.py）", file=sys.stderr)
             return 1

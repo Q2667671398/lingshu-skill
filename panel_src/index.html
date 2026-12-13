@@ -2,9 +2,12 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
     <meta name="lingshu-panel" content="1" />
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#0f0f12">
+    <!-- v6.34.4：标准写法是 mobile-web-app-capable；apple- 前缀版本是 iOS Safari
+         的历史兼容（老 iOS 只认它），两个并存不会冲突，但缺标准版浏览器会报 deprecated。 -->
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="灵枢">
 <title>灵枢 · 类脑记忆</title>
@@ -1039,7 +1042,7 @@
         <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。</div>
         <div id="decay-heatmap-wrap" style="overflow-x:auto"></div>
       </div>
-      <!-- IDEA-05: 淡忘区���始文本治理与释放可视化 -->
+      <!-- IDEA-05: 淡忘区原始文本治理与释放可视化 -->
       <div class="card mb14" >
         <h2 class="mb4">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
         <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
@@ -1053,6 +1056,52 @@
     </section>
 
     <section class="view" id="view-settings">
+      <!-- v6.34.0：手机访问 = 扫码配对。点按钮才生成二维码（票据 2 分钟，
+           不点不生成，避免页面上长期挂一张能被别人扫的票）。 -->
+      <!-- v6.35.0：手机访问 = 6 位配对码（二维码已去掉——手机有键盘，输码更快）。
+           首次在手机打开要输一次码，之后这台手机记住；别的设备输不出码就进不来。 -->
+      <div class="card mb14" id="lan-card" style="display:none">
+        <h2 style="margin-bottom:4px">手机访问</h2>
+        <div class="sub" id="lan-hint" style="line-height:1.75">检查中…</div>
+
+        <!-- 访问地址（用户要求：这里要能直接看到地址） -->
+        <div id="lan-url-box" style="display:none;margin-top:12px">
+          <div class="sub" style="font-size:11.5px;opacity:.75;margin-bottom:6px">
+            手机连同一个 Wi-Fi，在浏览器里打开：
+          </div>
+          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+            <code id="lan-url" style="background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:9px 13px;font-family:ui-monospace,monospace;font-size:13.5px;overflow-wrap:anywhere;max-width:100%"></code>
+            <button type="button" class="ghost" id="btn-lan-copy">复制地址</button>
+          </div>
+        </div>
+
+        <!-- 配对码 -->
+        <div id="pin-box" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+          <div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn" id="btn-pin-new">生成 6 位配对码</button>
+            <span class="sub" id="pin-countdown" style="font-size:11.5px;opacity:.75"></span>
+          </div>
+          <div class="sub" style="margin-top:10px;line-height:1.8;font-size:12px">
+            生成后在手机页面上输入这 6 位数字。这台手机会记住，<b>下次不用再输</b>。
+          </div>
+          <div id="pin-display" style="display:none;margin-top:12px">
+            <div id="pin-code" style="font-family:ui-monospace,monospace;font-size:40px;font-weight:600;letter-spacing:10px;color:var(--amber);line-height:1.2"></div>
+          </div>
+        </div>
+
+        <!-- 已配对设备 -->
+        <div id="pair-devices-wrap" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+          <div class="row" style="align-items:baseline;gap:10px;flex-wrap:wrap">
+            <div class="sub" style="font-weight:600">已配对的设备</div>
+            <button type="button" class="ghost" id="btn-pair-revoke-all" style="margin-left:auto">全部踢掉</button>
+          </div>
+          <div id="pair-devices" style="margin-top:10px"></div>
+        </div>
+      </div>
+          <div id="pair-devices" style="margin-top:10px"></div>
+        </div>
+      </div>
+
       <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
