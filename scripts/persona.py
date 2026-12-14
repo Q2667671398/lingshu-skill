@@ -378,9 +378,19 @@ def compile_persona() -> dict:
                               f"compile_persona 拦截空态并已自愈写回 persona.json（pid={os.getpid()}）",
                               level="info")
                 except Exception as _w_err:
-                    log_event("persona",
-                              f"compile_persona 死保险拦截空态写盘（pid={os.getpid()}），写回失败：{_w_err}",
-                              level="warn")
+                    # v6.35.8：限流。load_persona 内部会调 compile_persona，
+                    # 而面板轮询会高频调 load_persona——一旦写回持续失败
+                    # （Windows 上文件被占用时 atomic_json 的 fsync/replace 会抛），
+                    # 这条 warn 会被刷爆：实测 1 分钟内聚合出 300 次，
+                    # 之后一直挂在面板日志页上（还因为轮转文件清不掉）。
+                    # 同一进程每 10 分钟最多记一条，足够的诊断信息、不再刷屏。
+                    _now = now_ts()
+                    if _now - globals().get("_LG_WARN_TS", 0) >= 600:
+                        globals()["_LG_WARN_TS"] = _now
+                        log_event("persona",
+                                  f"compile_persona 死保险拦截空态写盘（pid={os.getpid()}），"
+                                  f"写回失败：{_w_err}（同类告警 10 分钟内只记一条）",
+                                  level="warn")
                 return _good
         if _disk_sub and not _incoming_named and not (p.get("traits") or {}):
             log_event("persona",
