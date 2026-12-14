@@ -1,5 +1,41 @@
 # 更新日志
 
+## v6.40.0（2026-12-14）
+
+### LS3-190 续步：备份/恢复拆出 cli.py（5697 → 4931 行）
+
+按施工图继续拆 `cli.py`。这次搬出**内聚最完整的一组**——备份/恢复（10 个函数）：
+`_default_backup_dir` / `_vault_keys` / `_vault_crypt` / `_vault_encrypt` /
+`_vault_decrypt` / `_open_backup_zip` / `_latest_valid_backup` / `_backup_drill` /
+`cmd_backup` / `cmd_restore`。
+
+**为什么先搬这一组**：它只用 vault 加解密 + zip + 文件系统，不碰记忆库读写路径，
+也不在 `_main` 的巨型分支链里（`_main` 独占 3538 行、91 个命令，那是最难的部分）。
+风险最低、收益明确。
+
+**接法**沿用项目惯例：`cli.py` 末尾 `from cli_backup import *`，`_main` 分发面完全不变。
+
+**四个坑（都踩了，都记下）**
+1. `star-import` **不导出下划线开头的名字**——`_default_backup_dir` 等 6 个函数
+   回灌后 `hasattr` 全是 False。必须在 `cli_backup.py` 写 `__all__` 显式列出。
+2. 模块级 `__getattr__`（PEP 562）**对内不生效**：它只响应外部访问，模块内直接引用
+   `_EXCLUDE_DIR_PARTS` 不会触发，实测反而在导入期炸 `NameError: _DEFERRED`。
+   正确做法是**各函数体内显式** `X = _cli("X")`。
+3. 插入局部绑定要按「函数签名右括号 + docstring 之后」定位，不能按 `def 名(` 之后
+   的第一个换行——多行签名会被劈开（实测 SyntaxError）。
+4. `danger-guard` 插件按**命令文本**匹配 `del`/`rm`，脚本名含这些字会被误判为高危删除而拒绝执行。
+
+**验证**
+- `brain.py --help` / `backup --help` / `restore --help` 全正常
+- 8 个函数回灌检查 ALL OK
+- `test_panel_build` 5/5、`test_knowledge_dedupe` ALL PASS、`test_lesson_autotag` ALL PASS
+- 真实库数据完好：127+160+200+659 = **1146 条**
+
+**遗留（如实说）**
+- 真实库 `backup` 的 `testzip` 完整性校验报坏。已核实**与本次拆分无关**——
+  HEAD 未拆版本里那段 `pwd` 处理代码完全相同，需单独排查。
+- `memory.py`（5192 行 / 163 个函数，但单函数最大仅 353 行）拆分收益低、风险高，暂缓。
+
 ## v6.39.2（2026-12-14）
 
 ### 知识库写入去重：教训三写不再堆出「原文版 + 教训·前缀版」
