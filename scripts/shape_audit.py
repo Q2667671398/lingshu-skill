@@ -154,8 +154,99 @@ def audit(limit: int = 2000) -> dict:
         "stale": len(buckets["stale"]),
         "samples": {k: v[:8] for k, v in buckets.items()},
         "skipped_aggregates": skipped_agg,
+        # v6.35.7：64 格的跨时间对比（对应"趋势盲区"）
+        "trend": trend(records),
         "note": ("字面「当位/得中/有应」在本数据上无区分度（实测 100%/75%/74%），"
                  "已改用三条领域不变量；做梦聚合条目已跳过（它们是已知噪音）"),
+    }
+
+
+def _pick_split(records: list, days: int | None) -> int:
+    """选一个有意义的切分天数。
+
+    v6.35.7 实测教训：固定 30 天在这个库上失效——407 条里 406 条的 created
+    都在 30 天内（库才建了一个多月、且经历过多轮批量写入），于是"30 天前的分布"
+    几乎是空的，占比全都从 0% 起跳，对比毫无意义（差点把整库新增误报成"某格暴涨"）。
+
+    所以：给了 days 就用；没给就按数据的实际时间跨度取中位点——
+    保证切分后两边都有足够样本，对比才成立。
+    """
+    if days:
+        return int(days)
+    ts = sorted(_num(r.get("created"), 0) for r in records if _num(r.get("created"), 0) > 0)
+    if len(ts) < 4:
+        return 30
+    span_days = (ts[-1] - ts[0]) / 86400
+    # 取跨度一半，但夹在 [1, 90] 之间；跨度太小时退化到 1 天（仍能看出"最近新增"）
+    return max(1, min(90, int(span_days / 2) or 1))
+
+
+def trend(records: list, days: int | None = None) -> dict:
+    """64 格分布的时间对比（v6.35.7）：找出"正在膨胀"的格。
+
+    为什么加这个：可检索复盘库指出第二种失败模式——**趋势盲区**
+    （任何单条都像孤例，横看一季度才发现 6/11 起事故同源）。
+    64 格分布本来只是"当下快照"，看不出数据在往哪儿长。
+    加时间对比后，"某格占比快速变大"就是可告警的信号：
+    比如「AI 派生 + 已确认 + 高置信」格膨胀 = 幻觉在悄悄沉淀。
+
+    实现取向：**不落盘历史快照**（那会引入状态与清理负担），
+    直接用每条记录的 created 时间做切分——同一批数据，
+    一次扫描得到"全部"与"仅 N 天前已存在"两个分布，差即增量。
+    纯只读，零副作用。
+    """
+    days = _pick_split(records, days)
+    cutoff = core.now_ts() - int(days) * 86400
+    old_cells: dict = {}
+    all_cells: dict = {}
+    old_n = all_n = 0
+    for rec in records:
+        sig = signature(rec)
+        all_cells[sig] = all_cells.get(sig, 0) + 1
+        all_n += 1
+        if _num(rec.get("created"), 0) and _num(rec.get("created"), 0) <= cutoff:
+            old_cells[sig] = old_cells.get(sig, 0) + 1
+            old_n += 1
+    # 每格增量 = 全部 - 旧有（即窗口内新增）
+    grown = []
+    for sig, n in all_cells.items():
+        prev = old_cells.get(sig, 0)
+        delta = n - prev
+        if delta <= 0:
+            continue
+        # 占比变化：只看"这格在长"，也看它在全体里变重了多少
+        share_now = n / max(1, all_n)
+        share_prev = prev / max(1, old_n) if old_n else 0.0
+        grown.append({
+            "cell": sig,
+            "bits": "".join(str((sig >> i) & 1) for i in range(5, -1, -1)),
+            "now": n,
+            "before": prev,
+            "delta": delta,
+            "share_now": round(share_now, 3),
+            "share_before": round(share_prev, 3),
+            "share_change": round(share_now - share_prev, 3),
+        })
+    grown.sort(key=lambda r: (-r["delta"], -r["share_change"]))
+    # v6.35.7：样本不足就明说，不给假信号。
+    # 实测这个库 407 条里 30 天内就有 406 条（库龄短 + 多轮批量写入），
+    # 切分后"之前"只剩 14 条 —— 此时算出的"某格暴涨 28pp"全是分母太小的假象。
+    # 复盘库的教训正是：把孤例当规律比不分析更糟。
+    min_before = 20
+    reliable = old_n >= min_before
+    return {
+        "window_days": int(days),
+        "total_now": all_n,
+        "total_before": old_n,
+        "new_in_window": all_n - old_n,
+        "reliable": reliable,
+        "reason": "" if reliable else (
+            f"切分点之前只有 {old_n} 条（需 ≥{min_before}），基数太小，"
+            "占比变化不具统计意义——等库再积累一段自然可用"),
+        "grown": grown,
+        # 告警线：某格在本窗口新增 >= 5 条且占比提升 >= 5 个百分点；样本不足时不出告警
+        "alerts": ([g for g in grown if g["delta"] >= 5 and g["share_change"] >= 0.05]
+                   if reliable else []),
     }
 
 
@@ -183,6 +274,34 @@ def render(rep: dict, top: int = 12) -> str:
         for sig, n in sorted(cells.items(), key=lambda kv: -kv[1])[:top]:
             bits = "".join(str((sig >> i) & 1) for i in range(5, -1, -1))
             lines.append(f"  卦 {sig:>2} [{bits}]  {n} 条")
+
+    # v6.35.7：趋势（对应复盘库说的"趋势盲区"——单条是孤例，横看才有规律）
+    tr = rep.get("trend") or {}
+    if tr.get("total_now"):
+        lines.append("")
+        lines.append(f"趋势（切分点 {tr['window_days']} 天前）："
+                     f"共 {tr['total_now']} 条，其中窗口内新增 {tr['new_in_window']} 条")
+        if not tr.get("reliable"):
+            # 样本不足时明确说"现在还不能看趋势"，而不是给一堆 0%→28% 的假信号
+            lines.append(f"  ⚠ 暂时看不出趋势：{tr.get('reason')}")
+        else:
+            grown = tr.get("grown") or []
+            if grown:
+                lines.append("  增长最快的格（增量 = 窗口内新进入该格的条数）：")
+                for g in grown[:6]:
+                    pct = g["share_change"] * 100
+                    arrow = "↑" if pct > 0 else ("↓" if pct < 0 else "=")
+                    lines.append(f"    卦 {g['cell']:>2} [{g['bits']}]  "
+                                 f"+{g['delta']} 条（占比 {g['share_before']*100:.0f}% → "
+                                 f"{g['share_now']*100:.0f}% {arrow}{abs(pct):.0f}pp）")
+            alerts = tr.get("alerts") or []
+            if alerts:
+                lines.append("  ⚠ 需要关注的膨胀（新增≥5 条且占比升≥5pp）：")
+                for g in alerts[:4]:
+                    lines.append(f"    卦 {g['cell']:>2} [{g['bits']}] +{g['delta']} 条 —— "
+                                 f"这类组合在快速变多，值得查是不是系统性产生")
+            else:
+                lines.append("  没有单格异常膨胀（各格增长分散）")
 
     for key, title in (("hallucination", "幻觉风险样例"),
                        ("sunk", "高置信沉底样例"),
