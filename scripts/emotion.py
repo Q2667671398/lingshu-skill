@@ -1193,21 +1193,53 @@ def emotion_arc(days: int = 7) -> dict:
 # module（近 3 天 4 条，2026-12-14 09:20 仍在出现）。绑定失败 → 名字未定义 → 调用处 NameError。
 #
 # 惰性代理：模块导入时不碰 persona，等真正调用时再取——那时两个模块都已就绪。
-def _persona_lazy(name: str):
-    """调用期从 **persona 模块本身**取名字（不要碰 brain 合并命名空间）。
+_EMO_ORIG: dict = {}
+# 只有这三个真正定义在 persona.py，才需要代理（default_onboarding 是本文件的，不在此列）
+_WRAPPED = ("load_persona", "save_persona", "mind_state")
 
-    v6.35.5b：绝不能再从 brain 取——brain 用 globals().update 把本模块的包装函数
-    也合并进去了，取回来还是自己 → 自己调自己 → RecursionError（实测踩过）。
-    只认 sys.modules["persona"] 里的真实实现，它是唯一权威来源。
+
+def _capture_originals() -> None:
+    """把 persona 里已有的**真实实现**登记下来（导入期调用）。
+
+    为什么要登记：brain 用 globals().update 把本模块的包装函数也会写进 persona，
+    所以"从 persona 取"取到的可能就是包装函数自己 → 无限递归
+    （实测 default_onboarding 递归 1000 层，调用栈：
+    persona.default_persona → 本模块 default_onboarding → 本模块 default_onboarding…）。
+    只有把**包装之前**的原件存住，包装才能安全地调到真实现。
     """
     import sys
-    # 优先已加载的 persona 模块
     m = sys.modules.get("persona")
     if m is None:
-        import persona as m  # 触发加载
+        return
+    for n in _WRAPPED:
+        fn = getattr(m, n, None)
+        # 只认真正的 persona 实现，跳过本模块的包装函数
+        if fn is not None and getattr(fn, "__module__", "") == "persona":
+            _EMO_ORIG.setdefault(n, fn)
+
+
+def _persona_lazy(name: str):
+    """调用期取 persona 的真实实现；**绝不返回本模块的包装函数**。
+
+    v6.35.5c：上一版只看 sys.modules["persona"] 有没有这个名字，
+    但 brain 合并命名空间会把包装函数写回 persona，于是取回自己 → 递归。
+    现在优先用导入期登记的原件；现取时也排除 __module__ == "emotion" 的。
+    """
+    import sys
+    fn = _EMO_ORIG.get(name)
+    if fn is not None:
+        return fn
+    m = sys.modules.get("persona")
+    if m is None:
+        import persona as m
     fn = getattr(m, name, None)
     if fn is None:
         raise AttributeError(f"persona 模块没有 {name}")
+    if getattr(fn, "__module__", "") == "emotion":
+        # 取到的是自己的包装：说明原件没登记上，宁可报错也不递归
+        raise AttributeError(
+            f"persona.{name} 指向本模块包装函数（原件未登记），拒绝自我递归")
+    _EMO_ORIG[name] = fn
     return fn
 
 
@@ -1223,8 +1255,11 @@ def mind_state(*a, **kw):
     return _persona_lazy("mind_state")(*a, **kw)
 
 
-def default_onboarding(*a, **kw):
-    return _persona_lazy("default_onboarding")(*a, **kw)
+# v6.35.5c：**不要**给 default_onboarding 加包装。
+# 它本来就定义在本文件第 25 行（emotion 自己的原件），包装会把它覆盖成
+# "调自己" → 无限递归（实测 RecursionError 1000 层，栈：
+# persona.default_persona → emotion.default_onboarding → emotion.default_onboarding…）。
+# 只有 load/save_persona / mind_state 这三个真正来自 persona，才需要代理。
 
 
 def emotion_cfg() -> dict:
@@ -2158,3 +2193,12 @@ def emotion_protect(name: str) -> str:
         if key in grp or grp.startswith(key):
             return val
     return ""
+
+
+# v6.35.5c：导入期**不做**任何 import persona 的动作（那正是循环导入的起因）。
+# 只登记"如果 persona 此刻已就绪"的原件；没就绪就算了——
+# 真正兜底在 _persona_lazy 的现取分支（它也会排除本模块包装函数）。
+try:
+    _capture_originals()
+except Exception:
+    pass
