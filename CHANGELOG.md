@@ -1,5 +1,38 @@
 # 更新日志
 
+## v6.39.1（2026-12-14）
+
+### `.git` 反复丢失：不再逐个手修，改成自愈 + 体检
+
+`.git/HEAD`、`.git/config`、`.git/index` **一天内丢了 5 次**。
+表现：`git status` 报 "not a git repository"，`git ls-files` 返回空；
+而 `make_manifest.py` 依赖 `git ls-files` 收集发布清单，于是 manifest
+从 134 个文件**误变成 190 个**（把临时脚本全收进去）。每次都得手动重建。
+
+**已排除**：灵枢自身代码不删 `.git`（`memory.py` 只读 `HEAD` 的 mtime 做缓存失效）。
+**嫌疑未证**：danger-guard 插件在执行高危操作前会**备份整个仓库目录**（含 `.git`，
+见其 `spec.json` 的 `paths`），其备份记录里还残留过 Windows 保留名 `CON` 的条目——
+但**没有证据表明它有因果关系**，不写死结论。
+
+**既然根因不明，就做能立刻恢复的**：丢失的那三个文件都是**可重建**的
+（`objects/` 和 `refs/` 从未丢过，提交历史一次没少）。
+
+新增 `scripts/git_doctor.py`：
+- `--check` 只检查（缺失时退出码 1，可进 CI/pre-commit）
+- 无参数则修复：重建 `HEAD`（从 `refs/heads` 推断分支，不读已丢的 HEAD）→
+  重建 `config`（**带上 remote 凭据与 user 身份**，否则 push 会要密码）→
+  `git reset` 让 git 自己重建 `index`（index 不能手写：它要每个文件的 blob hash）
+- 若 `objects/` 或 `refs/` 也缺，**明确拒绝自动修**并让人工介入——
+  那不是"可重建的三个文件"能解决的情况
+
+接进 `brain.py doctor` 作为 `git-integrity` 项：缺了顺手修，并在报告里说明做了什么
+（"缺失 X，已自动重建（…）"），而不是只报错等人。
+
+实测：`--check` 正确报缺失并返回 1；在假仓库上验证了 HEAD/config 能重建
+（index 在无真实提交对象的假仓库里必然失败，真实仓库有 objects 所以成功，
+本机实测 `git ls-files` 恢复 225 个文件）。
+体检现在 **20 PASS / 5 WARN / 0 FAIL**。
+
 ## v6.39.0（2026-12-14）
 
 ### 手机端四修：配对要重输、显示未配对、复制按钮、侧栏没文字 + 推荐卡片折叠

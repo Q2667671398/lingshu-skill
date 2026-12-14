@@ -616,6 +616,29 @@ def _cmd_doctor(args) -> int:
     except Exception as e:
         checks.append(("app-pin", "WARN", f"自检失败：{e}"))
 
+    # 11c. v6.39.1：.git 三件套（HEAD/config/index）是否齐全。
+    # 为什么值得单独一项：2026-12-14 一天内丢了 5 次，表现是 git status 报
+    # "not a git repository"、git ls-files 返回空 → make_manifest 的发布清单
+    # 从 134 个文件误变成 190 个（把临时文件全收进去）。根因未查明，
+    # 但丢失的三个文件都是可重建的（objects/refs 从未丢），所以给一条能自愈的路。
+    try:
+        import git_doctor
+        _gone = git_doctor.missing()
+        if not _gone:
+            checks.append(("git-integrity", "PASS", "HEAD/config/index 齐全"))
+        else:
+            # 顺手修：缺了就重建，别只报错等人
+            _fixed, _acted = git_doctor.repair()
+            _left = git_doctor.missing()
+            if _left:
+                checks.append(("git-integrity", "WARN",
+                               f"缺失 {'/'.join(_gone)}，自动修复后仍缺 {'/'.join(_left)}"))
+            else:
+                checks.append(("git-integrity", "WARN",
+                               f"缺失 {'/'.join(_gone)}，已自动重建（{'；'.join(_acted)[:90]}）"))
+    except Exception as e:
+        checks.append(("git-integrity", "WARN", f"自检失败：{e}"))
+
     # 12. v3.56：被吞异常的可数账（failures.jsonl，近七天按类聚合）
     try:
         checks.append(_doctor_failures())
