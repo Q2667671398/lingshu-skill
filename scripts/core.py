@@ -1033,51 +1033,77 @@ def audit_log(actor: str, action: str, target: str, detail: str = "") -> None:
             pass
 
 
+def _rotated_logs() -> list:
+    """列出轮转出来的旧日志（lingshu.log.1 / .2 / …）。
+
+    v6.35.8：read_logs 会连带读这些文件，但 clear_logs 原来**只清主文件**——
+    于是用户点「清空日志」后，轮转文件里的旧条目又被读回来，看着像"清不掉"。
+    实测：主文件 0 条，而 lingshu.log.1 里还躺着 6728 条（含那条 warn 300 次聚合）。
+    """
+    out = []
+    try:
+        for p in sorted(LOG_FILE.parent.glob(LOG_FILE.name + ".*")):
+            # 只认 .1/.2/… 这种纯数字后缀，避免误伤别的备份
+            if p.suffix.lstrip(".").isdigit() and p.is_file():
+                out.append(p)
+    except OSError:
+        pass
+    return out
+
+
 def clear_logs(ts=None, kind: str | None = None, msg: str | None = None) -> int:
     """清理运行日志：不给条件就全清；给 ts/kind/msg 就只删匹配的那条。
 
     返回删掉的条数。只读模式下不删（返回 0）。日志清理本身绝不当崩溃源。
+
+    v6.35.8：**轮转文件也一起清**（见 _rotated_logs 的注释）。
     """
-    if READONLY or not LOG_FILE.exists():
+    if READONLY:
         return 0
-    try:
-        lines = [x for x in LOG_FILE.read_text(encoding="utf-8-sig").splitlines() if x.strip()]
-    except OSError:
-        return 0
-    if ts is None and kind is None and msg is None:
-        n = len(lines)
-        try:
-            LOG_FILE.write_text("", encoding="utf-8")
-        except OSError:
-            return 0
-        return n
-    keep, removed = [], 0
-    for ln in lines:
-        try:
-            r = json.loads(ln)
-        except Exception:
-            keep.append(ln)   # 解析不了的畸形行：全清以外的操作不动它，别误删
+    total = 0
+    # 主文件 + 所有轮转文件，逐个按同一规则处理
+    for path in [LOG_FILE] + _rotated_logs():
+        if not path.exists():
             continue
-        hit = True
-        if ts is not None:
-            try:
-                hit = hit and int(r.get("ts") or 0) == int(ts)
-            except (TypeError, ValueError):
-                hit = False
-        if kind is not None:
-            hit = hit and str(r.get("kind") or "") == str(kind)
-        if msg is not None:
-            hit = hit and str(r.get("msg") or "") == str(msg)
-        if hit:
-            removed += 1
-        else:
-            keep.append(ln)
-    if removed:
         try:
-            LOG_FILE.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+            lines = [x for x in path.read_text(encoding="utf-8-sig").splitlines() if x.strip()]
         except OSError:
-            return 0
-    return removed
+            continue
+        if ts is None and kind is None and msg is None:
+            total += len(lines)
+            try:
+                path.write_text("", encoding="utf-8")
+            except OSError:
+                pass
+            continue
+        keep, removed = [], 0
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except Exception:
+                keep.append(ln)   # 解析不了的畸形行：全清以外的操作不动它，别误删
+                continue
+            hit = True
+            if ts is not None:
+                try:
+                    hit = hit and int(r.get("ts") or 0) == int(ts)
+                except (TypeError, ValueError):
+                    hit = False
+            if kind is not None:
+                hit = hit and str(r.get("kind") or "") == str(kind)
+            if msg is not None:
+                hit = hit and str(r.get("msg") or "") == str(msg)
+            if hit:
+                removed += 1
+            else:
+                keep.append(ln)
+        if removed:
+            try:
+                path.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+                total += removed
+            except OSError:
+                pass
+    return total
 
 
 def read_logs(limit: int = 200, level: str | None = None, kind: str | None = None) -> list:
