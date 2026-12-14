@@ -1,5 +1,41 @@
 # 更新日志
 
+## v6.35.6（2026-12-14）
+
+### 人格早就建好了，面板却一直催「初识还没完成」（真 bug，前端读错接口）
+
+用户截图：页头显示「初识还没完成 / 还没问过用户：希望你叫什么名字？」，
+但同一屏下面明明写着名字「砚」、性格、情绪、关系阶段——**自相矛盾**。
+
+**根因**：同一个「是否完成初识」的判定，两个渲染函数读的是**不同接口**：
+
+| 位置 | 数据源 | 结果 |
+|---|---|---|
+| `renderOnboarding()` | `S.ws.onboarding`（来自 `/api/workspace`） | `completed=true` ✅ |
+| 概览横幅（`core.js:364`） | `ov.onboarding`（来自 `/api/overview`） | **该字段根本不存在** ❌ |
+
+`/api/overview`（尤其 `light=1` 的轻量轮询）从来没带 `onboarding`，
+于是 `ob.completed` 永远是 `undefined` → 横幅一直显示「还没问过用户」。
+
+实测证据：
+```
+/api/overview?light=1   -> onboarding 字段不存在
+/api/workspace          -> completed=True, stage=done, name=砚
+```
+
+**修复**：`overview(light=True)` 补上 `onboarding`（读 `persona.json` 里那个短结构，
+开销可忽略）。full 分支本来就有，这次补齐 light 分支——而面板 30s 轮询走的正是 light。
+
+重启后线上验证：`completed=True, stage='done'`，横幅不再出现。
+
+**顺带排查掉的**（都不是当前问题，记录以免以后重复查）：
+- 日志里 2 条 `ModuleNotFoundError: No module named 'panel_settings'`（12-13）——
+  是当时部署副本被 pnpm 还原成 6.33.2 期间产生的，现在工作区与副本都有该文件，
+  三个接口实测均 200。
+- `AttributeError: function 'GetProcessMemoryInfo' not found`（12-11）——
+  ctypes 在特定位数环境找不到该 API，属历史遗留，已不再出现。
+- 面板「运行错误 5 条」显示的是**历史 error 计数**，不是当前仍在报。
+
 ## v6.35.5（2026-12-14）
 
 ### 教训自动联想 + 六爻趋势：两处「单看是孤例，横看才有规律」
