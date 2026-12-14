@@ -75,7 +75,14 @@ def list_lessons(include_retired: bool = False) -> list:
 
 def add_lesson(text: str, evidence=None, confidence: float = 0.5,
                status: str = "active") -> dict:
-    """新增一条教训。做梦提炼的默认 status="pending"（待审核闸），人工 add 的直接 active。"""
+    """新增一条教训。做梦提炼的默认 status="pending"（待审核闸），人工 add 的直接 active。
+
+    v6.35.6：自动抽症状/类别/标签（见 lesson_extract）。
+    为什么存"症状"而不是主题词：下次出问题时手里拿的是报错文本，
+    只有症状签名能直接对上号。依据是 2026-12-14 调研——
+    Mem0 存结构化实体而非抽象标签；可检索复盘库强调
+    "每份复盘必须带一致的、可搜索的元数据"，否则事故时没人有空翻四十份文档。
+    """
     ensure_home()
     text = (text or "").strip()
     if not text:
@@ -85,6 +92,12 @@ def add_lesson(text: str, evidence=None, confidence: float = 0.5,
     conf = _num(confidence, 0.5)
     conf = max(0.0, min(1.0, conf))
     ts = now_ts()
+    # v6.35.6：自动字段。抽取失败不影响写库（老条目没有这些字段也能工作）
+    try:
+        import lesson_extract
+        auto = lesson_extract.enrich(text)
+    except Exception:
+        auto = {"symptoms": [], "category": "", "tags": []}
     lesson = {
         "id": _lesson_id(ts),
         "text": text,
@@ -93,6 +106,10 @@ def add_lesson(text: str, evidence=None, confidence: float = 0.5,
         "confidence": round(conf, 3),
         "times_validated": 0,
         "evidence": [str(e) for e in (evidence or []) if e],
+        # v6.35.6：自动抽取的结构化字段（可检索、可聚合）
+        "symptoms": auto["symptoms"],
+        "category": auto["category"],
+        "tags": auto["tags"],
         "created": ts,
         "updated": ts,
     }

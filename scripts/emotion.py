@@ -1186,24 +1186,45 @@ def emotion_arc(days: int = 7) -> dict:
 # 这里补一个安全的本地绑定：优先用已有合并名，缺失则直接取 persona 模块的实现。
 # LS-028（v5.71）：补齐 emotion.py 独立导入依赖——mind_state / default_onboarding
 # 同样定义在 persona.py（rational() 等运行路径会用到），一并纳入回退绑定。
-try:
-    load_persona, mind_state  # noqa: B018  已由 brain 合并命名空间提供
-except NameError:  # pragma: no cover - 仅在单独 import 时触发
-    try:
-        from persona import (load_persona, save_persona, mind_state,
-                             default_onboarding)  # type: ignore
-    except Exception as _e:
-        log_event("emotion", f"静默异常: {_e}", level="warn")  # LS3-OBS
-        pass
-else:
-    try:
-        mind_state  # noqa: B018
-    except NameError:
-        try:
-            from persona import mind_state  # type: ignore
-        except Exception as _e:
-            log_event("emotion", f"静默异常: {_e}", level="warn")  # LS3-OBS
-            pass
+# v6.35.5（CIRCULAR-FIX）：改成**调用期**取，修掉循环导入。
+# 原写法在导入期 `from persona import load_persona`，但 persona 会反向 import emotion
+# （persona.daily_drift 调 _emo.feel），emotion 先导入时 persona 只初始化了一半，
+# 于是抛 ImportError: cannot import name 'load_persona' from partially initialized
+# module（近 3 天 4 条，2026-12-14 09:20 仍在出现）。绑定失败 → 名字未定义 → 调用处 NameError。
+#
+# 惰性代理：模块导入时不碰 persona，等真正调用时再取——那时两个模块都已就绪。
+def _persona_lazy(name: str):
+    """调用期从 **persona 模块本身**取名字（不要碰 brain 合并命名空间）。
+
+    v6.35.5b：绝不能再从 brain 取——brain 用 globals().update 把本模块的包装函数
+    也合并进去了，取回来还是自己 → 自己调自己 → RecursionError（实测踩过）。
+    只认 sys.modules["persona"] 里的真实实现，它是唯一权威来源。
+    """
+    import sys
+    # 优先已加载的 persona 模块
+    m = sys.modules.get("persona")
+    if m is None:
+        import persona as m  # 触发加载
+    fn = getattr(m, name, None)
+    if fn is None:
+        raise AttributeError(f"persona 模块没有 {name}")
+    return fn
+
+
+def load_persona():  # noqa: F811 - 覆盖可能的空绑定
+    return _persona_lazy("load_persona")()
+
+
+def save_persona(*a, **kw):
+    return _persona_lazy("save_persona")(*a, **kw)
+
+
+def mind_state(*a, **kw):
+    return _persona_lazy("mind_state")(*a, **kw)
+
+
+def default_onboarding(*a, **kw):
+    return _persona_lazy("default_onboarding")(*a, **kw)
 
 
 def emotion_cfg() -> dict:

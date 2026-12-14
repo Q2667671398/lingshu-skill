@@ -4568,6 +4568,24 @@ def prior_work(task: str, k: int = 6) -> dict:
     def _pass_text(text: str) -> bool:
         return bool(text) and not _is_weak_text(text)
 
+    def _lesson_text(les: dict) -> str:
+        """教训的匹配文本：正文 + 自动抽取的 symptoms/tags/category（v6.35.6）。
+
+        为什么要把自动字段拼进来：下次出问题时我手里拿的是**报错文本**
+        （ERR_CONNECTION_TIMED_OUT、NameError…），而教训正文里可能是中文描述，
+        两者字面不通。只有把症状签名纳入匹配，教训才真的"能被报错检索到"。
+        依据：Mem0 存结构化实体而非抽象标签；可检索复盘库强调每条带一致可搜索元数据。
+        """
+        parts = [str(les.get("text") or "")]
+        for key in ("symptoms", "tags"):
+            v = les.get(key)
+            if isinstance(v, (list, tuple)):
+                parts.extend(str(x) for x in v if x)
+        cat = les.get("category")
+        if cat:
+            parts.append(str(cat))
+        return " ".join(parts)
+
     # 1) 知识：已确认的结论优先复用（pending 的标出来，提醒"还没定论"）
     try:
         import growth as _growth
@@ -4610,7 +4628,7 @@ def prior_work(task: str, k: int = 6) -> dict:
                 break
             if not les.get("_hit") or _agg_like(les):
                 continue
-            if not _relevant(str(les.get("text") or "")):
+            if not _relevant(_lesson_text(les)):
                 continue
             out["lessons"].append({
                 "id": les.get("id", ""),
