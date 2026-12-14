@@ -4382,32 +4382,37 @@ async function renderRecommended() {
   box.innerHTML = rows.map(t => {
     const tags = (t.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join("");
     const tpl = t.configTemplate ? JSON.stringify(t.configTemplate, null, 2) : "";
-    return `<div class="card" style="margin-bottom:14px" data-reco="${esc(t.id)}">
-      <div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:14px">
-        <div style="flex:1;min-width:280px">
-          <h2 style="margin-bottom:4px">${esc(t.title || t.name)}</h2>
-          <div class="sub" style="line-height:1.75">${esc(t.summary || "")}</div>
-          ${t.why ? `<div class="sub" style="margin-top:6px;line-height:1.7;opacity:.8">${esc(t.why)}</div>` : ""}
-          <div class="chips" style="margin-top:10px">${tags}${t.license ? `<span class="chip">${esc(t.license)}</span>` : ""}</div>
-        </div>
-        <div class="row" style="gap:8px;flex-wrap:wrap;margin-left:auto">
+    // v6.39.0：整张卡改成**折叠式**（原生 <details>，默认收起）。
+    // 为什么：Argus 那种标题+摘要+why+标签+步骤，一屏只能放半个，用户要滚很久
+    // 才看到下一个推荐。收起后每个推荐只占一行标题，点开才展开详情。
+    // 用 <details>/<summary> 而不是自己写 JS：键盘可访问、无需维护展开状态。
+    return `<details class="card reco-card" style="margin-bottom:10px" data-reco="${esc(t.id)}">
+      <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="reco-arrow" aria-hidden="true">▸</span>
+        <span style="font-weight:600;font-size:13.5px">${esc(t.title || t.name)}</span>
+        <span class="chips" style="margin-left:auto">${tags}${t.license ? `<span class="chip">${esc(t.license)}</span>` : ""}</span>
+      </summary>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <div class="sub" style="line-height:1.75">${esc(t.summary || "")}</div>
+        ${t.why ? `<div class="sub" style="margin-top:6px;line-height:1.7;opacity:.8">${esc(t.why)}</div>` : ""}
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px">
           <a class="btn" href="${esc(t.url || "#")}" target="_blank" rel="noopener noreferrer"
              data-reco-link="${esc(t.id)}"
              style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">前往 GitHub 下载</a>
           ${t.docs ? `<a class="ghost" href="${esc(t.docs)}" target="_blank" rel="noopener noreferrer"
              style="text-decoration:none;display:inline-flex;align-items:center">官方文档</a>` : ""}
         </div>
+        ${stepsHtml(t)}
+        ${pathHtml(t)}
+        ${tpl ? `<details style="margin-top:10px">
+          <summary class="sub" style="cursor:pointer">MCP 配置骨架（把路径换成你自己的）</summary>
+          <div class="pre small" style="margin-top:6px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap">${esc(tpl)}</div>
+        </details>` : ""}
+        ${toolsHtml(t)}
+        ${t.privacy ? `<div class="sub" style="margin-top:10px;font-size:11.5px;opacity:.75;line-height:1.75">🔒 ${esc(t.privacy)}</div>` : ""}
+        ${troubleHtml(t)}
       </div>
-      ${stepsHtml(t)}
-      ${pathHtml(t)}
-      ${tpl ? `<details style="margin-top:10px" open>
-        <summary class="sub" style="cursor:pointer">MCP 配置骨架（把路径换成你自己的）</summary>
-        <div class="pre small" style="margin-top:6px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap">${esc(tpl)}</div>
-      </details>` : ""}
-      ${toolsHtml(t)}
-      ${t.privacy ? `<div class="sub" style="margin-top:10px;font-size:11.5px;opacity:.75;line-height:1.75">🔒 ${esc(t.privacy)}</div>` : ""}
-      ${troubleHtml(t)}
-    </div>`;
+    </details>`;
   }).join("");
 }
 
@@ -4509,7 +4514,26 @@ function showPairGate(msg){
 const LS_DEVICE_TOKEN = "lingshu.device.token";
 const LS_DEVICE_NAME  = "lingshu.device.name";
 
-function deviceToken(){ try { return localStorage.getItem(LS_DEVICE_TOKEN) || ""; } catch (_) { return ""; } }
+function deviceToken(){
+  // v6.39.0：localStorage 优先，**读不到再读 Cookie**。
+  // 为什么必须两者都看：手机浏览器（微信内置/无痕模式）常不持久化 localStorage，
+  // 于是"配对成功后一刷新又要输码""设置页一直显示这台设备没有配对"。
+  // Cookie 由浏览器自动保存与携带，稳得多；服务端配对时两个都会写。
+  try {
+    const ls = localStorage.getItem(LS_DEVICE_TOKEN) || "";
+    if (ls) return ls;
+  } catch (_) {}
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)lingshu_device=([^;]+)/);
+    if (m && m[1]) {
+      const v = decodeURIComponent(m[1]);
+      // 顺手补回 localStorage，减少后续重复解析
+      try { localStorage.setItem(LS_DEVICE_TOKEN, v); } catch (_) {}
+      return v;
+    }
+  } catch (_) {}
+  return "";
+}
 
 // 手机扫码进来时 URL 带 ?pair=<ticket>：用它换长期令牌，然后**清掉地址栏**
 // （票据留在历史/地址栏里，截图或分享都会泄露；换完立刻抹掉）。
@@ -4631,10 +4655,37 @@ function bindPinButtons(){
   if (copyBtn && !copyBtn._bound) {
     copyBtn._bound = true;
     copyBtn.addEventListener("click", async () => {
-      const t = ($("lan-url") && $("lan-url").textContent) || "";
+      const el = $("lan-url");
+      const t = (el && el.textContent) || "";
       if (!t) return;
-      try { await navigator.clipboard.writeText(t); toast("地址已复制"); }
-      catch (_) { toast("复制失败，请长按选择", true); }
+      // v6.39.0：局域网 http 访问时 navigator.clipboard **不可用**
+      // （只在 https 或 localhost 这类"安全上下文"里才有）。
+      // 手机连的就是 http://192.168.x.x，所以原来那个按钮按了只会弹一句"复制失败"，
+      // 用户体感就是"点了没反应/显示选择 IP"。
+      // 现在三级降级：clipboard API → execCommand 兜底 → 自动选中文本让用户 Ctrl+C。
+      let ok = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(t);
+          ok = true;
+        }
+      } catch (_) {}
+      if (!ok && el) {
+        try {
+          const rng = document.createRange();
+          rng.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(rng);
+          ok = document.execCommand && document.execCommand("copy");
+        } catch (_) {}
+      }
+      if (ok) {
+        toast("地址已复制");
+      } else {
+        // 最后兜底：文本已经选中，告诉用户怎么复制
+        toast("已选中地址，长按或 Ctrl+C 复制", false);
+      }
     });
   }
 

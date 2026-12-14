@@ -284,6 +284,11 @@
     .brand{white-space:nowrap}
     nav{flex-direction:row;overflow-x:auto}
     nav .nav-group{flex-direction:row;margin-top:0;gap:2px}
+    /* v6.39.0：窄屏隐藏导航文字是"横排图标条"时代的设计（≤720px 时 aside 变横排）。
+       但 v6.33.2 之后 ≤980px 已经改成**抽屉**（aside 变 position:fixed 侧滑），
+       抽屉里当然要显示文字——两套规则叠在一起就把文字全吃了，
+       用户看到的就是"手机面板左侧只有图标没有文字"。
+       现在只在**非抽屉**（未打开导航）且窄屏时隐藏；抽屉打开时一律显示。 */
     nav .nav-label{display:none}
     nav button span:last-child{display:none}
     .sidefoot{display:none}
@@ -436,11 +441,23 @@
       flex-direction:column;align-items:stretch;overflow-y:auto;
       padding:56px 12px 16px;gap:10px;border-right:1px solid var(--line);border-bottom:none;
       background:var(--surface);transform:translateX(-100%);transition:transform .22s ease}
-    body.nav-open aside{transform:translateX(0)}
+  
+  /* v6.39.0：推荐卡片折叠箭头（默认收起，点开旋 90°） */
+  .reco-card > summary::-webkit-details-marker{display:none}
+  .reco-card > summary{outline-offset:4px}
+  .reco-arrow{display:inline-block;transition:transform .18s ease;color:var(--faint);font-size:11px}
+  .reco-card[open] .reco-arrow{transform:rotate(90deg)}
+  body.nav-open aside{transform:translateX(0)}
     body.nav-open .nav-backdrop{display:block}
     nav{flex-direction:column;overflow:visible;gap:2px}
     nav button{width:100%;justify-content:flex-start}
     main{padding-top:48px}
+    /* v6.39.0：抽屉里必须显示文字。≤720px 那条老规则把 nav 文字 display:none 了，
+       但那时 aside 是"横排图标条"；现在 ≤980px 已是抽屉（竖排、230px 宽），
+       没有文字用户根本不知道点的是哪个页签（实测"手机面板左侧都是图标没有文字"）。
+       !important 是为了压过后面 @media(max-width:720px) 里同优先级的老规则。 */
+    aside nav button span:last-child,
+    aside nav .nav-label{display:revert !important}
   }
   @media(prefers-reduced-motion: reduce){ aside{transition:none} }
 
