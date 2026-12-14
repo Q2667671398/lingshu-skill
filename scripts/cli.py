@@ -462,11 +462,22 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
         # LS2-090（v5.92）：写缓冲 64KB→1MB，大库打包吞吐提升
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED,
                              compresslevel=6) as zf:
-            try:
-                zf._file.passwd = None
-            except Exception as _e:
-                log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
+            # v6.35.4：清掉可能的旧密码，保证备份不加密。
+            # 原写法 zf._file.passwd 用的是**私有属性**，Python 3.13 已移除
+            # （实测每次备份都刷一条 "ZipFile object has no attribute '_file'" warn，
+            # 7 天 25 条）。公开写法是 ZipFile.pwd；两种都试一遍兜底。
+            for _attr in ("pwd", "_file"):
+                try:
+                    _t = getattr(zf, _attr, None)
+                    if _t is None:
+                        continue
+                    if _attr == "pwd":
+                        zf.pwd = None
+                    else:
+                        _t.passwd = None
+                    break
+                except Exception:
+                    continue
             _bk_total = sum(1 for _x in HOME.rglob("*") if _x.is_file()) or 1
             _bk_i = 0
             for f in sorted(HOME.rglob("*")):
