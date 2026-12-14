@@ -1,5 +1,5 @@
 {
-  "version": "6.35.5",
+  "version": "6.35.6",
   "files": {
     "CHANGELOG.md": {
       "sha256": "e11136b036310a3b5305133c7c1fa48aaa255a49151ec4c0623cf079cde23393",
@@ -304,6 +304,10 @@
     "scripts/insights.py": {
       "sha256": "efbdd00288803822a7c5161cf1098ee9dbe4ef9da1f90c17ea8bd421bf7be5af",
       "size": 4909
+    },
+    "scripts/lesson_extract.py": {
+      "sha256": "08098d6e6e4e3876b799387ab497567092cf52eda18ce5b361e22284cdf622d6",
+      "size": 7166
     },
     "scripts/make_dsh_tgz.py": {
       "sha256": "f65a87b8a4a4cee5b589adb4b2d75797b10fb4c9392ecc196b698efa78d509ed",

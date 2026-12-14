@@ -278,6 +278,13 @@ def overview(light: bool = False) -> dict:
             "mode": _safe("mode", lambda: str(brain.load_config().get("mode", "auto") or "auto").lower(), "auto"),
             "log_summary": _safe("log_summary", _log_summary, {"warn": 0, "error": 0}),
             "home": str(brain.HOME),
+            # v6.35.6：light 模式原来**漏了 onboarding**——而 core.js 的
+            # 「初识还没完成」横幅读的正是 ov.onboarding（不是 S.ws.onboarding）。
+            # 缺了它 ob.completed 永远是 undefined → 人格早就建好了（completed=true、
+            # name=砚）面板却一直催"初识还没完成"（用户截图实证）。
+            # onboarding 是几个短字段，带上开销可忽略。
+            "onboarding": _safe("onboarding",
+                                lambda: (brain.load_persona().get("onboarding") or {}), {}),
         }
 
     records = brain.load_all() + brain.load_archive()
