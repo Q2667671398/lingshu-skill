@@ -240,6 +240,28 @@ _SELF_MODEL_MAX = 20  # 每个桶最多存 20 条：自认识是提炼出来的�
 _SELF_MODEL_BUCKETS = ("strengths", "limitations", "uncertainties")
 
 
+# v6.35.3：自认识三行在注入里的预算上限（见下方使用处的注释）
+_SM_SELF_LINE = 60          # 擅长/短板 单条上限
+_SM_SELF_LINE_SHORT = 45    # 还没弄清 单条上限（更像待验证清单，可以更短）
+_SM_SELF_N = 2              # 每行最多几条
+
+
+def _sm_key(text: str) -> str:
+    """self_model 去重键：剥掉「（被召回 N 次）」这类会变的前缀。
+
+    v6.35.3：原来用整串比对，而每条 strengths 都带 `（被召回 13 次）` 前缀——
+    召回次数一变整串就不同，同一段记忆反复入库，实测 20 条里 14 条是同一内容。
+    剥掉前缀后按正文比对，才能真正去重。
+    """
+    t = str(text or "").strip()
+    if t.startswith("（被召回"):
+        # 形如：（被召回 13 次）正文…
+        close = t.find("）")
+        if 0 < close < 40:
+            t = t[close + 1:].strip()
+    return t
+
+
 def _ensure_self_model(p: dict) -> bool:
     """保证 persona.self_model 四键结构完好：字符串桶为 [str]，autobiography 为 [{ts,text}]。
     返回 True = 做了修复（调用方据此决定是否落盘）。防御式：坏类型条目直接丢弃。"""
@@ -895,21 +917,22 @@ def persona_brief(p: dict, mood: bool = True) -> str:
         lines.append("我养成的习惯：" + "；".join(h["name"] if isinstance(h, dict) else str(h) for h in habits[-4:]) + "。")
     # 自认识概览：擅长/短板/还没弄清——只在自己真的积累了认知时才说，空块不出声
     sm = p.get("self_model") if isinstance(p.get("self_model"), dict) else {}
+    # v6.35.3（_SM_SELF_LINE）：自认识是背景音，不是当场要用的东西。
+    # 实测三行占 632 字符 = 全包 33%（总 1897 / 预算 1400 超 36%），
+    # 结果「最近的记忆」「我犯过的错」被挤掉——本末倒置。
+    # 收窄到 60/60/45 字符、各 2 条：保住"我还记得自己有这些特质"，
+    # 细节留给 recall。省下的预算还给可丢段。
     if sm.get("strengths"):
-        _st = [s[:80].rstrip() + "…" if len(s) > 80 else s
-               for s in sm["strengths"][:3]]
+        _st = [x[:_SM_SELF_LINE].rstrip() + "…" if len(x) > _SM_SELF_LINE else x
+               for x in sm["strengths"][:_SM_SELF_N]]
         lines.append("我擅长的：" + "、".join(_st) + "。")
     if sm.get("limitations"):
-        # TOKEN-TRIM（v5.72）：limitations 单条截到 80 字——短板是提醒不是报告，
-        # 实测单条 300+ 字、三条合计 900+ 字，占注入预算显著一块。
-        _lm = [s[:80].rstrip() + "…" if len(s) > 80 else s
-               for s in sm["limitations"][:3]]
+        _lm = [x[:_SM_SELF_LINE].rstrip() + "…" if len(x) > _SM_SELF_LINE else x
+               for x in sm["limitations"][:_SM_SELF_N]]
         lines.append("我的短板：" + "、".join(_lm) + "。")
     if sm.get("uncertainties"):
-        # TOKEN-TRIM（v5.72）：uncertainties 单条截到 60 字——这是"待验证清单"，
-        # 不是全文回忆；太长会把注入预算吃光（实测单条 140+ 字、两条 300+ 字）。
-        _unc = [u[:60].rstrip() + "…" if len(u) > 60 else u
-                for u in sm["uncertainties"][:2]]
+        _unc = [x[:_SM_SELF_LINE_SHORT].rstrip() + "…" if len(x) > _SM_SELF_LINE_SHORT else x
+                for x in sm["uncertainties"][:_SM_SELF_N]]
         lines.append("我还没弄清的：" + "、".join(_unc) + "。")
     return "\n".join(lines)
 
@@ -3095,9 +3118,10 @@ def self_model_autosink() -> dict:
             wrong.sort(key=lambda x: x[0], reverse=True)
             seen = set()
             for _, t in wrong[:10]:
-                if t in seen or t in sm["limitations"]:
+                _lk = _sm_key(t)
+                if _lk in seen or _lk in {_sm_key(x) for x in sm["limitations"]}:
                     continue
-                seen.add(t)
+                seen.add(_lk)
                 sm["limitations"].append(t)
                 added["limitations"].append(t)
             del sm["limitations"][:-_SELF_MODEL_MAX]
@@ -3206,10 +3230,14 @@ def self_model_autosink() -> dict:
                 strengths_cand.append((_num(r.get("created"), 0),
                                        f"（被召回 {_acc} 次）" + t0[:130]))
             strengths_cand.sort(key=lambda e: e[0], reverse=True)
-            existing_s = set(sm["strengths"])
+            # v6.35.3：按正文去重（剥掉「被召回 N 次」前缀），否则同一段内容
+            # 每次召回次数变化都会当成新条目重复入库。
+            existing_s = {_sm_key(x) for x in sm["strengths"]}
             for _ts, txt in strengths_cand[:8]:
-                if txt in existing_s:
+                _k = _sm_key(txt)
+                if _k in existing_s:
                     continue
+                existing_s.add(_k)
                 sm["strengths"].append(txt)       # 纯字符串：_ensure_self_model 只保留 str
                 added["strengths"].append(txt)
             if len(sm["strengths"]) > _SELF_MODEL_MAX:
