@@ -1,24 +1,24 @@
 {
-  "version": "6.39.1",
+  "version": "6.39.2",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "3bba829008cfad908c3c7d94976933932493b920a330caa072d4891c07427fb5",
-      "size": 669537
+      "sha256": "2ad584bb37e8cf22fd49b17356be145110f6d9a29791e40fdfd05bb3b4662ade",
+      "size": 671472
     },
     "README.md": {
-      "sha256": "0f7c2f82f192bbe86b506d9db68fa50ff59752877361957e576ce3270d0e425e",
+      "sha256": "f940b4d0e0e94d517212b071635e0a90bdb179d66b578d5ed139929b4073e2e0",
       "size": 121301
     },
     "SKILL-lite.md": {
-      "sha256": "21e0d7a764c46730ca946a93682a65f8aba33c296226747b1d04268385ac4e5a",
+      "sha256": "eca997b7ef5629535a2c2a2e801828914f702e1831c13b31cc2c27117e9c028b",
       "size": 4869
     },
     "SKILL-tiny.md": {
-      "sha256": "022b90ec6cc21febfa6fc135e45259e389836441686d0d770a6c983e62a2540f",
+      "sha256": "177ca0b00839f49ce38f8993ed5d170d698d72a38ba82af3a93d1aab87c32e03",
       "size": 2438
     },
     "SKILL.md": {
-      "sha256": "2e4122e678ae9b03c91b286889dea1eb483c6add3c5ae6b0c063657c3671c9e9",
+      "sha256": "6863ce8896773d481a077e908237875677cceefee0a4e0d539cec43da8d1680f",
       "size": 31037
     },
     "assets/lingshu-icon-192.png": {
@@ -158,7 +158,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "9156dc499f5371c80f7901d4e9862713cf6c9f2b7d15b5f6a38432c9a832106e",
+      "sha256": "93a4784102224034f9095eec1d14c71b7b7d644843e3920de2bc013ac2f09d98",
       "size": 1775
     },
     "scripts/anchor_retention.py": {
@@ -277,9 +277,13 @@
       "sha256": "cb4b46479cf77b706205bf2e2e2c806d6b1952a7924ee9517425e026f53df577",
       "size": 7846
     },
+    "scripts/git_doctor.py": {
+      "sha256": "6b15806a2160bf6e7355d03183a7b2afe72f5636fce01f4c3c52593e3809831b",
+      "size": 5577
+    },
     "scripts/growth.py": {
-      "sha256": "e8797649171b86e3094a08883e1f4782f5721c78f47ca00032c713f451b1d1c0",
-      "size": 105860
+      "sha256": "3fe81a288fc99d497465026c0ffbc324547a43e9784649d7226607c8d6d8f6e7",
+      "size": 107903
     },
     "scripts/growth_parts.py": {
       "sha256": "38606c7d6b53c50c5cd0ff8cebf8be4ef3bbd42d62e157be35901e3fe066318e",

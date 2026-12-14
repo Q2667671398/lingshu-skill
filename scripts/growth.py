@@ -325,13 +325,41 @@ def add_knowledge(title: str, body: str, topic: str = "", points=None, tags=None
     # 吞掉对方的合并或新增；save_knowledge 内部用的是同一把锁（可重入），不冲突。
     with brain._locked(KNOWLEDGE_FILE):
         rows = load_knowledge()
-        new_title_terms = brain.terms(title)
+        # v6.39.2：比标题前**先剥掉"教训 · /记忆随记 · "这类三写前缀**。
+        # 为什么必须剥：lesson 的三写会生成「教训 · <gist>」标题，而同一件事
+        # 先前可能已被 remember 记过（标题是干净原文）。带前缀后标题被稀释，
+        # jaccard 掉到 0.75 以下 → 没合并 → 知识库里堆出「原文版 + 教训·前缀版」两条，
+        # 正文与 source_ids 完全相同（实测 k_ecaab09d97 / k_7c5c12f88a 就是这种）。
+        # 注意：prior 的**展示侧**已有同样思路的去重（memory.py 的 _sig/_dup），
+        # 这里补的是**存储侧**。
+        _PREFIX_RE = re.compile(r"^(?:教训|记忆随记|成长笔记|经验)\s*[·:：]\s*")
+        new_title_terms = brain.terms(_PREFIX_RE.sub("", title))
         for old in rows:
             # 废弃（discarded）条目不能被合并复活：新内容写进去也永远搜不到
             if old.get("status") == "discarded":
                 continue
             # 只在标题几乎相同（或包含关系极强）时合并，避免把同主题的不同结论揉成一条
-            if brain.jaccard(new_title_terms, brain.terms(old.get("title", ""))) >= 0.75:
+            _old_title = _PREFIX_RE.sub("", str(old.get("title") or ""))
+            _old_terms = brain.terms(_old_title)
+            _jac = brain.jaccard(new_title_terms, _old_terms)
+            # v6.39.2：光看 jaccard 不够。lesson 三写的标题形如
+            # 「教训 · <gist>(<日期>)：<正文摘要…>」——前缀剥掉后仍是
+            # 「干净标题 + 一大串摘要」，长标题被自己的摘要稀释，jaccard 掉到 0.75 以下
+            # （实测第 2 次写入仍 created 而非 merged）。
+            # 补两条更贴合"同一件事"的判据：
+            #   ① 一方包含另一方（长度比 ≥0.5，避免短词误命中）
+            #   ② 短标题的词**全被**长标题覆盖（覆盖率为 1），且短标题词数 ≥3
+            _a, _b = _PREFIX_RE.sub("", title), _old_title
+            _covered = False
+            if _a and _b:
+                if (_a in _b or _b in _a) and min(len(_a), len(_b)) >= max(len(_a), len(_b)) * 0.5:
+                    _covered = True
+                else:
+                    _short, _long = ((_a, _b) if len(_a) <= len(_b) else (_b, _a))
+                    _st = brain.terms(_short)
+                    if len(_st) >= 3 and _st and _st <= brain.terms(_long):
+                        _covered = True
+            if _jac >= 0.75 or _covered:
                 old_body = str(old.get("body") or "")
                 if body and body not in old_body:
                     old["body"] = (old_body + "\n\n" + body).strip()
