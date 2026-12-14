@@ -1,5 +1,62 @@
 # 更新日志
 
+## v6.39.0（2026-12-14）
+
+### 手机端四修：配对要重输、显示未配对、复制按钮、侧栏没文字 + 推荐卡片折叠
+
+**① 配对后刷新还要再输码 / 设置页一直显示"这台设备没有配对"**
+
+两个症状同一个根因：**凭据只存在 localStorage**。
+
+页面导航（`GET /`）浏览器**带不了自定义 Authorization 头**，只能带 Cookie。
+服务端因此永远无法判断"这台设备配对过没有"，只能无条件注入 `__LS_NEED_PAIR__`，
+再由前端读 localStorage 绕过。而手机浏览器（微信内置、无痕模式）**经常不持久化
+localStorage** → 令牌丢了 → 每次刷新都要重输。
+
+实测证据（修复前）：
+```
+页面(带设备令牌 Authorization): status=200 仍注入 NEED_PAIR=True   ← 页面请求带不了这个头
+```
+
+修法：**改用 Cookie 作为设备凭据的主通道**
+- 服务端新增 `_cookie_token()`；`_token_ok()` 同时认 Authorization 与 Cookie
+- `/api/pair/pin` 成功时下发 `Set-Cookie: lingshu_device=…; Path=/; Max-Age=1年; SameSite=Lax`
+- `GET /` 判断时**先看 Cookie**：Cookie 有效且 `verify_token` 通过 → 不再注入 NEED_PAIR
+- 前端 `deviceToken()` 改为 localStorage 优先、**读不到再读 Cookie**（并回填 localStorage）
+
+实测（修复后）：
+```
+配对: status=200 有Set-Cookie=True
+带Cookie打开页面:  仍要求配对=False   ← 关键
+不带Cookie打开页面: 要求配对=True     ← 安全边界不变
+带Cookie调API:      status=200
+```
+
+**② 「复制地址」按钮不好使**
+
+`navigator.clipboard` **只在安全上下文（https / localhost）可用**。
+手机连的是 `http://192.168.x.x`，所以那个按钮按了只会弹"复制失败"，
+用户体感是"点了没反应/弹出选择 IP"。
+
+改成三级降级：`clipboard API` → `execCommand("copy")` → 自动选中文本提示手动复制。
+
+**③ 手机面板左侧只有图标没有文字**
+
+≤720px 有条老规则 `nav button span:last-child{display:none}`
+（那是"横排图标条"时代的），但 v6.33.2 之后 ≤980px 已经改成**抽屉**（竖排 230px）。
+两套规则叠加把文字全吃了。
+
+修法：抽屉块里加 `aside nav button span:last-child{display:revert !important}`。
+实测：19 个导航项**全部显示文字**（`◉概览` `◈记忆` `▤知识`…）。
+
+**④ 插件商店推荐太长，改折叠**
+
+Argus 那种"标题+摘要+why+标签+步骤"一屏只放半个，要滚很久才看到下一个。
+改成原生 `<details>/<summary>` 折叠卡：默认收起只占一行标题，点开才展开详情，
+带 ▸ 箭头（展开时旋转 90°）。用原生元素而不是自写 JS——键盘可访问、无需维护展开状态。
+
+实测：`tagName=DETAILS, defaultOpen=false, hasArrow=true`。
+
 ## v6.35.8（2026-12-14）
 
 ### 「日志清不掉」的真因：清空只清主文件，轮转文件没动

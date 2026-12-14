@@ -1080,6 +1080,23 @@ class Handler(BaseHTTPRequestHandler):
             host = host.split(":")[0]
         return host in ("127.0.0.1", "localhost", "[::1]", "::1", "")
 
+    COOKIE_NAME = "lingshu_device"
+
+    def _cookie_token(self) -> str:
+        """从 Cookie 读设备令牌（v6.39.0）。
+
+        页面导航只能带 Cookie，带不了 Authorization——这是"刷新还要重输码"的根因。
+        """
+        try:
+            raw = self.headers.get("Cookie") or ""
+            for part in raw.split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == self.COOKIE_NAME and v:
+                    return v.strip()
+        except Exception:
+            pass
+        return ""
+
     def _token_ok(self) -> bool:
         """所有 API 请求必须带正确 token（页面注入，非浏览器可借机偷读）。
 
@@ -1091,6 +1108,14 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization") or ""
         if auth.lower().startswith("bearer "):
             got = auth[7:].strip()
+        # v6.39.0：**Cookie 也要认**。为什么必须加：
+        # 页面导航（GET /）浏览器带不了自定义 Authorization 头，只能带 Cookie。
+        # 于是服务端无法判断"这台设备到底配对过没有"，只能无条件注入 NEED_PAIR，
+        # 前端又靠 localStorage 兜底——而手机浏览器（微信内置/无痕模式）
+        # 经常不持久化 localStorage，结果就是"配对后一刷新还要再输码"（用户实测）。
+        # 改用 Cookie 后：浏览器自动携带 → 服务端 GET / 时就能认出已配对设备。
+        if not got:
+            got = self._cookie_token()
         if hmac.compare_digest(got.encode("utf-8"), TOKEN.encode("utf-8")):
             return True
         # v6.34.2：config.panel_token（固定口令）也是合法主凭据。
@@ -1202,7 +1227,14 @@ class Handler(BaseHTTPRequestHandler):
             _need_pair = False
             if _lan_mode() and _require_pair() \
                     and not self._is_local_console():
-                _need_pair = True
+                # v6.39.0：**先看 Cookie**。页面导航带不了 Authorization，
+                # 只能带 Cookie——所以这里认得出"这台设备已配对"就不要再拦，
+                # 否则用户每刷新一次都得重输 6 位码（用户实测报的就是这个）。
+                _ck = self._cookie_token()
+                _paired_ok = bool(_ck) and (panel_devices.verify_token(_ck, brain.HOME)
+                                            is not None)
+                if not _paired_ok:
+                    _need_pair = True
             if _need_pair:
                 content = content.replace("/*__PANEL_TOKEN__*/", "")
                 content = content.replace(
@@ -2116,7 +2148,15 @@ def _pair_pin(self):
     if not res.get("ok"):
         self._json({"ok": False, "error": res.get("error")}, 403)
         return
-    self._json({"ok": True, "token": res["token"], "device": res["device"]})
+    # v6.39.0：同时种 Cookie。为什么两边都存：
+    #   · Cookie 给"页面导航 + 服务端判断"用（GET / 时靠它认设备，不再注入 NEED_PAIR）
+    #   · localStorage 给前端脚本用（api() 拼 Authorization）
+    # 手机浏览器常不持久化 localStorage，只靠它会"刷新一次重输一次码"。
+    # HttpOnly=False：前端要读它；SameSite=Lax：同站导航会带上；Max-Age 一年。
+    self._json({"ok": True, "token": res["token"], "device": res["device"]},
+               headers={"Set-Cookie": (
+                   "%s=%s; Path=/; Max-Age=31536000; SameSite=Lax"
+                   % (self.COOKIE_NAME, res["token"]))})
 
 
 def _pair_redeem(self):
