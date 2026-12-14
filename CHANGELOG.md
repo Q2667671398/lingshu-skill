@@ -1,5 +1,39 @@
 # 更新日志
 
+## v6.35.4（2026-12-14）
+
+### 跑体检找问题：engine 副本漂移 + Python 3.13 私有属性
+
+待办清单核实后只剩高风险的大文件拆分（LS3-190/191/196），其余 5 项功能类
+（PWA / 梦境 diff / 实体气泡 / 前缀缓存 / 增量折叠）**查证都已完成**。
+于是转做"体检驱动"：`brain.py doctor` 17 PASS / 6 WARN / 1 FAIL。
+
+**① FAIL：engine 副本漂移**
+AstrBot 桥接插件内置一份引擎副本（`scripts/astrbot_plugin_lingshu/engine/`），
+它缺 `panel_devices.py`/`panel_preview.py`/`qr_min.py`，且 panel_server/persona/文档都旧。
+后果：**AstrBot 用户装插件会得到没有手机配对功能的旧核心**。
+`sync_engine.py` 修平：脚本 10 个 + 文档 6 个 → 复核 90 脚本 + 11 文档一致。
+
+**② 7 天 1480 条 warn 里扒出真问题**
+按 kind 聚合后发现**三类是历史遗留、12-07 就停了**（actr_base_level 942 条、
+GetProcessMemoryInfo 126 条、bump_lesson_hit 16 条）——都已修过，只是日志还在窗口里。
+
+真正还在刷的是 `ZipFile object has no attribute '_file'`（25 条，最近今早）：
+```python
+zf._file.passwd = None     # 私有属性，Python 3.13 已移除
+```
+每备份一次刷一条。改为公开写法 `zf.pwd`，并保留 `_file` 兜底；
+实测 Python 3.13.15 上两者都不存在 → 两个都跳过，不再报错，打包正常。
+
+**③ 明确不修的**
+- `urlopen timed out`（近 2 天 6 条）：网络抖动导致的更新检测超时，属正常
+- `disk-usage` 254MB 快照：按"只移不删"规矩不自动清，等用户确认
+- `audit` 2 条待审知识 + 2 次人格改动：**必须用户人工确认**，不自己批自己
+- `plugin-loaded` / `host-heartbeat`：DSH 没重载插件，重启后自然恢复
+
+**方法沉淀**：日志 WARN 数要**按 kind 聚合 + 看最后出现时间**才有意义。
+只看总数 1480 会以为"到处都是错"，实际 90% 是早已修好留在窗口里的历史记录。
+
 ## v6.35.3（2026-12-14）
 
 ### self_model 去重失效：自认识吃了 33% 注入预算，把「最近的记忆」挤没了
