@@ -1,24 +1,24 @@
 {
-  "version": "6.39.2",
+  "version": "6.40.0",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "2ad584bb37e8cf22fd49b17356be145110f6d9a29791e40fdfd05bb3b4662ade",
-      "size": 671472
+      "sha256": "142bfc7096447f6b488a870bcb36907adeb4cb7a7396b132798c96934ab95844",
+      "size": 673646
     },
     "README.md": {
-      "sha256": "f940b4d0e0e94d517212b071635e0a90bdb179d66b578d5ed139929b4073e2e0",
+      "sha256": "62238f6f1699df82de908827ca881830f22d5b7aeeaf5fd0cc7d4a47fa4546a4",
       "size": 121301
     },
     "SKILL-lite.md": {
-      "sha256": "eca997b7ef5629535a2c2a2e801828914f702e1831c13b31cc2c27117e9c028b",
+      "sha256": "e4a5e75767104ce9e12f78521d9e23b09d40c8a2c806cc7b7b3a585e6892aad7",
       "size": 4869
     },
     "SKILL-tiny.md": {
-      "sha256": "177ca0b00839f49ce38f8993ed5d170d698d72a38ba82af3a93d1aab87c32e03",
+      "sha256": "34cbe15df1108c2584a929109b5eed7b8f3cf72bad814dfcb7d75f5638c025d7",
       "size": 2438
     },
     "SKILL.md": {
-      "sha256": "6863ce8896773d481a077e908237875677cceefee0a4e0d539cec43da8d1680f",
+      "sha256": "4653d76aa49c3af1245e3d0944f335218709ffa7b86cbf84fbef8237613b75da",
       "size": 31037
     },
     "assets/lingshu-icon-192.png": {
@@ -158,7 +158,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "93a4784102224034f9095eec1d14c71b7b7d644843e3920de2bc013ac2f09d98",
+      "sha256": "cde8820871327b848da131c25febafd3d44e7cafab8fe886a1eb3ba74d73df90",
       "size": 1775
     },
     "scripts/anchor_retention.py": {
@@ -214,8 +214,12 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "b6d6e1cb069f4cc956e1bb152102392d4979ad8e0d74384532449af1ab490d84",
-      "size": 310291
+      "sha256": "829a315610a0e0eefabedc78ec4d97ee6185b3478d84fd68736ffc1de86fbcb1",
+      "size": 268405
+    },
+    "scripts/cli_backup.py": {
+      "sha256": "0a6e8158fb14b9df6408b1b853bb6ac702d206b286350702a35b56c84a65d613",
+      "size": 44335
     },
     "scripts/cli_memory.py": {
       "sha256": "d2cb94ce348bf7d3f7166b47008a9b7cef4885f17531a2783e701217479f763f",
