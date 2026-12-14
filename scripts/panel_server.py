@@ -834,6 +834,42 @@ class Handler(BaseHTTPRequestHandler):
             return origin
         return None
 
+    def _gzip_body(self, body: bytes, ctype: str) -> tuple[bytes, bool]:
+        """按需 gzip。返回 (body, 是否已压缩)。
+
+        v6.35.2：面板是 467KB 的单文件（样式/脚本全内联），文本压缩率极高——
+        手机走 Wi-Fi 时明文传输是"一直加载"的主因之一。
+        只压文本类；png/ico 已是压缩格式，再压会变大。
+        """
+        try:
+            accept = (self.headers.get("Accept-Encoding") or "").lower()
+            if "gzip" not in accept or len(body) < 1024:
+                return body, False
+            ct = (ctype or "").lower()
+            # 只压文本；二进制跳过
+            if not any(k in ct for k in ("text", "json", "javascript", "xml", "svg")):
+                return body, False
+            import gzip as _gz
+            # v6.35.2：按内容哈希缓存压缩结果。面板首页 545KB，每次请求都重压
+            # 会吃 100~200ms CPU（实测 TTFB 从 6ms 涨到近 2s，得不偿失）。
+            # 内容有 ETag 天然稳定，缓存命中率极高。
+            import hashlib as _hl
+            _key = _hl.sha256(body).hexdigest()[:20]
+            _cache = getattr(type(self), "_gzip_cache", None)
+            if _cache is None:
+                _cache = {}
+                type(self)._gzip_cache = _cache
+            if _key in _cache:
+                return _cache[_key], True
+            packed = _gz.compress(body, 6)
+            if len(_cache) > 8:
+                _cache.clear()
+            _cache[_key] = packed
+            # 压缩没收益就不压（小响应常有这情况）
+            return (packed, True) if len(packed) < len(body) - 64 else (body, False)
+        except Exception:
+            return body, False
+
     def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
               headers: dict | None = None, etag: str | None = None):
         # 客户端刷新/关页面会立刻掐断连接，此时 send_response/write 都会抛
@@ -862,7 +898,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
+            # v6.35.2：文本类按需 gzip。手机走 Wi-Fi 时 467KB 明文是加载慢的主因。
+            # 注意顺序：必须先压缩再写 Content-Length，且要带 Vary —— 否则
+            # 缓存/CDN 会把压缩版发给不支持 gzip 的客户端。
+            _body, _gz = self._gzip_body(body, ctype)
+            if _gz:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(_body)))
             if not etag:
                 self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")  # 防止把响应当 HTML 解析
@@ -921,7 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                              f"frame-ancestors {_fa}")  # 防恶意网页 iframe 嵌入面板（点击劫持）
             self.end_headers()
             if body:
-                self.wfile.write(body)
+                self.wfile.write(_body)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
             self.close_connection = True
         except OSError as exc:
