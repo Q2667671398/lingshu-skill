@@ -1,5 +1,50 @@
 # 更新日志
 
+## v6.35.7（2026-12-14）
+
+### emotion ↔ persona 循环导入彻底修好（三个测试从红转绿）
+
+之前遗留的两个 `RecursionError` 终于解决了。**关键是我一开始认错了对象归属**。
+
+**误判过程（值得记下来）**：我为了让 `emotion.py` 能用 `load_persona` 等函数，
+给四个名字都加了「惰性代理」。但其中 `default_onboarding` **本来就定义在
+`emotion.py` 第 25 行**（是它自己的原件，不是 persona 的）——
+加代理等于把一个函数覆盖成「调自己」：
+
+```
+persona.default_persona()
+  → emotion.default_onboarding()      ← 我加的包装
+  → _persona_lazy("default_onboarding")
+  → 取回 emotion.default_onboarding   ← 还是它自己
+  → RecursionError（1000 层）
+```
+
+核实归属后才看清（`grep "^def 名字"` 逐个数）：
+
+| 函数 | emotion.py | persona.py | 该不该代理 |
+|---|---|---|---|
+| `load_persona` | 1245（包装） | **424** | ✅ 应该 |
+| `save_persona` | 1249（包装） | **528** | ✅ 应该 |
+| `mind_state` | 1253（包装） | **2138** | ✅ 应该 |
+| `default_onboarding` | **25（原件）** | — | ❌ **不该** |
+
+**修法**
+1. 删掉 `default_onboarding` 的包装（换回它自己的原件）
+2. `_WRAPPED` 只留真正来自 persona 的三个
+3. 代理取名字时排除 `__module__ == "emotion"` 的，取到自己的包装就报错而非递归
+4. 导入期用 `_capture_originals()` 登记原件，包装只调原件
+
+**效果（三个测试同时变绿）**
+| 测试 | 修前 | 修后 |
+|---|---|---|
+| `test_emotion_labels` | 9/11（2 个 RecursionError） | **11/11** |
+| `test_p30_emotion_inertia` | 10/12 | **12/12** |
+| `test_p32_emotion_weight` | 7/8 | **8/8** |
+
+**教训**：给函数加代理/包装前，先 `grep "^def 函数名"` 确认它**到底定义在哪个模块**。
+同名的函数可能有两处，包装了「自己」就是无限递归——而且错误信息会指向
+完全不相干的地方（`persona.default_persona`），很容易查错方向。
+
 ## v6.35.6（2026-12-14）
 
 ### 人格早就建好了，面板却一直催「初识还没完成」（真 bug，前端读错接口）
