@@ -1,5 +1,39 @@
 # 更新日志
 
+## v6.35.2（2026-12-14）
+
+### 手机连不上的真因：Wi-Fi 被判「公用网络」，防火墙规则没覆盖 Public
+
+昨晚的假设被证实了。取证：
+
+```
+PROFILE|WLAN|Public|Xiaomi_行_5G 2     ← 这台 Wi-Fi 是「公用网络」
+防火墙 Lingshu Panel 8765 → Profiles: Domain,Private   ← 没有 Public
+```
+
+所以：**电脑能进**（走回环 127.0.0.1，不经防火墙入站规则），
+**手机进不来**（从 Wi-Fi 进来，被 Public 配置的默认 BlockInbound 丢掉，
+浏览器表现为"一直加载"）。
+
+修法：规则扩到 `Domain,Private,Public`（不改网络类别——那会影响别的共享判断）。
+```
+netsh advfirewall firewall set rule name="Lingshu Panel 8765" new profile=domain,private,public
+```
+
+**顺带解决手机加载慢**：面板是 545KB 单文件（样式/脚本全内联），
+原来**明文传输**。加 gzip 后 **545,543B → 174,308B（省 68%）**，
+服务端带内容哈希缓存，实测响应 14~29ms。
+
+- 只压文本类（text/json/js/xml/svg），png/ico 压了反而变大
+- 带 `Vary: Accept-Encoding`（否则缓存/代理会把压缩版发给不支持的客户端）
+- 小响应（<1KB 或压缩无收益）不压
+- 压缩结果按内容 sha256 缓存——面板首页每次请求都重压会吃 100~200ms CPU
+
+**排错记录**：第一版测 gzip 显示没生效，原因是我的测试脚本手工拼
+`putrequest`+`putheader` 时 `Accept-Encoding` 没正确发出；改用标准
+`request(headers=...)` 后确认生效。**测量方法本身也要验证**，
+否则会把"测不出来"误判成"没生效"。
+
 ## v6.35.1（2026-12-13）
 
 ### 一个先天 NameError 的连锁反应：收尾清点恒 0 → 健康度扣分 → 阶段掉蛋
