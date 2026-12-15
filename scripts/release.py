@@ -166,13 +166,37 @@ def main(argv=None) -> int:
     rc, _, _ = _run(["git", "diff", "--cached", "--quiet"])
     if rc != 0:
         _run(["git", "commit", "-m", "release: v%s" % ver])
-        print("[OK] 已提交 release: v%s" % ver)
+        # v6.41.5：**提交后自检**。实测 .git 损坏会让提交悄悄丢掉——
+        # 6.41.4 发版时 commit 显示成功，但 .git 三件套随后损坏，
+        # git reset 重建后 HEAD 回到上一个版本，那条提交从历史里消失了。
+        # 所以 commit 之后必须立即验证 HEAD 消息里真的有这次版本号。
+        rc_v, head_out, _ = _run(["git", "log", "--oneline", "-1"])
+        if rc_v != 0 or ("v%s" % ver) not in (head_out or ""):
+            print("[警告] 提交丢失（HEAD=%s），重试一次" % (head_out or "?").strip()[:40],
+                  file=sys.stderr)
+            _run(["git", "add", "-A"])
+            _run(["git", "commit", "-m", "release: v%s（补交：上次提交被 .git 损坏吞掉）" % ver])
+            rc_v, head_out, _ = _run(["git", "log", "--oneline", "-1"])
+            if rc_v != 0 or ("v%s" % ver) not in (head_out or ""):
+                print("[失败] 提交两次都没落到历史里，.git 可能已损坏。"
+                      "先跑 python scripts/git_doctor.py 再发版", file=sys.stderr)
+                return 1
+        print("[OK] 已提交 release: v%s（HEAD 自检通过）" % ver)
     else:
         print("[OK] 无待提交改动")
     for rm in remotes():
         rc, _, err = _run(["git", "push", rm, "HEAD"], timeout=600)
         print("[%s] push %s %s" % ("OK" if rc == 0 else "失败", rm,
                                    "" if rc == 0 else (err or "").strip()[:80]))
+    # v6.41.5：推送后**回读远端**确认真到位（本地以为推了、远端没收过也发生过）
+    for rm in remotes():
+        rc, out, _ = _run(["git", "ls-remote", rm, "HEAD"], timeout=120)
+        rc2, local_sha, _ = _run(["git", "rev-parse", "HEAD"])
+        if rc == 0 and rc2 == 0:
+            remote_sha = (out or "").split()[0] if (out or "").split() else ""
+            if remote_sha and remote_sha != local_sha.strip():
+                print("[警告] %s 的远端 HEAD 与本地不一致（远端 %s，本地 %s）"
+                      % (rm, remote_sha[:8], local_sha.strip()[:8]), file=sys.stderr)
 
     # ③ npm publish —— 退出码不可信；registry 查询也有延迟，两者都要看
     if not a.skip_npm:
