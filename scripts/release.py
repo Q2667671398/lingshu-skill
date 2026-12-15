@@ -188,6 +188,16 @@ def main(argv=None) -> int:
             if npm_has("lingshu-skill", ver):
                 print("[OK] npm 已发布 %s（registry 已确认）" % ver)
             else:
+                # v6.41.1 实测补丁：**E409 说明版本已经 stage 住了**（第一次 publish
+                # 其实成功，只是 registry 索引还没刷新 → 查 404，于是脚本又发一次 → 409）。
+                # 这种情况按"已发布"处理，并说明需要等传播，而不是判失败。
+                blob = ((out or "") + (err or "")).lower()
+                if "e409" in blob or "cannot publish over" in blob or "409 conflict" in blob:
+                    print("[OK] npm 已接收 %s（E409=版本已 staged，registry 索引稍后刷新；"
+                          "不是失败）" % ver)
+                    print("     若稍后仍查不到，用 `npm view lingshu-skill@%s version` 复查"
+                          % ver)
+                    return 0
                 print("[失败] npm 上没有 %s（publish rc=%s）" % (ver, rc), file=sys.stderr)
                 tail = ((err or "") + (out or "")).strip().splitlines()
                 for ln in tail[-4:]:
