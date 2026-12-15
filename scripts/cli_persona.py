@@ -406,6 +406,7 @@ def _cmd_emotion(args) -> int:
     desire_low = _dep_b("desire_low")
     desire_satisfy = _dep_b("desire_satisfy")
     desire_state = _dep_b("desire_state")
+    desire_effective = _dep_b("desire_effective")
     emotion_arc = _dep_b("emotion_arc")
     emotion_cfg = _dep_b("emotion_cfg")
     emotion_consistency_check = _dep_b("emotion_consistency_check")
@@ -549,11 +550,24 @@ def _cmd_emotion(args) -> int:
         print("\n用法：emotion feel 难过 --why \"...\"  /  emotion desire 连接欲 --amount 20")
         return 0
     if args.action == "desire":
-        ds = desire_state()
+        # v6.41.4：默认用「有效值」（情绪派生修正 + 马斯洛抑制），
+        # config.desire_maslow_enabled=false 时退回原始存储值。
+        # 判断开关用 emotion._cfg（cli_persona 是拆分模块，走 _dep_b 延迟解析防成环）。
+        _cfg_fn = _dep_b("_cfg")
+        _use_eff = True
+        try:
+            _use_eff = bool(_cfg_fn("desire_maslow_enabled", True))
+        except Exception:
+            pass
+        ds = desire_effective() if _use_eff else desire_state()
         if not args.emotion:
+            # 马斯洛压制标记：有效值明显低于存储值 = 被低层未满足压制
+            _base = desire_state()
             for name, lvl in ds.items():
                 mark = "↓" if lvl < 35 else ("↑" if lvl >= 75 else "·")
-                print(f"  {mark} {name}：{lvl:.0f}  {DESIRES[name]}")
+                sup = " ⛔压" if (name != "安全欲" and _use_eff
+                                  and lvl < _base.get(name, 50) - 5) else ""
+                print(f"  {mark} {name}：{lvl:.0f}  {DESIRES[name]}{sup}")
             low = desire_low()
             if low:
                 low_names = "、".join(f"{x['desire']}({x['level']:.0f})" for x in low)
