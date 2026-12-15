@@ -118,6 +118,20 @@ DESIRE_EMO_MAP = {
 }
 EMOTION_HALF_LIFE = 6 * HOUR  # 情绪余波：6 小时衰减一半
 
+# v6.41.3（ES-003）：valence 硬地板——防「不可逆退化螺旋」。
+# 借鉴 Psyche AI 的 EffectiveBaseline：任何维度不低于 30（0-100 标度），
+# 注释「prevents irreversible degradation spirals」。这里是 -1~1 标度，取等价位置。
+# 为什么需要：负面情绪本来就有三重机制（_negative_half_mult 半衰期×1.25、
+# emotion_cooldown_enabled 同组增益减半、emotion_inertia_enabled 惯性），
+# 长期只有负面输入时 v 仍可能被压到 -1.0，之后哪怕来了正面事件也很难拉回来
+# （分母 sw 已被负面主导）。留 0.15 余量，保证系统始终有恢复空间。
+#
+# 【已否决的做法】照搬 Psyche 的 FIELD_THREAT_SCALE=15 / FIELD_SUPPORT_SCALE=5
+# 「负面权重 3 倍」——在这里是错的：灵枢的 valence 是**加权平均** v=sv/sw，
+# 分子分母同乘同一个系数，比值不变（实测 ratio=0.87，与 1.0 无异）。
+# Psyche 那套是对方程做**减法**，形态不同，不能直接搬。
+VALENCE_FLOOR = -0.85
+
 # #38 峰值情绪（formative）：强度 ≥ 此值的"成形时刻"会被打上 formative 标记，
 # 做梦整理人格 traits 时这些事件权重 ×2.5 且不受漂移门限压制——
 # 一次大喜/大怒对人格的塑造不该和普通情绪一个概率。
@@ -784,7 +798,9 @@ def mood_now(at: float | None = None) -> dict:
                                "category": "静", "intensity": 0.0, "active": [],
                                "groups": [], "complex": False, "storm": False,
                                "note": "情绪都已散去"})
-    v = max(-1.0, min(1.0, sv / sw))
+    # v6.41.3（ES-003）：valence 硬地板——见 VALENCE_FLOOR 处的说明。
+    # 只在**下界**加地板：上界仍是 1.0（开心到底没问题，不需要保护）。
+    v = max(VALENCE_FLOOR, min(1.0, sv / sw))
     # arousal 只对高权重事件加权平均：情绪风暴（高唤醒）常被大量低唤醒的疲惫/
     # 平静稀释掉，storm 触发不到——只统计 weight≥0.1 的活跃情绪，低谷时无强事件
     # 则回退全量平均，避免 arousal 突变。
