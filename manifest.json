@@ -470,8 +470,8 @@
       "size": 13891
     },
     "scripts/release.py": {
-      "sha256": "fbad51c3ac9e4fbebec2be54832f78ca18fb9b0e9574d722a88d66c82c08eac6",
-      "size": 10227
+      "sha256": "4f40ae5c7cb93d31eca28f10d09abf2ad74d2998ddeaa4f18c2ccc7ae9072877",
+      "size": 10521
     },
     "scripts/retriever.py": {
       "sha256": "dbac22a84de071dc73c0b17eed7dd1fb8ee52b526268f2bfa134220a875ffb27",
