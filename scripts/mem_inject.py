@@ -156,12 +156,20 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             if _cached:
                 return _cached
     char_budget = int(budget * 1.8)
-    # minimal（resume 极简档）预算地板：
-    # 人格基础信息、水位提醒、刚刚发生等核心段约需 1600~2000 字符。
-    # 旧实现设 720 字符地板远小于不可丢段实际体积，导致每轮反复刷"超预算"warn 且误丢有效段。
-    # 现将 minimal 档地板调至 2000 字符（约 1000 token），消除伪告警日志。
-    if _p_tier == "minimal":
-        char_budget = max(char_budget, 2000)
+    # 预算地板：**所有档位**都要有，不能只给 minimal。
+    #
+    # 为什么必须这样（v6.40.4 实测）：persona + water + other 这些**不可丢段**
+    # 本身就需要约 1270 字符。旧实现只给 minimal 档设 2000 地板，
+    # 于是 lazy 档在高压时把预算压到 504/720，**从物理上就装不下不可丢段** →
+    # 每轮必然刷「丢弃可丢段后仍超 char_budget（4539>720）」并且真的丢内容。
+    # 日志实证：12-15 07:52 与 07:58 两次都是这个形态。
+    #
+    # 地板取 1500（略高于不可丢段 1270 的实测体积）而不是 2000：
+    #   · 高压时确实该省，不该无条件塞满
+    #   · 但要保证"装得下不可丢段"，否则警告没有任何可操作性
+    _IMMUTABLE_FLOOR = 1500
+    if char_budget < _IMMUTABLE_FLOOR:
+        char_budget = _IMMUTABLE_FLOOR
     # 每条记忆注入时的正文截断上限（可调）：budget 提高后单条也别无限长，
     # 默认 600 字符，够 AI "记得详细点"，又不让一条记忆独吞预算。
     inject_max = _cfg_num(cfg, "inject_max_chars", 600, int)
