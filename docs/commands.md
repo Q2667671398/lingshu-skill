@@ -122,6 +122,7 @@
 | 注入自检 | `inject-drift`（连渲染几次注入包，看稳定前缀是否稳，prompt 缓存友好度）/ `session-state [--clear]`（会话级注入快照，需 `config session_state_cache=true`） |
 | 解引用 | `deref <记忆id>`（取一条记忆的证据原文；注入时只给要点，全文按需取） |
 | 收尾清点 | `checkpoint [--repo 路径] [--json]`（用 git 证据写一条收尾记忆，幂等）/ `replay`（只读回放人格偏移与拐点）/ `saturation`（traits 距 0/100 余量，≥0.8 告警） |
+| 激活（主动性） | `activation [--json]`：闹钟/欲望/情绪/念头四源，判断**此刻该不该主动动一下**。只回答"该不该动 / 为什么动 / 带着什么感觉"，不决定"动什么"。面板「激活方式」组可逐项开关与调阈值（默认全开） |
 | 跨对话摄取 | `ingest-dialogues <文件…> [--dry-run]`（其他会话导出的 JSONL/MD/TXT 增量读成记忆）/ `extract <文件>`（静默即记即存，供调度插件后台调用） |
 | 教训库 | `lesson "教训" [--tags ...]`（一条命令三写：mistake 记忆 + pending 知识 + 笔记）/ `lessons [--bad] [--confidence N] [--evidence N]` |
 | 话题栈 | `topic [list\|touch\|feedback\|drop\|status] [名字]`（拟人闲聊用，记聊过的话题与权重） |
