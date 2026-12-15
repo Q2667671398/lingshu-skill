@@ -43,6 +43,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 # 激活源 → (开关配置键, 默认开关)
+# v6.41.7：**默认全开**（用户决定）。激活是灵枢"有主动性"的体现，
+# 默认关掉就退化成了纯问答工具；觉得吵的用户可在面板「激活方式」里逐项关。
 _SWITCHES = {
     "alarm": ("activation_alarm_enabled", True),
     "desire": ("activation_desire_enabled", True),

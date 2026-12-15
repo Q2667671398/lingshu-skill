@@ -2,7 +2,7 @@
 
 > 名字取自《黄帝内经》：**算力给思考，人格给灵魂，记忆给生命。**
 
-> 当前版本 **v6.41.6**（变更见 [CHANGELOG.md](CHANGELOG.md)）
+> 当前版本 **v6.41.7**（变更见 [CHANGELOG.md](CHANGELOG.md)）
 
 > 🔁 **双仓库镜像**：GitHub（主）与 Gitee（镜像）保持同步——[gitee.com/htmcwy_0/lingshu-skill](https://gitee.com/htmcwy_0/lingshu-skill)。灵枢的更新检查会探测两边最新提交，**谁更新就自动从谁拉取**；任一边不可达（Gitee 匿名风控 / GitHub 限额）时走另一边兜底。
 
@@ -1470,6 +1470,7 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 | 做梦 | `dream` / `dream --apply apply.json` / `dream --auto` / `dream --verify [--done]`（合并抽检复核） |
 | 跨对话摄取 | `ingest-dialogues [--path 目录] [--limit N] [--dry-run]`（默认关；`config set dialogue_ingest true` + `dialogue_sources` 目录；`dialogue_ingest_auto` 由 startup 后台子进程执行） |
 | 注入缓存 / 只读回放 / 饱和 | `session-state [show\|clear]`（需 `session_state_cache=true`） / `replay [--days 90] [--limit 20]` / `saturation [--threshold 0.8]` |
+| 激活（主动性） | `activation [--json]`——闹钟/欲望/情绪/念头四源，只回答「该不该动 / 为什么动 / 带着什么感觉」，不决定「动什么」（面板「激活方式」组可调，默认全开） |
 | 上下文账单 | `context-stats [--json] [--budget N] [--query Q]`（按段拆注入包：字符 / 估算 token / 占预算） |
 | 五段装配试排 | `context-plan [--budget N] [--json]`（stable/summary/retrieved/recent/current 按预算排一遍，看会裁什么） |
 | 会话摘要 | `summarize --input 对话.jsonl [--json] [--prev 旧摘要.md]`（五段式；模型可选，失败/不合格自动回退离线抽取） |
