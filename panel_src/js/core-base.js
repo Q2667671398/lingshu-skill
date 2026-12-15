@@ -324,8 +324,26 @@ function renderSelfModel(sm){
   const box = $("self-model");
   if (!box) return;
   const data = sm || {};
+  // v6.41.5：后端 light 轮询返回的是 {count, items} 摘要（为了不让 30s 轮询负载翻倍），
+  // full 返回的是原始数组。两种形态都要能吃，否则「四桶全显示 0」——
+  // 根因是 light 分支原来根本不含 self_model 字段（拿到 undefined）。
+  const _unpack = (v) => {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === "object" && Array.isArray(v.items)) return v.items;
+    return [];
+  };
+  const _count = (v) => {
+    if (v && typeof v === "object" && !Array.isArray(v) && typeof v.count === "number") {
+      return v.count;
+    }
+    return _unpack(v).length;
+  };
   const parts = Object.entries(SM_LABELS).map(([kind, label]) => {
-    const items = data[kind] || [];
+    const items = _unpack(data[kind]);
+    const total = _count(data[kind]);
+    const more = total > items.length
+      ? `<div class="sub" style="opacity:.55;margin-top:2px">还有 ${total - items.length} 条，CLI 里看：persona self-model</div>`
+      : "";
     const rows = items.length ? items.map(it => {
       const text = typeof it === "object" ? (it.text || "") : String(it);
       return `<div class="row" style="gap:6px;align-items:flex-start;margin-bottom:4px">
@@ -333,7 +351,7 @@ function renderSelfModel(sm){
         <button class="iconbtn" data-sm-del="${esc(text)}" data-sm-kind="${kind}" title="删除这条">✕</button>
       </div>`;
     }).join("") : `<div class="sub" style="opacity:.6">（空）</div>`;
-    return `<div style="margin-bottom:8px"><b class="sub">${esc(label)}（${items.length}）</b>${rows}</div>`;
+    return `<div style="margin-bottom:8px"><b class="sub">${esc(label)}（${total}）</b>${rows}${more}</div>`;
   }).join("");
   box.innerHTML = parts || `<div class="sub">还没有自我认知记录。</div>`;
 }
