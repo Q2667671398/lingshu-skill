@@ -174,33 +174,36 @@ def main(argv=None) -> int:
         print("[%s] push %s %s" % ("OK" if rc == 0 else "失败", rm,
                                    "" if rc == 0 else (err or "").strip()[:80]))
 
-    # ③ npm publish —— 退出码不可信，必须查 registry
+    # ③ npm publish —— 退出码不可信；registry 查询也有延迟，两者都要看
     if not a.skip_npm:
         if npm_has("lingshu-skill", ver):
             print("[OK] npm 已有 %s，跳过发布" % ver)
         else:
             rc, out, err = _npm("publish", timeout=900)
-            # 不看 rc：postpublish 里的 autotag 失败会让 rc!=0 但发布是成功的
-            for _ in range(6):
-                if npm_has("lingshu-skill", ver):
-                    break
-                time.sleep(5)
-            if npm_has("lingshu-skill", ver):
-                print("[OK] npm 已发布 %s（registry 已确认）" % ver)
+            blob = ((out or "") + (err or ""))
+            # v6.41.2 实测：npm 的 registry 索引**可能延迟十几分钟到几十分钟**。
+            # 6.41.1 发布后 30 秒查是 404、20 分钟后才变成 latest；
+            # 6.40.4 也是隔了几十分钟才查到。
+            # 所以判据不能只靠"立刻查得到"，还要认这两条**发布确实提交了**的证据：
+            #   ① 输出里有 `+ <pkg>@<ver>`（npm 成功提交的标准提示）
+            #   ② E409 Cannot publish over previously staged（版本已被占住，
+            #      说明上一次提交成功了，只是索引没刷新）
+            _committed = ("+ %s@%s" % ("lingshu-skill", ver)) in blob
+            _staged = ("e409" in blob.lower() or "cannot publish over" in blob.lower())
+            if _committed or _staged:
+                # 再给 registry 一点时间，但**不因为查不到就判失败**
+                for _ in range(6):
+                    if npm_has("lingshu-skill", ver):
+                        print("[OK] npm 已发布 %s（registry 已确认）" % ver)
+                        break
+                    time.sleep(5)
+                else:
+                    why = "E409 版本已占位" if _staged else "publish 输出已确认提交"
+                    print("[OK] npm 已提交 %s（%s；索引有延迟，稍后用 "
+                          "`npm view lingshu-skill@%s version` 复查）" % (ver, why, ver))
             else:
-                # v6.41.1 实测补丁：**E409 说明版本已经 stage 住了**（第一次 publish
-                # 其实成功，只是 registry 索引还没刷新 → 查 404，于是脚本又发一次 → 409）。
-                # 这种情况按"已发布"处理，并说明需要等传播，而不是判失败。
-                blob = ((out or "") + (err or "")).lower()
-                if "e409" in blob or "cannot publish over" in blob or "409 conflict" in blob:
-                    print("[OK] npm 已接收 %s（E409=版本已 staged，registry 索引稍后刷新；"
-                          "不是失败）" % ver)
-                    print("     若稍后仍查不到，用 `npm view lingshu-skill@%s version` 复查"
-                          % ver)
-                    return 0
-                print("[失败] npm 上没有 %s（publish rc=%s）" % (ver, rc), file=sys.stderr)
-                tail = ((err or "") + (out or "")).strip().splitlines()
-                for ln in tail[-4:]:
+                print("[失败] npm 没有接收 %s（publish rc=%s）" % (ver, rc), file=sys.stderr)
+                for ln in blob.strip().splitlines()[-4:]:
                     print("   " + ln[:110], file=sys.stderr)
                 return 1
 
