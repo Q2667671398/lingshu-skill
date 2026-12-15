@@ -92,6 +92,10 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool", "hint": "强度>0.7 之后 3 个事件内同组增益减半，防越说越气"},
     {"key": "emotion_label_gate_enabled", "group": "情绪与人格", "label": "心情标签防跳变",
      "kind": "bool", "hint": "标签需 ≥2 条情绪事件支撑才切换，避免单句话横跳"},
+    {"key": "desire_maslow_enabled", "group": "情绪与人格", "label": "六欲马斯洛抑制",
+     "kind": "bool",
+     "hint": "借鉴 Psyche：低层欲望未满足会压制高层（安全欲低 → 求知欲/成就欲被压到 30 档），"
+             "且情绪会派生修正六欲（难过时安全欲/连接欲自动下调）。关掉则六欲只按存储值+时间衰减显示"},
     {"key": "speak_up_prob", "group": "水位与节奏", "label": "主动搭话概率",
      "kind": "float", "min": 0, "max": 1, "step": 0.05,
      "hint": "每轮结束按此概率让灵枢自己说一句（纯模板、不进模型）；0=关闭"},

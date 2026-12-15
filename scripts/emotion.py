@@ -194,6 +194,86 @@ def desire_state(at: float | None = None) -> dict:
     return out
 
 
+# —— v6.41.4（DR-002 反向采纳）：六欲的派生视图 + 马斯洛抑制 ——
+# 调研来源：Psyche AI（oasyce_psyche）drives.ts。两条可直接搬的设计：
+#
+# ① 「Drives are not stored — they emerge from where the self-state is」：
+#    六欲不该是独立存储后各自漂移的一堆数，而是从**当前情绪状态相对基线的偏离**
+#    推导出来的视图。灵枢的现状是 desires.json 独立存储 + 按天衰减，
+#    和情绪各走各的，可能出现"情绪很难受、六欲却显示很满足"的矛盾。
+#
+# ② 马斯洛抑制：低层未满足会**压制**高层——
+#      connection = min(w(survival), w(safety))
+#      curiosity  = min(w(survival), w(safety), w(connection), w(esteem))
+#    这是天然优先级，不需要人工设权重。
+#
+# 灵枢的马斯洛链（从底层到高层）：
+#   安全欲 → 连接欲 → 成就欲 → 掌控欲 → 表达欲 → 求知欲
+# （安全是地基；求知是最高层——Psyche 同样把 curiosity 放最顶）
+
+_MASLOW_CHAIN = ["安全欲", "连接欲", "成就欲", "掌控欲", "表达欲", "求知欲"]
+# 马斯洛门槛：低于此值视为"未满足"，开始压制上层
+_MASLOW_THRESHOLD = 30.0
+
+
+def _maslow_weight(v: float) -> float:
+    """Psyche 的 w(v) = v >= threshold ? 1 : v / threshold。"""
+    return 1.0 if v >= _MASLOW_THRESHOLD else max(0.0, v) / _MASLOW_THRESHOLD
+
+
+def desire_effective(at: float | None = None) -> dict:
+    """六欲的**有效值**：存储值经情绪派生修正 + 马斯洛抑制后的结果。
+
+    与 `desire_state()` 的关系：
+      · desire_state()  = 盘上原始水平（时间衰减后），是**地基**
+      · desire_effective() = 地基 + 情绪修正 + 马斯洛抑制，是**此刻实际起作用的**
+
+    情绪修正（派生部分，Psyche 的「从状态推导」）：
+      · valence < 0（难受）→ 安全欲/连接欲下调（难过时谈不上安全与连接）
+      · valence > 0.4（很顺）→ 成就欲/表达欲上调（顺的时候更想表达与达成）
+      · arousal > 0.7（上头）→ 表达欲上调、掌控欲下调（激动时想说话、不爱按流程）
+    修正幅度全部温和（±10 以内），**地基仍是存储值**——情绪是调制，不是覆盖。
+    """
+    base = desire_state(at)
+    try:
+        m = mood_now(at)
+        v = _num(m.get("valence"), 0.0)
+        a = _num(m.get("arousal"), 0.0)
+    except Exception:
+        v, a = 0.0, 0.0
+
+    eff = dict(base)
+    # 情绪派生修正（温和、可解释）
+    if v < 0:
+        _d = min(10.0, abs(v) * 12.0)
+        eff["安全欲"] = eff.get("安全欲", 50) - _d
+        eff["连接欲"] = eff.get("连接欲", 50) - _d * 0.8
+    if v > 0.4:
+        _d = min(8.0, (v - 0.4) * 15.0)
+        eff["成就欲"] = eff.get("成就欲", 50) + _d
+        eff["表达欲"] = eff.get("表达欲", 50) + _d * 0.8
+    if a > 0.7:
+        _d = min(8.0, (a - 0.7) * 20.0)
+        eff["表达欲"] = eff.get("表达欲", 50) + _d
+        eff["掌控欲"] = eff.get("掌控欲", 50) - _d * 0.6
+
+    # 马斯洛抑制：沿链向上，每层的有效值不能超过"下层满足度"的放大
+    prev_w = 1.0
+    for name in _MASLOW_CHAIN:
+        cur = max(0.0, min(100.0, eff.get(name, 50.0)))
+        w = _maslow_weight(cur)
+        # 本层有效值 = min(本层原值, 下层满足度带来的上限)
+        # Psyche: w(lower) < 1 时上层被压到 w(lower)*threshold 以下
+        cap = _MASLOW_THRESHOLD + (_MASLOW_THRESHOLD * prev_w)  # 下层满→cap=60；下层空→cap=30
+        eff[name] = round(min(cur, max(_MASLOW_THRESHOLD * 0.5, cap if prev_w < 1.0 else cur)), 1)
+        prev_w = min(prev_w, w)
+
+    # 全部钳回 0-100
+    for name in list(eff):
+        eff[name] = round(max(0.0, min(100.0, eff[name])), 1)
+    return eff
+
+
 def desire_satisfy(name: str, amount: float = 15) -> dict:
     """满足某个欲望：把水平往上推（会被 clamp 到 100）。"""
     ensure_home()
