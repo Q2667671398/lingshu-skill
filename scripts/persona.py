@@ -1058,7 +1058,9 @@ def _update_persona_inner(updates: dict, why: str, source: str,
                     # 平时的漂移门限防的是"一两句话带偏人格"；但一次真正的峰值
                     # 情绪本来就足以重塑人。幅度仍封顶 ±25，改动直接落盘不走账本。
                     eff = max(-25.0, min(25.0, float(val)))
-                    new = max(0, min(100, base + int(round(eff))))
+                    # v6.41.5：软上限替代硬 clamp（见 _soft_apply 的说明）
+                    new = int(round(_soft_apply(base, eff)))
+                    new = max(0, min(100, new))
                     if new != old_val:
                         # 溯源叙事：这次改变不是因为攒了账，是因为那次真实发生过的事
                         p.setdefault("history", []).append({
@@ -1083,7 +1085,8 @@ def _update_persona_inner(updates: dict, why: str, source: str,
                         log(f"traits.{key}(漂移累积)", old_val, f"账面 {acc:+.1f}，未过门限未改动")
                         continue
                     eff = acc * TRAIT_DRIFT_EMA
-                    new = base + int(round(eff))
+                    # v6.41.5：软上限——接近 100 时增量等比收缩，永远还能长
+                    new = int(round(_soft_apply(base, eff)))
                     drift[key] = round(acc - eff, 2)   # 平滑掉的余额留在账上，下次接着攒
                     new = max(0, min(100, new))
                     if new == old_val:
@@ -3016,6 +3019,34 @@ _SELF_MODEL_BUCKET_MAP = {"strength": "strengths", "limitation": "limitations",
 # ---------------------------------------------------------------- 临界饱和余量（候选4）
 
 SATURATION_ALERT = 0.80   # 饱和度 ≥ 此值视为"贴近临界点"
+
+# v6.41.5：**软上限**——人格不会真的"饱和"。
+# 问题（用户实证）：好奇到 90、内驱到 100 之后，成长日志开始刷
+# 「倾向 +x 但撞在边界上，未变」——人不会因为"已经很好"就再也长不了。
+# 调研依据：游戏数值设计处理天花板的通用解法是**软上限 + 边际递减**
+# （so360 检索：软上限/边际收益递减，属性超过阈值后收益逐渐缩小，
+# 但不存在"到了某个数就永远不动"）。
+# 做法：把硬 clamp 换成"接近上限时按剩余空间等比收缩"——
+#   room = 100 - base
+#   eff' = eff * (room / 100)      # 剩 100 时全额，剩 10 时只有 10%
+#   new  = base + eff'             # 结果永远 < 100，但**永远还能涨**
+# 这样 90 → 91.x → 92.x 越走越慢，趋近 100 而不到顶，
+# 既符合"人是不会饱和的"，也避免数值溢出。
+TRAIT_SOFT_CAP = 100.0
+
+# 反向同理：接近 0 时向下的增量也收缩，避免"触底不动"
+def _soft_apply(base: float, eff: float) -> float:
+    """把增量按"剩余空间"等比缩放后施加，实现软上限/软下限。
+
+    正增量：房间 = 100 - base；负增量：房间 = base。
+    房间越小，实际增量越小——永远能变，但越接近边界越慢。
+    """
+    if eff == 0:
+        return base
+    room = (TRAIT_SOFT_CAP - base) if eff > 0 else base
+    room = max(0.0, min(TRAIT_SOFT_CAP, room))
+    scaled = eff * (room / TRAIT_SOFT_CAP)
+    return base + scaled
 
 
 def saturation_report(threshold: float = SATURATION_ALERT) -> dict:

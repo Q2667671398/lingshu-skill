@@ -285,6 +285,15 @@ def overview(light: bool = False) -> dict:
             # onboarding 是几个短字段，带上开销可忽略。
             "onboarding": _safe("onboarding",
                                 lambda: (brain.load_persona().get("onboarding") or {}), {}),
+            # v6.41.5：light 模式补 self_model（自我认知四桶）。
+            # 和 onboarding 是同一类 bug（v6.40.1 修过一次、这次又漏了另一个字段）：
+            # core.js:355 与 core-base.js:1446/1458 都读 ov.self_model，
+            # 而面板 30s 轮询走 light → 拿到 undefined → 四桶全显示 0。
+            # 后端 self_model_get() 其实一直有数据（实测 strengths 9 / limitations 20 /
+            # uncertainties 19 / autobiography 2）。
+            # 只取前 3 条 + 截断，控制负载：四桶是"看一眼有没有"的面板摘要，
+            # 不是让面板读全量（全量走 persona self-model CLI）。
+            "self_model": _safe("self_model", _self_model_brief, {}),
         }
 
     records = brain.load_all() + brain.load_archive()
@@ -430,6 +439,31 @@ def _doctor_history(days: int = 30) -> list:
         r = by_day[d]
         r["total"] = r["passes"] + r["warns"] + r["fails"]
         out.append(r)
+    return out
+
+
+def _self_model_brief() -> dict:
+    """自我认知四桶的面板摘要（v6.41.5）。
+
+    为什么单独做截断版：light 轮询每 30s 一次，四桶全量可能有 50 条长文本
+    （实测 strengths 9 + limitations 20 + uncertainties 19 + autobiography 2），
+    原样塞进 light 会让轮询负载从 2.7KB 涨到十几 KB。
+    面板要的是"有没有、大致是什么"，每桶取前 3 条 + 每条截 120 字足够。
+    需要全文走 `brain.py persona self-model` CLI。
+    """
+    try:
+        raw = brain.self_model_get() or {}
+    except Exception as exc:  # noqa: BLE001
+        brain.log_event("panel", f"self_model 读取失败：{exc}", level="warn")
+        return {}
+    out = {}
+    for k in ("strengths", "limitations", "uncertainties", "autobiography"):
+        items = raw.get(k) or []
+        brief = []
+        for x in items[:3]:
+            s = x.get("text") if isinstance(x, dict) else str(x)
+            brief.append(str(s or "")[:120])
+        out[k] = {"count": len(items), "items": brief}
     return out
 
 
