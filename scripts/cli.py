@@ -1821,6 +1821,12 @@ def _main(argv=None) -> int:
                        help="告警阈值（默认 0.80）")
     p_sat.add_argument("--json", action="store_true")
 
+    # v6.41.6 激活系统（借鉴 Anima 的 Scheduler + Drive System）：
+    # 只回答"该不该动 / 为什么动 / 带着什么感觉"，不决定"动什么"。
+    p_act = sub.add_parser("activation",
+                           help="激活系统：闹钟/欲望/情绪/念头四源，判断此刻该不该主动动一下")
+    p_act.add_argument("--json", action="store_true")
+
     # 候选7：跨对话上下文摄取——把别的会话导出的对话增量读成记忆
     p_dlg = sub.add_parser("ingest-dialogues",
                            help="跨对话摄取：把其他会话导出的对话（JSONL/MD/TXT）增量读成记忆")
@@ -3575,6 +3581,15 @@ def _main(argv=None) -> int:
             print(f"告警：{rep['alert_count']} 项已贴近临界，再往同方向调很容易被夹在边界上。")
         else:
             print("无告警：所有 trait 离边界都还有余量。")
+        return 0
+
+    if args.cmd == "activation":
+        import activation as _act
+        rep = _act.check()
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+            return 0
+        print(_act.render(rep))
         return 0
 
 

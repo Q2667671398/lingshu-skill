@@ -96,6 +96,32 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool",
      "hint": "借鉴 Psyche：低层欲望未满足会压制高层（安全欲低 → 求知欲/成就欲被压到 30 档），"
              "且情绪会派生修正六欲（难过时安全欲/连接欲自动下调）。关掉则六欲只按存储值+时间衰减显示"},
+
+    # —— v6.41.6 激活方式（借鉴 Anima 的 Scheduler + Drive System）——
+    # 核心：激活只决定"何时唤醒 + 此刻感觉到什么"，不决定"做什么"。
+    {"key": "activation_alarm_enabled", "group": "激活方式", "label": "闹钟激活",
+     "kind": "bool",
+     "hint": "距上次活动超过设定间隔就提醒动一下。借鉴 Anima 的 Scheduler——只决定何时唤醒"},
+    {"key": "activation_alarm_minutes", "group": "激活方式", "label": "闹钟间隔（分钟）",
+     "kind": "int", "min": 5, "max": 1440, "step": 5,
+     "hint": "闲置超过这么久才算「该动了」；太短会频繁触发，太长会像没脾气"},
+    {"key": "activation_desire_enabled", "group": "激活方式", "label": "欲望激活",
+     "kind": "bool",
+     "hint": "某欲长期未满足（低于阈值）就提醒——借鉴 ClawCreek 的 Drive：强度会积累，"
+             "到条件时进入思考上下文"},
+    {"key": "activation_desire_threshold", "group": "激活方式", "label": "欲望触发阈值",
+     "kind": "int", "min": 5, "max": 80, "step": 5,
+     "hint": "欲望低于此值算「长期未满足」，会建议去做点相关的事"},
+    {"key": "activation_emotion_enabled", "group": "激活方式", "label": "情绪激活",
+     "kind": "bool",
+     "hint": "情绪强度或唤醒度超过阈值时激活——带着情绪说话，而不是平铺直叙"},
+    {"key": "activation_emotion_intensity", "group": "激活方式", "label": "情绪触发强度",
+     "kind": "float", "min": 0.1, "max": 1.0, "step": 0.05,
+     "hint": "情绪强度/唤醒度超过此值才算「值得带着」；调低=更容易被情绪驱动"},
+    {"key": "activation_thought_enabled", "group": "激活方式", "label": "念头激活",
+     "kind": "bool",
+     "hint": "有未完成目标 / 待审核 / 记忆冲突时提醒——借鉴「念起」：读近期状态形成内部念头，"
+             "判断值不值得开口"},
     {"key": "speak_up_prob", "group": "水位与节奏", "label": "主动搭话概率",
      "kind": "float", "min": 0, "max": 1, "step": 0.05,
      "hint": "每轮结束按此概率让灵枢自己说一句（纯模板、不进模型）；0=关闭"},
