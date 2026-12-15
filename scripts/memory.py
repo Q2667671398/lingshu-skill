@@ -1635,6 +1635,16 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
         "id": _new_id(text, ts),
         "created": ts,
         "last_access": ts,
+        # v6.40.1（MQ-002）：时间有效性（双时间轴）。
+        # 借鉴 Zep/Graphiti 的 valid time / transaction time 区分：
+        #   · created     = 入库时间（什么时候被记下来的）
+        #   · valid_from  = 这条事实**从什么时候开始成立**（缺省同 created）
+        #   · valid_to    = 到什么时候失效（None = 仍有效）
+        # 为什么必须和衰减分开：衰减管「还记不记得住」，有效期管「还算不算数」。
+        # 合成一个字段就无法表达"我记得，但它已经过期了"——那正是要回答
+        # "他上个月叫什么"所必需的状态。（调研文档明确列为 P0-2）
+        "valid_from": ts,
+        "valid_to": None,
         "kind": kind if kind in KINDS else "fact",
         "text": text,
         # P1-1 索引法：一句"能看懂"的索引（首句/首分句，≤26 字）。

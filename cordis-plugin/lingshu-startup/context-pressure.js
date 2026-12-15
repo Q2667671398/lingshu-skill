@@ -52,7 +52,24 @@ export function sampleContextPressure(ctx, agent) {
     const session = agent?.session ?? null
     // LS-096（v5.68）：按会话隔离 tokenMeter 压力快照！
     // 旧实现所有会话共用一个 .context-pressure.json，A 会话的水位会触发 B 会话自救。
-    const _sid = String(session?.id ?? session ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+    // v6.40.1 修：原来 `.slice(-40)` 从**尾部**截 40 位——会话 id 一旦超过 40 字符，
+    // 前面的 "sess" 被砍掉，只剩 "ion-<uuid>"，于是文件名变成
+    // `.context-pressure-ion-3953d6f7-….json`（实测记忆库里堆了 8 个这种残片，
+    // 每个会话轮次还在新增，把备份永久文件数一路撑大）。
+    // 改成：保留可读前缀 + 稳定短哈希（同一 id 恒定映射同一文件名，不产生新碎片）。
+    const _rawSid = String(session?.id ?? session ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
+    let _sid
+    if (_rawSid.length <= 40) {
+      _sid = _rawSid
+    } else {
+      // 简单稳定的 32 位 FNV-1a，够用且不引入依赖
+      let _h = 0x811c9dc5
+      for (let _i = 0; _i < _rawSid.length; _i++) {
+        _h ^= _rawSid.charCodeAt(_i)
+        _h = Math.imul(_h, 0x01000193) >>> 0
+      }
+      _sid = `${_rawSid.slice(0, 16)}_${_h.toString(16)}`
+    }
     file = join(dir, `.context-pressure-${_sid}.json`)
     // LS2-144：短效缓存命中检查（500ms 内的缓存读盘复用）
     try {

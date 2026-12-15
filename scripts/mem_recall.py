@@ -45,7 +45,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
            target_user: str | None = None, asker: str | None = None,
            project: str | None = None, agent_id: str | None = None,
            mode: str = "auto", with_evidence: bool = False, _archive_pass: int = 0,
-           since: float | None = None, until: float | None = None) -> list:
+           since: float | None = None, until: float | None = None,
+           history: bool = False) -> list:
     # 依赖转发（v6.32.8 拆分）：调用期解析，函数体未改动。
     DAY = _dep("DAY")
     DEFAULT_STABILITY = _dep("DEFAULT_STABILITY")
@@ -144,6 +145,25 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # 被取代的记忆默认跳过：观念已更新，回忆里只出现新说法；
     # 需要"翻旧账"时走 show 单条查，沿 superseded_by 链还能回溯到旧观念。
     records = [m for m in records if not m.get("superseded_by")]
+    # v6.40.1（MQ-002）：时间有效性过滤——**默认只看"当前还算数"的事实**。
+    # 与上面的 superseded_by 互补而不是重复：
+    #   · superseded_by 回答"被谁取代了"（关系）
+    #   · valid_to      回答"从什么时候起不算数了"（时间边界）
+    # 只有后者才能回答"他上个月叫什么"——需要的是**时间点**，不是一个指针。
+    # 旧记录没有这两个字段（实测 484/484）：缺少按 created 兜底，
+    # 等于"一直有效"，行为与改动前一致，不会误伤历史数据。
+    # history=True 时不过滤，用于翻旧账（面板/CLI 的 --history）。
+    if not history:
+        _now_v = now_ts()
+        def _still_valid(m: dict) -> bool:
+            vt = m.get("valid_to")
+            if vt is None:
+                return True
+            try:
+                return float(vt) > _now_v
+            except (TypeError, ValueError):
+                return True   # 坏值当有效，宁可多给也不静默吞掉
+        records = [m for m in records if _still_valid(m)]
     # #28 冻结的记忆不参与召回（面板/CLI 解冻后立即恢复），show 仍可单条查
     records = [m for m in records if not m.get("frozen")]
     # LS3-149（v6.20.1）：时间窗过滤——--since/--until 精确范围检索。
