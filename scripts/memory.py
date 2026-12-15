@@ -2150,6 +2150,40 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
             if not old_terms or old_text == text:
                 continue
             sim = jaccard(new_terms, old_terms)
+            # v6.40.2（MQ-003）：**同槽位判定**——补 jaccard 抓不到的「改口」。
+            # 实测 jaccard 在改口场景全部失效（低字面重合、高语义冲突）：
+            #   我叫 Alice vs 我叫 Bob        = 0.333
+            #   我的职业是程序员 vs 设计师      = 0.400
+            #   我住在北京 vs 我住在上海        = 0.333
+            # 全部低于 0.55 下限，所以「Alice→Bob」这种最典型的改口检测不到
+            # （mem0 issue #4904 的事故形态：两条并存，模型同时检索到矛盾答案）。
+            _slot_hit = None
+            try:
+                import mem_slot
+                _slot_hit = mem_slot.same_slot_change(text, old_text)
+            except Exception:
+                _slot_hit = None
+            if _slot_hit is not None:
+                _slot, _old_val, _new_val = _slot_hit
+                rec["slot_change"] = {"slot": _slot, "from": _old_val, "to": _new_val}
+                # 用户亲口改口 → 立即取代；AI 来源 → 进待审（与下面的既有策略一致）
+                if source != "user":
+                    old.setdefault("conflicts", [])
+                    if rec_id_pending not in old["conflicts"]:
+                        old["conflicts"].append(rec_id_pending)
+                    old["conflict_flag"] = True
+                    conflicts.append(old["id"])
+                    continue
+                old["superseded_by"] = rec["id"]
+                # MQ-002 联动：被取代时**同时写无效时间**——
+                # superseded_by 说"被谁取代"，valid_to 说"何时起不算数"，两者互补
+                old["valid_to"] = now_ts()
+                old["updated"] = now_ts()
+                rec.setdefault("links", [])
+                if old["id"] not in rec["links"]:
+                    rec["links"].append(old["id"])
+                superseded.append(old["id"])
+                continue
             if 0.55 <= sim < 0.86:
                 # AI 来源：冲突不静默裁决（借鉴 dsh-mneme 矛盾冻结队列）——
                 # 旧说法先不藏（不打 superseded_by，回忆里还能被看到），双方互标
