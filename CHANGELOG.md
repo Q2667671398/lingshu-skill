@@ -1,5 +1,50 @@
 # 更新日志
 
+## v6.41.0（2026-12-15）
+
+### 一、发版一条命令（`scripts/release.py`）
+
+用户要求「每次 push 后都要跑 npm publish」，并且明确接受版本号跳跃。
+但今天已经因为「只推 Gitee、忘了 npm publish」落后了 26 个版本，靠人记必然再漏。
+所以固化成脚本，顺序写死在代码里：
+
+```
+check-version → sync_engine → make_manifest → git commit+push 全部 remote
+  → npm publish → 查 registry 确认落地 → git tag+推 remote
+  → skill install 同步本机副本 → 重启面板
+```
+
+**三条实测教训（都进脚本了）**
+
+1. **`npm publish` 的退出码不可信**。`postpublish` 里 autotag 推 GitHub 失败会让
+   整条命令 `exit 1`，但 npm **其实发成功了**；反向也可能 `exit 0` 却没落地。
+   → 唯一可信判据是 `npm view pkg@ver version` 查得到。脚本每步都查 registry。
+2. **CDN 传播有延迟**。刚 publish 完立刻查可能是 404（今天就被这个骗过，
+   一度以为发布失败）。→ 脚本重试 6 次、每次间隔 5 秒。
+3. **Windows 上 `npm` 是 `npm.cmd`**。`subprocess.run(["npm", ...])` 找不到时
+   **静默返回空、不报错**，表现为「命令成功但没输出」，极难查。
+   → 用 `shutil.which("npm") or "npm.cmd"` 显式解析。
+
+另外：本机只有 `gitee` 一个 remote，没有 `origin`(GitHub)，
+所以 autotag 推 GitHub 必然失败——属预期，脚本按「遍历所有可用 remote」处理。
+
+**tag 必须在 publish 之后打**：tag 要指向包含最终版本号的提交。
+
+### 二、下一句推测（`scripts/predict.py`）
+
+「猜用户下一句原话」几乎必错且错了没价值，所以改成**猜意图类别 + 给依据**：
+
+- 输出 **N 个候选**（各带置信度与理由），不是一句断言
+- **纯规则不调 LLM**：灵枢零依赖、小模型也能跑，每次推测都联网不现实
+- 信号全来自本地现成数据：话题栈（`mem_topic.load_topics`）、
+  最近 2 天记忆的 kind/tags/正文、时段（凌晨/上午/下午/晚上/深夜）
+- 六类意图：修 bug / 调研查资料 / 问进展 / 写代码改功能 / 发布部署 / 闲聊情绪
+- **没有线索时明确弃权**（`candidates` 为空 + note 说明），不硬凑一个猜测
+
+用法：`brain.py predict [--json] [--top N]`
+
+设计取舍：猜中能提前准备（预取记忆、调注入优先级），猜错只是没准备，无副作用。
+
 ## v6.40.4（2026-12-15）
 
 ### 修「备份永远失败」——根因是我自己上轮拆分时的漏绑定
