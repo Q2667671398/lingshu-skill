@@ -1458,6 +1458,9 @@ def _main(argv=None) -> int:
                        help="带证据解引用：做梦合并/蒸馏产物命中时自动附最多 2 条证据原文（#46）")
     p_rec.add_argument("--project", default="",
                        help="项目上下文（第四轮#3）：同项目记忆加分排前（不硬过滤）")
+    p_rec.add_argument("--history", action="store_true",
+                       help="翻旧账：连**已失效**（valid_to 已过）的记忆一起找。"
+                            "默认只返回当前还算数的事实——问「他上个月叫什么」时用这个")
     p_rec.add_argument("--verbatim", metavar="记忆ID",
                        help='按 id 取回这条封存记忆的逐字原文快照（P5 #21 / foldkeep）：'
                             '做梦是有损压缩，用它追溯 AI 有没有改错原文。')
@@ -2746,6 +2749,7 @@ def _main(argv=None) -> int:
             results = recall(query, _fetch_k, include_archive=args.include_archive,
                              mode=args.mode, with_evidence=args.evidence,
                              since=_since, until=_until,
+                             history=bool(getattr(args, "history", False)),
                              project=(getattr(args, "project", "") or "").strip() or None, agent_id=(getattr(args, "agent_id", "") or "").strip() or None)
         else:
             # 只有过滤条件、没有自由文本：直接全库筛，按重要度+新鲜度排序
