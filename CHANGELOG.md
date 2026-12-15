@@ -1,5 +1,48 @@
 # 更新日志
 
+## v6.40.3（2026-12-15）
+
+### 修 log_event 写失败无限递归自爆（用户报的 v6.33.15 bug）
+
+**用户报告完全正确，我复现了**：把 `lingshu.log` 变成目录（写入必失败）后调
+`log_event`，子进程 **45 秒挂死**，与报告一致。
+
+**根因**：`core.py` 的 `log_event` 在 except 分支里**递归调用自己**留痕：
+
+```python
+except Exception as _e:
+    log_event("core", f"静默异常: {_e}", level="warn")   # LS3-OBS
+```
+
+日志持续不可写时，每层都再失败再调用自己；而 `RecursionError` **本身是 `Exception`
+子类**，会被同一个 `except` 接住重试，**永远无法 unwind**。
+尤其讽刺的是，该函数 docstring 一直写着「日志本身绝不当崩溃源——写失败静默跳过」——
+**代码违反了它自己的契约**。
+
+**修法**（采纳用户建议）：拆成「带重入闸的壳 + 实际写入函数」
+- `log_event` 壳：`_LOG_EVENT_BUSY` 重入闸 → 已在写就**直接放弃**（丢一条日志远好过挂死）
+- `_log_event_write`：原写入逻辑，失败只往 stderr 写一行**「日志写入失败，已跳过」**，
+  **绝不回调 `log_event`** —— 结构上不可能成环
+- except 从 `Exception` 放宽到 `BaseException`：`RecursionError` 虽属 Exception，
+  但 `MemoryError` 等极端情况也该被同一道兜底接住
+
+**验证（全部实测，不靠推理）**
+| 项 | 结果 |
+|---|---|
+| 复现（修复前） | 45s **挂死**（超时） |
+| 修复后同一复现 | `SURVIVED_NO_RECURSION`，exit=0 |
+| stderr 留痕 | `[lingshu] 日志写入失败，已跳过：PermissionError…` |
+| 正常写入 | 仍生效（闸没做成"永远不写"） |
+| py_compile | core / growth_skills / safety / memory / mem_recall / cli + engine 副本 **全过** |
+| doctor | **0 FAIL** |
+
+**新增 `test_log_event_no_recursion.py`（7/7 ALL PASS）**：
+在**子进程**里制造不可写日志（真挂死时本进程会一起卡住，测不出结果），
+要求 20s 内返回；另含结构检查（函数体内不得有自调用）+ 正常写入不回归。
+
+**关于"其余 300 处 except 里调 log_event"**：已扫描确认它们都是**叶子调用**
+（写入失败时被重入闸挡住，不会成环），只有 `log_event` 自己那处是自递归。
+
 ## v6.40.2（2026-12-15）
 
 ### MQ-003：同槽位事实变更（改口）——补上 jaccard 抓不到的缺口
