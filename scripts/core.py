@@ -888,10 +888,42 @@ def swallow_report(days: int = 7) -> dict:
     return out
 
 
+_LOG_EVENT_BUSY = False   # log_event 重入闸（见下方 log_event 的说明）
+
+
 def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
     """轻量运行日志（lingshu.log）：锁冲突、内部异常、解析报错等留痕，面板「日志」页可看。
 
     约束：日志本身绝不当崩溃源——写失败静默跳过，不进写锁、不抛异常。
+
+    v6.40.3 修（用户报的 v6.33.15 bug）：**重入闸**。
+    旧实现在 except 分支里 `log_event("core", f"静默异常: {_e}")` **递归调用自己**留痕。
+    日志持续不可写时（沙箱/权限拒绝），递归每层都再失败再调用自己；而 RecursionError
+    本身是 Exception 子类，会被同一个 except 接住重试，**永远无法 unwind**——
+    实测子进程 45 秒挂死，与用户报告一致。
+    现在把"调自己"这条路径彻底剪掉：壳带闸，闸内只做一次实际写入，
+    写失败就静默跳过（符合本函数 docstring 一直承诺的契约）。
+    """
+    global _LOG_EVENT_BUSY
+    if _LOG_EVENT_BUSY:
+        # 已经有一次写入在跑（通常就是它刚失败又回调进来）：直接放弃，
+        # 不再重试、不再递归。日志丢一条远比进程挂死好。
+        return
+    _LOG_EVENT_BUSY = True
+    try:
+        _log_event_write(kind, message, level, **extra)
+    except BaseException:
+        # 含 RecursionError/KeyboardInterrupt 之外的意外：日志绝不当崩溃源
+        pass
+    finally:
+        _LOG_EVENT_BUSY = False
+
+
+def _log_event_write(kind: str, message: str, level: str = "info", **extra) -> None:
+    """log_event 的实际写入。**内部失败只走 stderr 一行，绝不回调 log_event**。
+
+    为什么单独拆出来：旧结构里"写失败留痕"和"写日志"是同一个函数，
+    于是留痕又触发一次写入，形成自递归。拆开后留痕走 stderr，结构上不可能成环。
     """
     if READONLY:
         return
@@ -940,9 +972,15 @@ def log_event(kind: str, message: str, level: str = "info", **extra) -> None:
             pass
         with open(LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except Exception as _e:
-        log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
-        pass
+    except BaseException as _e:
+        # v6.40.3：**只写 stderr，绝不回调 log_event**（旧版这里递归调用自己 → 挂死）。
+        # 用 BaseException 而不是 Exception：RecursionError 虽然是 Exception 子类，
+        # 但 MemoryError 等极端情况也该被同一道兜底接住，日志不该成为崩溃源。
+        try:
+            sys.stderr.write("[lingshu] 日志写入失败，已跳过：%s: %s\n"
+                             % (type(_e).__name__, _e))
+        except BaseException:
+            pass
 
 
 # LS7-PERF（v6.16.1）：config 键校验缓存。
