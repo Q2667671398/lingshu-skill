@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
+import io
 import io as _io
 import json
 import os
@@ -100,6 +102,9 @@ def _vault_crypt(key_enc: bytes, nonce: bytes, data: bytes) -> bytes:
 
 
 def _vault_encrypt(data: bytes, password: str) -> bytes:
+    # v6.40.4：搬进本文件后必须显式绑定 cli 的常量（本函数没有 docstring，
+    # 上次按 docstring 定位的补丁脚本没能插进来，扫描器复查才发现还没绑上）。
+    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
     salt, nonce = os.urandom(16), os.urandom(16)
     key_enc, key_mac = _vault_keys(password, salt)
     ct = _vault_crypt(key_enc, nonce, data)
@@ -110,6 +115,7 @@ def _vault_encrypt(data: bytes, password: str) -> bytes:
 
 
 def _vault_decrypt(blob: bytes, password: str) -> bytes:
+    _VAULT_MAGIC = _cli("_VAULT_MAGIC")   # v6.40.4：同上，必须显式绑定
     if not blob.startswith(_VAULT_MAGIC) or len(blob) < 8 + 32 + 32:
         raise ValueError("不是灵枢加密备份（或文件已损坏）")
     salt, nonce = blob[8:24], blob[24:40]
@@ -124,6 +130,16 @@ def _vault_decrypt(blob: bytes, password: str) -> bytes:
 
 def _open_backup_zip(zp: Path, password: str | None):
     """打开备份 zip：加密备份（magic 头或 .enc 后缀）先用口令解密到内存再开。"""
+    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    # v6.40.4 修：**必须在这里绑 _VAULT_MAGIC**。
+    # 上次把本函数搬进本文件时，只给 cmd_backup/cmd_restore/_vault_keys/_vault_crypt
+    # 加了 _cli() 绑定，漏了这里。后果很严重而且极难查：
+    #   cmd_backup 写完包 → testzip 前调本函数 → NameError → 被外层 except 吞掉
+    #   → intact=False → 误报"testzip 校验失败"并**删掉完全正常的备份包**。
+    # 实测：包本身 6.54 MB / 664 条目 / testzip=None（完好），却被判定为坏包删掉。
+    # 日志里那 11 次 "backup testzip 校验失败" 全部是这个假警报，不是真的坏包。
+    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
     blob_head = zp.read_bytes()[:len(_VAULT_MAGIC)]
     if blob_head == _VAULT_MAGIC or zp.name.endswith(".enc"):
         if not password:
