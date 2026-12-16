@@ -20,6 +20,8 @@ import re
 import time
 from pathlib import Path
 
+import core
+
 MAX_BYTES = 512 * 1024
 
 
@@ -54,7 +56,7 @@ def record(kind: str, msg: str, *, level: str = "warn", ctx: dict | None = None,
         with p.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception as _e:
-        log_event("failures", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("failures", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 

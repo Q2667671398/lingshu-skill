@@ -75,7 +75,7 @@ def alert(d: dict) -> None:
                         f"宿主心跳 {d.get('age_sec')} 秒未更新（阈值 {d.get('max_age_min')} 分钟）",
                         ctx={"pid": d.get("pid")})
     except Exception as _e:
-        log_event("watchdog", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("watchdog", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 

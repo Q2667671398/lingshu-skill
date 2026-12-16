@@ -21,6 +21,8 @@ import os
 import re
 import urllib.request
 
+import core
+
 HEADERS = ("目标", "已做", "未决", "约束", "原话引用")
 DEFAULT_MAX_CHARS = 1500
 
@@ -298,7 +300,7 @@ def openai_chat(prompt: str, cfg: dict, timeout: float | None = None) -> str | N
             with open(os.path.expanduser(_kf), "r", encoding="utf-8") as f:
                 api_key = f.readline().strip()
         except OSError as _e:
-            log_event("summarizer", f"读 api_key_file 失败：{_e}", level="warn")
+            core.log_event("summarizer", f"读 api_key_file 失败：{_e}", level="warn")
     if not api_key:
         key_env = str(cfg.get("api_key_env") or "")
         api_key = os.environ.get(key_env, "") if key_env else ""
@@ -324,7 +326,7 @@ def openai_chat(prompt: str, cfg: dict, timeout: float | None = None) -> str | N
             failures.record("summary.model", f"{type(exc).__name__}: {exc}",
                             ctx={"base_url": base, "model": model})
         except Exception as _e:
-            log_event("summarizer", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("summarizer", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return None
 

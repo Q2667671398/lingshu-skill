@@ -51,7 +51,7 @@ def _desktop_dir() -> Path:
                 if p.is_dir():
                     return p
     except Exception as _e:
-        log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+        core.log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     for name in ("Desktop", "桌面"):
         p = Path.home() / name
@@ -194,7 +194,7 @@ def ensure(name: str = SHORTCUT_NAME, script: Path | None = None) -> dict:
         if not bool(core.load_config().get("desktop_shortcut", True)):
             return {"ok": True, "skipped": True, "reason": "config.desktop_shortcut=false"}
     except Exception as _e:
-        log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("desktop_shortcut", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     if shortcut_exists(name):
         return {"ok": True, "skipped": True, "reason": "桌面已有快捷方式，未改动",

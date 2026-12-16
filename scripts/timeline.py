@@ -49,7 +49,7 @@ def _snapshot_events() -> list:
                         "title": str(s.get("label") or s.get("action") or "快照")[:70],
                         "ref": str(s.get("name") or "")})
     except Exception as _e:
-        log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+        core.log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     return out
 
@@ -61,7 +61,7 @@ def _lesson_events() -> list:
             out.append({"ts": int(_num(r.get("ts"), 0)), "kind": "教训",
                         "title": str(r.get("text") or "")[:70], "ref": r.get("id") or ""})
     except Exception as _e:
-        log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return out
 
@@ -75,7 +75,7 @@ def _gap_events() -> list:
             out.append({"ts": int(_num(m.get("created"), 0)), "kind": "缺口",
                         "title": str(m.get("text") or "")[:70], "ref": m.get("id") or ""})
     except Exception as _e:
-        log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return out
 
@@ -91,7 +91,7 @@ def _stage_event() -> list:
                               f"failures {st.get('failures', 0)} 条）",
                      "ref": ""}]
     except Exception as _e:
-        log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("timeline", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return []
 

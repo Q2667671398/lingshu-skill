@@ -4,6 +4,8 @@
 系统页缓存已热——通过 /api/startup-fast 拿注入包能跳过本进程的
 import brain（~151ms）+ 冷读盘，实测省 ~150-200ms/次。
 
+import core
+
 协议：
 - GET /api/startup-fast?q=<query>&budget=<tokens>
 - 响应 {"packet": str, "via": "serve"}；任何失败返回非 200，调用方回退本进程。
@@ -68,6 +70,6 @@ def _probe_port() -> int:
         if p:
             return p
     except Exception as _e:
-        log_event("startup_fast", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("startup_fast", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return 18997

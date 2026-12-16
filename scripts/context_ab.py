@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import assembler
+import core
 
 MAX_BYTES = 512 * 1024          # 单文件上限，超了轮转成 metrics.jsonl.1
 METRICS_NAME = "metrics.jsonl"
@@ -64,7 +65,7 @@ def _ab_cfg(cfg: dict | None = None) -> dict:
         if isinstance(raw, dict):
             out.update({k: raw[k] for k in AB_DEFAULTS if k in raw})
     except Exception as _e:
-        log_event("context_ab", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("context_ab", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     out["enabled"] = bool(out.get("enabled"))
     out["log"] = bool(out.get("log", True))
