@@ -159,7 +159,7 @@ def snapshot(reason: str = "write", names=None) -> str | None:
         try:
             core.log_event("safety", f"写前快照失败（不影响写入）：{exc}", level="warn")
         except Exception as _e:
-            log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return None
 
@@ -289,7 +289,7 @@ def restore(snap_id: str) -> dict:
         core.log_event("safety", f"已从快照回滚 {snap_id}：{', '.join(restored)}",
                        level="warn")
     except Exception as _e:
-        log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return {"ok": True, "snapshot": src.name, "restored": restored}
 
@@ -305,7 +305,7 @@ def list_snapshots(limit: int = 20) -> list:
         try:
             meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         except Exception as _e:
-            log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         out.append({"id": d.name,
                     "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(d.stat().st_mtime)),
@@ -335,7 +335,7 @@ def _prune() -> None:
                 k += 1
             shutil.move(str(d), str(dst))
         except Exception as _e:
-            log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 

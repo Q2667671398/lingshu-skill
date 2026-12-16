@@ -36,6 +36,7 @@ for _s in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brain  # noqa: E402
+import core  # noqa: E402
 
 HOME = brain.HOME
 KNOWLEDGE_FILE = HOME / "knowledge.jsonl"
@@ -768,7 +769,7 @@ def apply_tidy(result: dict) -> dict:
             data["applied_result"] = done
             brain.atomic_json(pending, data)
         except Exception as _e:
-            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
     return done
 
@@ -1080,7 +1081,7 @@ def ext_injections(ctx: dict | None = None) -> list:
     if not exts:
         return out
     if not brain.load_config().get("extensions_enabled", False):
-        log_event("ext", f"发现 {len(exts)} 个未启用的扩展模块（extensions_enabled=false），未执行其代码", level="info")
+        core.log_event("ext", f"发现 {len(exts)} 个未启用的扩展模块（extensions_enabled=false），未执行其代码", level="info")
         return [("_disabled_hint",
                  "发现未启用扩展：extensions/ 里有扩展模块但默认未启用（安全考虑，扩展是任意代码）。"
                  "确认信任后运行 `config set extensions_enabled true` 开启。")]
@@ -1093,7 +1094,7 @@ def ext_injections(ctx: dict | None = None) -> list:
                 if txt and str(txt).strip():
                     out.append((info["name"], str(txt).strip()[:800]))   # 截断，防撑爆注入预算
         except Exception as _e:
-            log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     return out
 
@@ -1925,7 +1926,7 @@ def _run(argv=None) -> int:
                                   f"skill use --auto：{state}，保证新会话可调",
                                   [res["path"]])
                 except Exception as _e:
-                    log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                    core.log_event("growth", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             return 0
         if args.act == "borrow":

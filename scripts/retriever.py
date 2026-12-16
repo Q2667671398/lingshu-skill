@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import urllib.request
 
+import core
+
 DEFAULT_BUDGET_TOKENS = 800
 CHARS_PER_TOKEN = 2
 
@@ -84,7 +86,7 @@ def http_search(query: str, k: int = 20, *, cfg: dict | None = None, call=None,
             failures.record("retriever.session_rag", f"{type(exc).__name__}: {exc}",
                             ctx={"url": url})
         except Exception as _e:
-            log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
         return None
 
@@ -101,7 +103,7 @@ def recall_search(query: str, k: int = 20) -> list[dict]:
         try:
             m, score, _parts = item
         except Exception as _e:
-            log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("retriever", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         out.append({
             "id": str(m.get("id") or ""),

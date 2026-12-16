@@ -37,6 +37,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import core
+
 ROOT = Path(__file__).resolve().parent
 SKILL_ROOT = ROOT.parent
 BASELINE = SKILL_ROOT / "tests" / "behavior-baseline.json"
@@ -109,7 +111,7 @@ def _pin_times(home: Path) -> None:
             try:
                 rows.append(json.loads(line))
             except Exception as _e:
-                log_event("behavior_baseline", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+                core.log_event("behavior_baseline", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                 continue
         # **只按 text 定序**，不看 created：6 条种子在同一秒内写入时 created 相等，
         # 但只要写入跨过秒边界（实测 1/3 概率），按 created 排序的结果就每次不同，

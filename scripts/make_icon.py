@@ -18,6 +18,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
+import core
+
 BG = (10, 12, 15, 255)          # --bg
 BG2 = (21, 26, 33, 255)         # --surface2（底部渐深，做出体积感）
 AMBER = (217, 164, 65, 255)     # --amber
@@ -171,7 +173,7 @@ def _ensure_utf8_stdout() -> None:
                         io.TextIOWrapper(_buf, encoding="utf-8", errors="replace",
                                          line_buffering=True))
         except Exception as _e:
-            log_event("make_icon", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+            core.log_event("make_icon", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
 
 

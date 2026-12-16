@@ -314,6 +314,7 @@ def pick_backup_dir(home: Path | str) -> Path:
 
     返回的目录保证**已经存在且可写**（除极端情况）。
     """
+    import core  # LS3-247: 惰性导入（避免 core<->safety 循环导入）
     home = _expand(home)
     for cand in backup_dir_candidates(home):
         try:
@@ -323,13 +324,13 @@ def pick_backup_dir(home: Path | str) -> Path:
             probe.unlink()
             return cand
         except Exception as _e:
-            log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
     fallback = home / "backups"
     try:
         fallback.mkdir(parents=True, exist_ok=True)
     except Exception as _e:
-        log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("safety", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
     return fallback
 

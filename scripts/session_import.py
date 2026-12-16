@@ -540,7 +540,7 @@ def save_seen_keys(keys: set) -> None:
         tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)   # 原子替换，避免写一半被读到
     except Exception as _e:
-        log_event("session_import", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        core.log_event("session_import", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
 
 

@@ -25,6 +25,8 @@ import re
 import urllib.parse
 import urllib.request
 
+import core
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 MAX_HTML = 4 << 20     # 4MB 上限，防超大页面拖死
@@ -99,7 +101,7 @@ def search(query: str, n: int = 8, timeout: float = 12.0) -> dict:
                     pad = "=" * (-len(u) % 4)
                     url = base64.urlsafe_b64decode(u + pad).decode("utf-8", "replace")
                 except Exception as _e:
-                    log_event("web_research", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+                    core.log_event("web_research", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
                     pass
         seen.add(url)
         out.append({"title": title, "url": url})

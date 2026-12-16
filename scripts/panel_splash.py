@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import tkinter as tk
 
+import core
+
 # 与面板同一套色：--bg #0a0c0f / --amber #d9a441 / --faint #5d646e
 BG = "#0a0c0f"
 AMBER = "#d9a441"
@@ -70,7 +72,7 @@ class Splash:
             try:
                 self.root.attributes("-alpha", 0.0)   # 显示瞬间也不透明白闪
             except Exception as _e:
-                log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             self.root.configure(bg=BG)
             _center(self.root)
@@ -86,7 +88,7 @@ class Splash:
             try:
                 self.root.attributes("-alpha", 0.97)
             except Exception as _e:
-                log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
         except Exception:
             # 没有 tkinter / 没有显示环境：静默降级，绝不阻断启动
@@ -147,7 +149,7 @@ class Splash:
             if self.canvas is not None:
                 self.canvas.itemconfigure(self.txt, text=text)
         except Exception as _e:
-            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def close(self) -> None:
@@ -156,14 +158,14 @@ class Splash:
             if self.root is not None:
                 self.root.after(0, self._destroy)
         except Exception as _e:
-            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def _destroy(self) -> None:
         try:
             self.root.destroy()
         except Exception as _e:
-            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
     def run(self) -> None:
@@ -173,7 +175,7 @@ class Splash:
         try:
             self.root.mainloop()
         except Exception as _e:
-            log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("panel_splash", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
 

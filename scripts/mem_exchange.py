@@ -14,6 +14,8 @@
 from __future__ import annotations
 
 import json
+
+import core
 import re
 import time
 from pathlib import Path
@@ -74,12 +76,12 @@ def export_exchange(out_path: str | None = None, include_dust: bool = True,
         try:
             payload["affection"] = _emo.affection_state()
         except Exception as _e:
-            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+            core.log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
             pass
 
     out = Path(out_path) if out_path else HOME / f"memexchange-{time.strftime('%Y%m%d-%H%M%S')}.json"
     atomic_json(out, payload)
-    log_event("exchange", f"导出记忆交换文件 {out}（{len(docs)} 条记忆 / {len(edges)} 条关联边）")
+    core.log_event("exchange", f"导出记忆交换文件 {out}（{len(docs)} 条记忆 / {len(edges)} 条关联边）")
     return {"ok": True, "out": str(out), "counts": payload["counts"]}
 
 
@@ -182,7 +184,7 @@ def import_exchange(src_path: str, dry_run: bool = False,
                         break
                 _mem.save_all(allm)
         except Exception as exc:
-            log_event("exchange", f"导入单条失败（跳过）：{exc}", level="warn")
+            core.log_event("exchange", f"导入单条失败（跳过）：{exc}", level="warn")
             skipped += 1
 
     result = {"ok": True, "format": fmt, "added": added, "skipped": skipped,
@@ -207,15 +209,15 @@ def import_exchange(src_path: str, dry_run: bool = False,
                             })
                             imported_assoc += 1
                         except Exception as _e:
-                            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
+                            core.log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
                             pass
                 if imported_assoc:
-                    log_event("exchange", f"恢复关联边 {imported_assoc}/{len(assoc_edges)} 条")
+                    core.log_event("exchange", f"恢复关联边 {imported_assoc}/{len(assoc_edges)} 条")
         except Exception as _e:
-            log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("mem_exchange", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
 
-    log_event("exchange",
+    core.log_event("exchange",
               f"导入交换文件 {src.name}（{fmt}）：新增 {added} / 跳过 {skipped} / 共 {len(docs)}"
               + ("（dry-run 未写盘）" if dry_run else ""))
     return result

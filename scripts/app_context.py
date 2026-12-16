@@ -61,7 +61,7 @@ def _load_json(path: Path):
         if path.is_file():
             return json.loads(path.read_text(encoding="utf-8", errors="replace") or "null")
     except Exception as _e:
-        log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+        core.log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
         pass
     return None
 
@@ -131,7 +131,7 @@ def _find_workspace(cwd: str | None = None):
         try:
             wp = _norm(p)
         except Exception as _e:
-            log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            core.log_event("app_context", f"静默异常: {_e}", level="warn")  # LS3-OBS
             continue
         if want == wp or want.startswith(wp + os.sep):
             if len(wp) > best_len:
