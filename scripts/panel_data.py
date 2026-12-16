@@ -197,3 +197,93 @@ def data_stats() -> dict:
         out["layers"][name.replace(".jsonl", "")] = {"count": n, "bytes": size}
         out["total_bytes"] += size
     return out
+
+
+# ---------------------------------------------------------------- 旧路径管理
+def list_legacy_dirs() -> list[dict]:
+    """列出历史备份目录：改过「备份位置」后留下的旧目录。
+
+    返回每项的：路径、是否存在、其中 zip 数量与总大小、是否与当前目录重复。
+    """
+    try:
+        cfg = core.load_config() or {}
+    except Exception:
+        return []
+    cur = ""
+    try:
+        cur = str(_backup_dir())
+    except Exception:
+        pass
+    out = []
+    for raw in (cfg.get("backup_dir_legacy") or []):
+        p = Path(str(raw)).expanduser()
+        item = {"path": str(p), "exists": p.is_dir(),
+                "is_current": str(p) == cur, "count": 0, "size": 0}
+        try:
+            if p.is_dir():
+                zips = list(p.glob("*.zip")) + list(p.glob("*.zip.enc"))
+                item["count"] = len(zips)
+                item["size"] = sum(z.stat().st_size for z in zips if z.is_file())
+        except Exception:
+            pass
+        out.append(item)
+    return out
+
+
+def purge_legacy_dir(path: str) -> dict:
+    """把旧备份目录**移入垃圾桶**（只移不删），并记一条说明。
+
+    安全约束：拒绝移走当前正在用的备份目录；路径必须在历史清单里。
+    """
+    import shutil
+    try:
+        cfg = core.load_config() or {}
+    except Exception:
+        cfg = {}
+    hist = [str(x) for x in (cfg.get("backup_dir_legacy") or [])]
+    p = Path(str(path)).expanduser()
+    if str(p) not in hist and str(Path(str(path))) not in hist:
+        raise PermissionError("这个目录不在历史清单里，拒绝清理")
+    try:
+        if p.resolve() == _backup_dir().resolve():
+            raise PermissionError("这是当前正在使用的备份目录，不能清理")
+    except PermissionError:
+        raise
+    except Exception:
+        pass
+    if not p.is_dir():
+        # 目录已不存在：只从历史里去掉
+        _drop_legacy(str(p))
+        return {"moved": 0, "removed_from_history": True}
+
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    trash = Path(core.HOME) / "trash"
+    dst = trash / f"{stamp}_旧备份目录_{p.name}"
+    moved = 0
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        for f in p.iterdir():
+            if f.is_file() and (f.name.endswith(".zip") or f.name.endswith(".zip.enc")
+                                or f.name.endswith(".sha256")):
+                dst.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), str(dst / f.name))
+                moved += 1
+        if dst.is_dir():
+            (dst / "来源说明.txt").write_text(
+                f"原位置：{p}\n清理时间：{stamp}\n原因：面板改过备份位置后清理旧目录\n"
+                f"这是「只移不删」，需要可原样搬回。\n", encoding="utf-8")
+    finally:
+        pass
+    _drop_legacy(str(p))
+    return {"moved": moved, "trash": str(dst)}
+
+
+def _drop_legacy(path: str) -> None:
+    """把某个路径从历史清单里去掉。"""
+    try:
+        cfg = core.load_config() or {}
+        hist = [str(x) for x in (cfg.get("backup_dir_legacy") or [])
+                if str(x) != path]
+        core.config_set("backup_dir_legacy", json.dumps(hist, ensure_ascii=False))
+    except Exception:
+        pass

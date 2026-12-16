@@ -1079,10 +1079,29 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
             try:
-                log_event("inject",
-                          f"注入包超 char_budget（{_before}>{char_budget}），按优先级整段丢弃："
-                          f"{'、'.join(sorted(_drop))}（省 {_before - _size()} 字符）",
-                          level="info")
+                # v6.41.13：降噪。
+                # 这条原来是每轮必记的 info —— 而它描述的其实是**正常工作机制**：
+                # 预算紧时按优先级丢可丢段、保住 persona/water（不可丢段）。
+                # 实测 12-16 10:56~10:57 一分钟内连记 8 条，全是同一件事，
+                # 日志被淹，反而掩盖真正的问题。
+                # 现在只在两种情况下记：
+                #   ① 丢弃量异常大（说明不可丢段把可丢段挤光了，值得看）
+                #   ② 本进程第一次发生（保持可观测，又不刷屏）
+                _saved = _before - _size()
+                _big_drop = _saved >= 2500
+                global _INJECT_DROP_NOTICED
+                try:
+                    _INJECT_DROP_NOTICED
+                except NameError:
+                    _INJECT_DROP_NOTICED = False
+                _first = not _INJECT_DROP_NOTICED
+                if _big_drop or _first:
+                    _INJECT_DROP_NOTICED = True
+                    log_event("inject",
+                              f"注入包超 char_budget（{_before}>{char_budget}），按优先级整段丢弃："
+                              f"{'、'.join(sorted(_drop))}（省 {_saved} 字符）"
+                              + ("" if _big_drop else "［本次进程内只记一次］"),
+                              level="info")
             except Exception as _e:
                 log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass

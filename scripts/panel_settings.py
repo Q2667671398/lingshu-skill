@@ -281,5 +281,37 @@ def set_value(key: str, raw) -> Any:
     if not spec:
         raise KeyError(f"不允许从面板修改这个配置：{key}")
     val = coerce(spec, raw)
+    # 2026-12-16：改「备份位置」时把旧值记进历史，供数据页展示「旧路径」并清理。
+    # 只记非空且与当前不同的值；最多留 8 条，避免无限增长。
+    if key == "backup_dir":
+        try:
+            import core as _core
+            _cfg = _core.load_config() or {}
+            _prev = str(_cfg.get("backup_dir") or "").strip()
+            _new = str(val).strip()
+            _cand: list[str] = []
+            if _prev and _prev != _new:
+                _cand.append(_prev)
+            if _prev != _new:
+                # 首次设置（旧值为空）时，实际在用的是「自动选址」目录；
+                # 那个目录里若真有备份包，同样要记进历史，否则清不掉。
+                try:
+                    import safety as _sf
+                    _auto = str(_sf.pick_backup_dir(_core.HOME))
+                    if _auto and _auto != _new and _auto not in _cand:
+                        _d = __import__("pathlib").Path(_auto)
+                        if _d.is_dir() and any(_d.glob("*.zip")):
+                            _cand.append(_auto)
+                except Exception:
+                    pass
+            if _cand:
+                _hist = [str(x) for x in (_cfg.get("backup_dir_legacy") or []) if str(x).strip()]
+                for _c in _cand:
+                    if _c not in _hist:
+                        _hist.insert(0, _c)
+                _core.config_set("backup_dir_legacy",
+                                 json.dumps(_hist[:8], ensure_ascii=False))
+        except Exception:
+            pass
     core.config_set(key, json.dumps(val, ensure_ascii=False))
     return val
