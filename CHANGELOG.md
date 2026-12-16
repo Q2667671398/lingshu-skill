@@ -1,5 +1,53 @@
 # 更新日志
 
+## v6.41.14（2026-12-16）
+
+### LS3-239：元认知闭环（建议 → 回看是否真的生效）
+
+**问题**：灵枢会给出各种建议（"该压缩了""该收尾了""情绪太激动先冷静"），
+但**给完就结束**——没有任何机制检查：真的照做了吗？没照做是建议不对还是提醒不够响？
+结果就是同一条没用的提醒被无限重复。
+
+**借鉴 Psyche `metacognition.ts`** 的闭环：
+
+    调节动作 → 生效窗口 → 下一轮回看：converging / holding / diverging
+
+- `converging`：指标朝期望方向变 → 建议有效，保持
+- `holding`：窗口内没变化 → 可能不够响或时机不对
+- `diverging`：反向变化 → 建议可能错了，该撤回
+- `stale`：没有可测指标，无法验证，过期归档
+
+**新增 `scripts/metacog.py`**（零依赖、纯本地）
+
+1. `advise(key, text, metric, expect, window_hours)` 登记建议 + 记录**指标基线快照**
+2. `review()` 回看：重新测量指标，与基线比对，判三态
+3. `stats()` 汇总长期无效的建议（`holding + diverging ≥ 50%` 且总数 ≥2）
+
+**指标全部复用已有能力，不新增埋点**
+| 指标 | 来源 |
+|---|---|
+| `water` | 上下文水位（`memory._water_level`） |
+| `pending` | 待审核记忆条数 |
+| `unresolved` | 未完成 intent 数 |
+| `mood_intensity` | 情绪强度 |
+
+**CLI**
+```
+brain.py metacog advise compress "该压缩了" --metric water --expect down
+brain.py metacog review
+brain.py metacog stats
+brain.py metacog list
+```
+
+**踩的坑（已写进注释与测试）**
+1. `_water_level` 定义在 **memory.py 而非 core**（core 里只是被 `globals().update` 合并过，
+   `hasattr(core, ...)` 为 False）→ 第一版基线永远是 None，静默失效
+2. `_judge` 会**重新测量**指标，不接受外部塞进来的 `current`——
+   测试第一版直接把 current 写进去被覆盖，导致假失败
+
+**测试** `test_metacog.py` **13 项全过**，覆盖三态判定、窗口过期、长期无效识别、
+同 key 去重、未知指标拒绝。
+
 ## v6.41.13（2026-12-16）
 
 ### LS3-237 / 238 / 240：教训检索入口、趋势聚合、面板二次确认

@@ -258,6 +258,25 @@ def backup_dir_candidates(home: Path | str) -> list[Path]:
     刻意不再用 ~/Documents 和 ~/Desktop：那正是会被整片清掉的地方。
     """
     home = _expand(home)
+    # 2026-12-16：显式覆盖 + 临时 home 隔离
+    # ① BRAIN_BACKUP_DIR：测试/运维可把备份指到指定目录（最高优先）
+    # ② home 位于系统临时目录时，一律落在 home/backups——防止测试产物写进真实
+    #    备份盘（曾实测 8 个「0 条目」空备份污染 D:\brain-memory-backups，
+    #    还会顺带触发保留策略误删真备份）
+    forced = (os.environ.get("BRAIN_BACKUP_DIR") or "").strip()
+    if forced:
+        return [Path(forced)]
+    try:
+        import tempfile as _tf
+        _tmp = Path(_tf.gettempdir()).resolve()
+        # Windows 8.3 短名（ADMINI~1）与长名（Administrator）必须规范化后再比，
+        # 否则同一个目录会被判成两个不同路径，隔离失效（实测踩过）
+        _home_r = Path(home).resolve()
+        if _tmp == _home_r or _tmp in _home_r.parents:
+            return [home / "backups"]
+    except Exception:
+        pass
+
     out: list[Path] = []
     if sys.platform == "win32":
         for root in _windows_drives():
