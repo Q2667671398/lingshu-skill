@@ -208,6 +208,29 @@ def main(argv=None) -> int:
             return 1
 
     # ② 提交并推送
+    # ⓪c v6.41.17：**提交前再验一次 manifest 一致性**（npm 6.41.15 事故）。
+    # 事故经过：并发会话改了 app_context.py / memory.py / panel_server.py，
+    # 但没重算 manifest.json，于是发出去的包里**清单哈希和文件对不上**。
+    # `skill install` 的校验是 fail-closed 的（防止装坏包），
+    # 结果用户装任何版本都被这 3 个文件拦下 → 整体拒绝。
+    # 更难查的是：包里文件本身完全一致（从 npm 重新下载对比哈希也相同），
+    # 只有 manifest 自己和他的文件不一致 —— 看着像用户环境问题，其实是发布缺陷。
+    _run(["git", "add", "-A"])
+    _rc_m, _out_m, _ = _run([sys.executable, "scripts/make_manifest.py", "--check"])
+    if _rc_m != 0:
+        print("[警告] manifest 与文件不一致，重新生成后复验", file=sys.stderr)
+        _run([sys.executable, "scripts/make_manifest.py"])
+        _run(["git", "add", "-A"])
+        _rc_m, _out_m, _ = _run([sys.executable, "scripts/make_manifest.py", "--check"])
+        if _rc_m != 0:
+            print("[失败] manifest 复验仍不一致，**不发布**（会导致装包校验失败）：",
+                  file=sys.stderr)
+            for _ml in (_out_m or "").strip().splitlines()[-4:]:
+                print("   " + _ml[:110], file=sys.stderr)
+            return 1
+        print("[OK] manifest 已重算并通过复验")
+    else:
+        print("[OK] manifest 与文件一致")
     _run(["git", "add", "-A"])
     rc, _, _ = _run(["git", "diff", "--cached", "--quiet"])
     if rc != 0:
