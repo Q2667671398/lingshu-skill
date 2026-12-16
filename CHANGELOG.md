@@ -1,5 +1,55 @@
 # 更新日志
 
+## v6.41.12（2026-12-16）
+
+### 清掉日志里四类噪声，其中一条在偷偷删备份
+
+用户让"把灵枢日志修一下"。打开日志看到 14 条 error + 64 条 warn，逐类查完：
+
+**① 最严重：`backup testzip 校验失败，坏包已删除` × 14 —— 每删一次就是一个完好的备份**
+`cli_backup._open_backup_zip()` 开头有 `_VAULT_MAGIC = _cli("_VAULT_MAGIC")`，
+而 `_cli()` 是 `sys.modules["cli"]` 取值 —— **cli 未注册时抛 KeyError**。
+这个异常被备份流程外层 `except` 吞掉 → `intact=False` → 判定"坏包"→ **删掉完全正常的 zip**。
+实测证据：包本身 6.54 MB / 664 条目 / `testzip=None`（完好），却被判坏包。
+修三处：
+- `_cli()` 加三级降级（cli → core → 本模块全局），不再抛 KeyError
+- 新增 `_vault_magic()` + `_VAULT_MAGIC_FALLBACK = b"LSVAULT1"` 本文件权威兜底
+  （`_VAULT_MAGIC` 原本只定义在 cli.py:83，cli_backup 却处处要用）
+- 清掉重复绑定（`_open_backup_zip` 里同一行写了两遍）与 `_vault_crypt` 里的死代码
+
+**② `注入包超 char_budget（4357>1500）` × 12 —— 地板写死 1500，但不可丢段已涨到 4357**
+`_IMMUTABLE_FLOOR = 1500` 是按"不可丢段 1270"标定的，可那个数会漂
+（persona 长出新习惯/洞见、水位守则变长）。地板太低 → 每轮丢掉**全部**可丢段
+（dynamic/mistakes/recent/rules/skills）仍超预算 → 刷 info，而真正要看的实时信息被饿死。
+改为**动态地板**：取 `config.inject_immutable_chars × 1.10`，首次默认 1600
+（实测 persona 777 + water 233 + other 402 = 1412，×1.13）。
+
+**③ `embedding 调用失败，300 秒内不再重试` × 4 —— Ollama 根本没部署**
+用户昨天已把 Ollama 开机自启关掉，而 `embed.url` 还留着 localhost:11434 的历史配置，
+于是每次召回都连一次、失败、记一条 warn。在「零依赖铁律」下这本来就是预期行为
+（`fallback_embed` 字符级 hash 接管）。
+注意：**`core.log_event` 不按 level 过滤**（源码里没有任何门槛），所以写 `debug` 照样落盘
+——只能不写。改成"连接类错误 + fallback 已开 → 进程内只记一次 info"。
+
+**④ 备份时单文件消失拖垮整包（`test_backup_robustness` 长期失败的真因）**
+原逻辑把 **「文件消失」和「读故障」混成一类**：`cortex.jsonl` 在打包中被并发删掉
+（FileNotFoundError）也触发 `raise` → 整个备份 rc=2 失败。
+现在分开：`FileNotFoundError`/errno 2 = 文件不存在 → **跳过**（它已不在库里，
+备份不含它才是对的）；`PermissionError`/EIO = 文件在但读不出 → 核心文件才中止
+（这类才是真故障，强行跳过会产出"看起来成功其实缺核心数据"的假备份）。
+
+**⑤ 顺带：进度显示 `3500/3029（115%）`**
+分母 `_bk_total` 在递归遍历中持续增长，`min()` 夹住并把百分比封顶 99。
+
+**⑥ 顺带修两个"测试与实现错位"**（`test_backup_safety_group`）
+`cmd_backup` 搬进 `cli_backup.py` 后，测试还在 patch `cli.HOME` / `cli._vault_encrypt`
+—— 打不到真身，护栏被测成空转（实测 rc=0 未拒绝危险根目录）。
+改为同时 patch `cli_backup.HOME` / `cli_backup._vault_encrypt`。
+
+**验证**：实跑 `recall` + `backup`，日志**新增 1 行、0 warn / 0 error**；
+备份 688 文件成功。测试：backup **8/8**（原 6/8）· memory 10/10 · context 9/9 · panel 16/16。
+
+---
 ## v6.41.11（2026-12-16）
 
 ### 修 v6.41.10 发出去的坏代码 + 发版流程补两道闸
