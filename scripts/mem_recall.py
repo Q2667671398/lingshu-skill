@@ -1212,7 +1212,7 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                     "shared_rare": cnt,
                 })
     except Exception as exc:  # noqa: BLE001 —— 自举失败不能拖垮整个图
-        brain.log_event("growth", f"联想图孤立自举失败：{exc}", level="warn")
+        log_event("growth", f"联想图孤立自举失败：{exc}", level="warn")
 
     edges.extend(boot_edges)
 
@@ -1307,7 +1307,7 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 merged += 1
                 main_set.add(head)
     except Exception as exc:  # noqa: BLE001
-        brain.log_event("growth", f"联想图连通分量合并失败：{exc}", level="warn")
+        log_event("growth", f"联想图连通分量合并失败：{exc}", level="warn")
 
     # 连通性自检：从人格出发 BFS，任何不可达的记忆都要报出来（不静默）
     adj = {}
@@ -1443,7 +1443,7 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 cluster_of[mid] = cid
         communities.sort(key=lambda c: -c["size"])
     except Exception as exc:  # noqa: BLE001 —— 聚类失败降级为"没有簇"，不影响出图
-        brain.log_event("growth", f"联想图聚类失败：{exc}", level="warn")
+        log_event("growth", f"联想图聚类失败：{exc}", level="warn")
         communities, cluster_of = [], {}
 
     # ---------------------------------------------------------------- 分层社区（第二层）
@@ -1516,7 +1516,7 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 if cid in cid2parent:
                     super_of[mid] = cid2parent[cid]
     except Exception as exc:  # noqa: BLE001 —— 第二层失败就只保留第一层
-        brain.log_event("growth", f"联想图分层社区失败：{exc}", level="warn")
+        log_event("growth", f"联想图分层社区失败：{exc}", level="warn")
         super_of = {}
 
     # ---------------------------------------------------------------- 双时态 + 边证据

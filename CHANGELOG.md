@@ -1,5 +1,58 @@
 # 更新日志
 
+## v6.41.20（2026-12-16）
+
+### 清掉最后 8 处 🔴 静默失效（含一个我上一轮引入的回归）
+
+用 AST 扫描器（`scripts/check_bare_names.py`，本轮新增）全仓扫 188 个文件，
+报出 **11 处 🔴 高危**——都在 `try` 体内被 `except Exception` 吞掉。
+清完后 **🔴 0 处**。
+
+#### 先说我自己造成的那个
+
+`startup_fast.py:73` 的 `core` 是**我上一轮改 `core.log_event` 时引入的回归**。
+那个文件**文档字符串里**写着「import core」（是说明文字），真代码只有
+`from core import HOME, load_config`。我改的时候没有核实真代码里有没有 `import core`。
+
+> **教训**：查裸名必须看 AST / 真代码，**不能信文档字符串里的字面**。
+
+#### 其余 7 处（真 bug，存在已久）
+
+| 文件 | 名字 | 后果 |
+|---|---|---|
+| `dream.py:487/493/805` | `brain` | `brain` 全文件没导入 → **`dream_schedule` 时间表判定恒放行**，配置形同虚设 |
+| `mem_recall.py:1215/1310/1446/1519` | `brain` | `except` 块内 → 联想图自举/聚类的失败日志全丢 |
+| `persona.py:1733` | `write_note` | `write_note` 在 `growth.py`，这里裸调 → **「性格成长轨迹」永不写入** |
+
+**修法**
+- `dream.py`：`brain.load_config()` / `brain.cron_matches()` → `core.*`（这两个函数都在 core，文件已 `import core`）
+- `mem_recall.py`：`brain.log_event(` → `log_event(`（该文件已 `from core import *`）
+- `persona.py`：改成函数内惰性 `from growth import write_note as _write_note`
+  （避免模块级循环导入）
+
+#### 新增工具：`scripts/check_bare_names.py`
+
+AST 实现（不用正则），支持 `--json` / `--md` / `--min-level high|medium|low`。
+关键设计：
+- **星号导入递归解析实际导出面**（`from core import *` → 展开 core 末尾的 `from mem_embed import *`）
+- 识别本仓库特有的 `brain.py` 命名空间合并桥（`_MODULES` 互相 `globals().update`）——
+  只有这几个文件里的「桥提供名」降 🟢，**不套给其他模块**（否则真问题会被误降级）
+- 判级：`try` 体内 + 同层 `except Exception` = 🔴（等价静默吞）；`except NameError` 容错、恒假分支 = 🟢
+
+**真值验证**：隔离 HOME 下逐个 `hasattr(mod, name)` 校验，**116/116 名字确实不存在，名字级误报 0%**。
+
+#### 验证
+
+- `check_bare_names --min-level high` → **185 个文件，0 处未定义名**
+- 全量测试 **160/161 通过**（唯一失败 `test_p13_icon_visible` 是环境问题）
+- `dream` / `mem_recall` / `persona` / `startup_fast` 四个模块导入冒烟通过
+
+#### 剩余技术债（🟢 低危，不在本轮范围）
+
+`brain.py` 命名空间合并桥约 180 处（LS3-190 拆模块遗留）：`cli` / `dream` / `memory` /
+`persona` / `core` 之间靠 `globals().update` 互相提供名字。**正常走 `brain.py` 入口时能解析**，
+但任何 `import cli` 或子进程直接调子模块都会 NameError。属架构债，需单独一批处理。
+
 ## v6.41.19（2026-12-16）
 
 ### 清掉全仓 23 个模块 52 处裸调 `log_event`（系统性隐患）

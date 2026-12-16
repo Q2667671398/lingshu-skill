@@ -1730,7 +1730,8 @@ def monthly_drift_selfcheck(days: int = 30) -> dict:
         if _big_drift:
             try:
                 _keys = '; '.join(f"{d.get('key')}" for d in diff[:3])
-                write_note("growth", "性格成长轨迹（漂移超30点）",
+                from growth import write_note as _write_note
+                _write_note("growth", "性格成长轨迹（漂移超30点）",
                            f"月度漂移自检发现特质偏离超 30 点"
                            f"（{len(diff)} 处变动，稳定度 {stability}）。"
                            f"关键变动：{_keys}")

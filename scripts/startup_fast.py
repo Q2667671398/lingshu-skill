@@ -20,6 +20,14 @@ import json
 import urllib.parse
 import urllib.request
 
+# v6.41.20：补模块级 import core。
+# 教训：这个文件**文档字符串里**写着「import core」（是说明文字，不是代码），
+# 我上一轮把 `log_event(` 改成 `core.log_event(` 时没有核实真代码里有没有
+# import core —— 实际只有 `from core import HOME, load_config`。
+# 于是 `_probe_port` 的 except 分支变成 NameError（又被外层 except 吞掉）。
+# 检查裸名时**必须看 AST/真代码，不能信文档字符串里的字面**。
+import core
+
 _FAST_TIMEOUT = 1.2  # 秒
 
 
