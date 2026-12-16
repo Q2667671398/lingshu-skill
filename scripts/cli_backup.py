@@ -382,7 +382,11 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                 # LS2-099（v5.90）：大库备份进度提示（每 500 个文件报一次）
                 _bk_i += 1
                 if _bk_i % 500 == 0:
-                    print(f"  打包中 {_bk_i}/{_bk_total}（{_bk_i * 100 // _bk_total}%）…")
+                    # v6.41.0：分母 `_bk_total` 在递归遍历中会持续增长（先数到 3029，
+                    # 继续走又发现更多文件），于是打出 "3500/3029（115%）"。
+                    # 用 min() 夹住，并且百分比封顶 99（100% 留给"已备份"那行）。
+                    print(f"  打包中 {_bk_i}/{_bk_total}"
+                          f"（{min(99, _bk_i * 100 // max(1, _bk_total))}%）…")
                 if f.is_dir() or "__pycache__" in f.parts:
                     continue
                 if _EXCLUDE_DIR_PARTS & set(f.parts):
@@ -424,10 +428,19 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                         zf.write(f, rel)
                     n += 1
                 except OSError as exc:
-                    # LS-015（v5.60）：严谨区分并发临时文件消失（FileNotFoundError）与严重读取故障（Permission/IOError）！
-                    # 如果是核心关键文件（cortex/hippo/persona/config）读取故障，必须抛出异常导致备份失败，绝不标为成功！
+                    # LS-015（v5.60）原逻辑：核心文件（cortex/hippo/persona/config）读故障就中止。
+                    #
+                    # v6.41.0 修（test_backup_robustness 长期失败的真因）：
+                    # 原实现把 **「文件消失」和「文件读故障」混成一类**，于是 cortex.jsonl
+                    # 在打包过程中被并发删掉/改名（FileNotFoundError）也会触发 raise，
+                    # 整个备份标失败 rc=2 —— 而测试的意图恰恰是"单文件消失不该拖垮整包"。
+                    # 这两件事该分开：
+                    #   · FileNotFoundError = 文件不存在了 → **跳过**（它已不在库里，备份不含它是正确的）
+                    #   · PermissionError / OSError(5/EIO) = 文件在但读不出来 → 核心文件才中止
+                    #     （这类才是真故障：强行跳过会产出"看起来成功其实缺核心数据"的假备份）
+                    _gone = isinstance(exc, FileNotFoundError) or getattr(exc, "errno", None) == 2
                     _is_critical = any(k in rel for k in ("cortex.jsonl", "hippocampus.jsonl", "persona.json", "config.json"))
-                    if _is_critical:
+                    if _is_critical and not _gone:
                         raise RuntimeError(f"备份核心记忆文件读取故障（已中止，不生成残缺包）：{rel} ({exc})") from exc
                     vanished += 1
                     if vanished == 1:

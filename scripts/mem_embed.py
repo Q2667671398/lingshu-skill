@@ -214,8 +214,48 @@ def embed_texts(texts: list) -> list | None:
             pass
         core._EMBED_DOWN_UNTIL = time.time() + _cd
         _save_down_until(core._EMBED_DOWN_UNTIL)
-        core.log_event("embed", f"embedding 调用失败，{int(_cd)} 秒内不再重试，先走降级向量：{exc}",
-                       level="warn")
+        # v6.41.0：告警降噪。
+        # 背景：本机从没部署 Ollama（用户 2026-12-15 已把它的开机自启也关了），
+        # 而 `embed.url` 还留着 http://localhost:11434/api/embeddings 的历史配置，
+        # 于是每次召回都连一次、失败、再记一条 warn —— 日志里 "embedding 调用失败"
+        # 反复刷，看着像系统坏了，其实「零依赖铁律」下本来就走 fallback_embed，
+        # 一切正常。判断依据：
+        #   ① 连接类错误（拒绝连接/超时/NameError）
+        #   ② 且 fallback 已开启
+        # 两条同时成立就只记 debug —— 那是预期行为，不是故障。
+        # 真嵌入配好了又临时挂掉（比如 Ollama 起了但模型没拉）仍走 warn，不丢信号。
+        _err_txt = f"{type(exc).__name__}: {exc}"
+        _conn_err = any(k in _err_txt for k in (
+            "10061", "Connection refused", "actively refused", "timed out",
+            "URLError", "urlopen error", "Name or service not known",
+            "No route to host", "NewConnectionError"))
+        _fb_on = False
+        try:
+            import fallback_embed as _fb_mod
+            _fb_on = bool(_fb_mod.cfg())
+        except Exception:
+            _fb_on = False
+        if _conn_err and _fb_on:
+            # 预期降级：**完全不写日志**。
+            # 查证：core.log_event 不按 level 过滤（源码里没有任何 level 门槛），
+            # 所以写 debug 也会照样落盘、照样刷屏 —— 只能不写。
+            # 改为进程内只记一次（全局标记），够排查用，又不污染日志。
+            global _EMBED_DEGRADED_NOTICED
+            try:
+                _EMBED_DEGRADED_NOTICED
+            except NameError:
+                _EMBED_DEGRADED_NOTICED = False
+            if not _EMBED_DEGRADED_NOTICED:
+                _EMBED_DEGRADED_NOTICED = True
+                core.log_event(
+                    "embed",
+                    "真嵌入不可达且 fallback 已开 —— 后续这类失败不再重复记录"
+                    "（零依赖铁律下属预期行为；要恢复语义嵌入请配 config embed.url）",
+                    level="info")
+        else:
+            core.log_event("embed",
+                           f"embedding 调用失败，{int(_cd)} 秒内不再重试，先走降级向量：{exc}",
+                           level="warn")
     # 降级兜底：真嵌入不可用（未配置/不可达）时用纯 stdlib hash 嵌入接管
     # （config embed.fallback.enabled 默认开）。批量语义：返回等长列表。
     try:
