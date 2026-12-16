@@ -124,7 +124,17 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
              "判断值不值得开口"},
     {"key": "speak_up_prob", "group": "水位与节奏", "label": "主动搭话概率",
      "kind": "float", "min": 0, "max": 1, "step": 0.05,
-     "hint": "每轮结束按此概率让灵枢自己说一句（纯模板、不进模型）；0=关闭"},
+     "hint": "纯概率掷骰子。注意：`主动搭话模式` 为 activation 时此项**不生效**（改由激活系统决定）；"
+             "hybrid 模式下作为兜底；prob 模式下才是唯一依据"},
+    {"key": "speak_up_mode", "group": "激活方式", "label": "主动搭话模式",
+     "kind": "enum", "options": [
+         {"value": "activation", "label": "activation（只看激活，可解释）"},
+         {"value": "hybrid", "label": "hybrid（激活或骰子，过渡用）"},
+         {"value": "prob", "label": "prob（只掷骰子，旧行为）"},
+     ], "default": "activation",
+     "hint": "activation=有激活源触发才开口，理由可解释（推荐）；"
+             "hybrid=激活或概率任一成立；prob=退回旧的纯概率行为。"
+             "觉得太安静的可以调低激活阈值或换 hybrid"},
     {"key": "speak_up_cooldown_min", "group": "水位与节奏", "label": "主动搭话冷却（分钟）",
      "kind": "int", "min": 0, "max": 1440, "step": 5,
      "hint": "两次主动搭话之间至少间隔多久，防刷屏"},

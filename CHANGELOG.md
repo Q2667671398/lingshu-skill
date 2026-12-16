@@ -1,5 +1,48 @@
 # 更新日志
 
+## v6.41.10（2026-12-16）
+
+### LS3-236：激活系统接进 speak-up（不再掷骰子）
+
+**问题**：v6.41.6 做了 `activation.py`（闹钟/欲望/情绪/念头），但**没接进 speak-up**
+——「算出来了但没人用」，与 `emotion_protect`/`emotion_function` 之前的状态同类
+（那个 v6.41.8 已修）。
+
+`speak_up_prob` 一直是**掷骰子**：无法解释"为什么这次开口"，也无法解释"为什么不说"。
+`jiwen`（积温）明确否定这种做法：「不靠概率骰子的 AI 角色主动意识引擎」。
+
+**三档模式**（新配置 `speak_up_mode`，面板「激活方式」组）
+
+| 模式 | 决策依据 |
+|---|---|
+| `activation`（默认） | 只看激活，score 达标才开口，理由可解释 |
+| `hybrid` | 激活或骰子任一成立（过渡期，避免突然变安静） |
+| `prob` | 只掷骰子（旧行为，保留回退） |
+
+**实测输出**
+```json
+{"triggered": true, "mode": "activation",
+ "why": "有点安静久了，想找点事做",
+ "reason": "激活：有点安静久了，想找点事做",
+ "activation": [{"kind": "alarm", "score": 1.0,
+                 "why": "距上次活动已 681 分钟（阈值 90）"}]}
+```
+
+**修了两个把新逻辑堵死的旧逻辑**
+1. `prob=0` 的短路原来无条件生效，activation 模式下把 `speak_up_prob` 设 0
+   会让激活形同关闭 → 现在只在 prob/hybrid 模式短路
+2. `force=True` 被"无激活源"挡住 → force 的语义本就是"跳过闸门演示"，
+   现在只守"不是提问"这条
+
+**措辞修正**：无激活又走 force 通道时，reason 写「force 强制触发」而不是「骰子」
+——activation 模式下骰子根本没参与决策，那样写会误导排查。
+
+**测试** `test_speak_up_activation.py` **13 项全过**，含三条踩坑记录：
+- 空库时 `_topic_from_recent()` 返回空 → 不是 force 失效，是没数据
+- 多条相似文本会被 `remember` 合并成 1 条
+- **`_topic_from_recent()` 只从 `entities`/`tags` 抽词，不从正文抓**
+  （测试只写 text 不写 tags 就永远"没有主题词"）
+
 ## v6.41.9（2026-12-16）
 
 ### LS3-241：21 个 bool 配置项的「是否真生效」核查

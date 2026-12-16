@@ -139,6 +139,18 @@ def main(argv=None) -> int:
         ("生成发布清单", [sys.executable, "scripts/make_manifest.py"]),
     ]
 
+    # R5-10：记忆质量回归。有 QA 集与基线才跑，跌幅 >5pp 由 mem_bench 返回 1 拦下。
+    # 放在同步/清单之前——质量退化的版本不该继续生成派生产物。
+    _bench_qa = ROOT / "测试" / "bench" / "qa.jsonl"
+    _bench_base = ROOT / "测试" / "bench" / "baseline.json"
+    if _bench_qa.exists() and _bench_base.exists():
+        steps.insert(0, ("记忆质量回归", [
+            sys.executable, "scripts/mem_bench.py", "run",
+            "--qa", str(_bench_qa), "--compare", str(_bench_base),
+        ]))
+    else:
+        print("[跳过] 记忆质量回归：缺 测试/bench/qa.jsonl 或 baseline.json（先建基线再纳入门禁）")
+
     if a.dry_run:
         print("\n[dry-run] 将依次执行：")
         for name, _ in steps:

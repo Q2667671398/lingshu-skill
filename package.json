@@ -1,6 +1,6 @@
 {
   "name": "lingshu-skill",
-  "version": "6.41.9",
+  "version": "6.41.10",
   "description": "Brain-inspired persistent memory, persona and growth system for AI coding agents. Local-only, zero-dependency Python. Requires Python 3.10+.",
   "repository": {
     "type": "git",
@@ -37,8 +37,8 @@
     "!scripts/astrbot_plugin_lingshu/engine/scripts/_*"
   ],
   "scripts": {
-    "prepack": "python scripts/npm_prepack.py",
-    "postpublish": "python scripts/autotag.py"
+    "prepack": "node scripts/run_py.js scripts/npm_prepack.py",
+    "postpublish": "node scripts/run_py.js scripts/autotag.py"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^0.2.0-rc.1 || ^0.2.1-alpha.3 || ^0.2.1-rc.1 || ^0.2.1-rc.2 || ^0.2.1-rc.3"

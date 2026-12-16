@@ -40,9 +40,58 @@ __all__ = [
 
 
 def _cli(name):
-    """从 cli 模块取它自己的模块级常量/辅助（调用期解析，避免导入成环）。"""
+    """从 cli 模块取它自己的模块级常量/辅助（调用期解析，避免导入成环）。
+
+    v6.41.0 修（日志里 14 次假警报的根因）：
+    原来直接 `sys.modules["cli"]` —— **cli 还没加载时抛 KeyError**。
+    而调用点全在备份流程里，外层 `except` 一吞，`intact` 就变成 False
+    → 日志报"testzip 校验失败，坏包已删除" → **把完全正常的备份包删掉**。
+    实测证据：包本身 6.54 MB / 664 条目 / testzip=None（完好），却被判坏包。
+    现在按三级降级：cli → core → 全局名，任何一级找到就返回，不再抛。
+    """
     import sys as _s
-    return getattr(_s.modules["cli"], name)
+
+    # ① 首选 cli（正常运行时它在）
+    _m = _s.modules.get("cli")
+    if _m is not None and hasattr(_m, name):
+        return getattr(_m, name)
+
+    # ② 回落 core（这些常量本来就定义在 core，cli 只是转出来）
+    _core = _s.modules.get("core")
+    if _core is not None and hasattr(_core, name):
+        return getattr(_core, name)
+    try:
+        import core as _c2  # noqa: F401
+        if hasattr(_c2, name):
+            return getattr(_c2, name)
+    except Exception:
+        pass
+
+    # ③ 最后看本模块全局（本文件自己也有同名常量）
+    if name in globals():
+        return globals()[name]
+
+    raise AttributeError("_cli: 取不到 %r（cli/core/本模块都没有）" % name)
+
+
+# v6.41.0：本文件自带的常量兜底。
+# `_VAULT_MAGIC` 原本只定义在 cli.py（cli.py:83 = b"LSVAULT1"），
+# 而 cli_backup 的所有函数都要用它。原来靠 `_vault_magic()` 运行期去
+# sys.modules["cli"] 里取——**cli 没加载时必然失败**，异常被外层 except 吞掉后
+# 备份被误判成坏包删掉（日志里 14 次 "testzip 校验失败" 全是这么来的）。
+# 现在这里是权威定义，_cli 首选查 cli 保持兼容，取不到就用本值。
+_VAULT_MAGIC_FALLBACK = b"LSVAULT1"
+
+
+def _vault_magic() -> bytes:
+    """取加密备份魔数：优先 cli 的（保持单一来源），回落到本文件常量。"""
+    import sys as _s
+    _m = _s.modules.get("cli")
+    if _m is not None:
+        v = getattr(_m, "_VAULT_MAGIC", None)
+        if isinstance(v, (bytes, bytearray)):
+            return bytes(v)
+    return _VAULT_MAGIC_FALLBACK
 
 
 # 注：不要用模块级 __getattr__（PEP 562）做延迟解析——它只对外部访问生效，
@@ -85,8 +134,9 @@ def _vault_keys(password: str, salt: bytes) -> tuple:
 
 
 def _vault_crypt(key_enc: bytes, nonce: bytes, data: bytes) -> bytes:
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
-
+    # 注：本函数只做异或流加密，不用 _VAULT_MAGIC。
+    # 原来这里有一行 `_VAULT_MAGIC = _vault_magic()` 是死代码，
+    # 却会在 cli 未加载时抛 KeyError（v6.41.0 已删）。
     out = bytearray(len(data))
     pos = counter = 0
     while pos < len(data):
@@ -104,7 +154,7 @@ def _vault_crypt(key_enc: bytes, nonce: bytes, data: bytes) -> bytes:
 def _vault_encrypt(data: bytes, password: str) -> bytes:
     # v6.40.4：搬进本文件后必须显式绑定 cli 的常量（本函数没有 docstring，
     # 上次按 docstring 定位的补丁脚本没能插进来，扫描器复查才发现还没绑上）。
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _vault_magic()
     salt, nonce = os.urandom(16), os.urandom(16)
     key_enc, key_mac = _vault_keys(password, salt)
     ct = _vault_crypt(key_enc, nonce, data)
@@ -115,7 +165,7 @@ def _vault_encrypt(data: bytes, password: str) -> bytes:
 
 
 def _vault_decrypt(blob: bytes, password: str) -> bytes:
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")   # v6.40.4：同上，必须显式绑定
+    _VAULT_MAGIC = _vault_magic()   # v6.40.4：同上，必须显式绑定
     if not blob.startswith(_VAULT_MAGIC) or len(blob) < 8 + 32 + 32:
         raise ValueError("不是灵枢加密备份（或文件已损坏）")
     salt, nonce = blob[8:24], blob[24:40]
@@ -130,8 +180,7 @@ def _vault_decrypt(blob: bytes, password: str) -> bytes:
 
 def _open_backup_zip(zp: Path, password: str | None):
     """打开备份 zip：加密备份（magic 头或 .enc 后缀）先用口令解密到内存再开。"""
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _vault_magic()
     # v6.40.4 修：**必须在这里绑 _VAULT_MAGIC**。
     # 上次把本函数搬进本文件时，只给 cmd_backup/cmd_restore/_vault_keys/_vault_crypt
     # 加了 _cli() 绑定，漏了这里。后果很严重而且极难查：
@@ -139,7 +188,7 @@ def _open_backup_zip(zp: Path, password: str | None):
     #   → intact=False → 误报"testzip 校验失败"并**删掉完全正常的备份包**。
     # 实测：包本身 6.54 MB / 664 条目 / testzip=None（完好），却被判定为坏包删掉。
     # 日志里那 11 次 "backup testzip 校验失败" 全部是这个假警报，不是真的坏包。
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _vault_magic()
     blob_head = zp.read_bytes()[:len(_VAULT_MAGIC)]
     if blob_head == _VAULT_MAGIC or zp.name.endswith(".enc"):
         if not password:
@@ -235,7 +284,7 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
     """
     _EXCLUDE_DIR_PARTS = _cli("_EXCLUDE_DIR_PARTS")
     _VAULT_KDF_ROUNDS = _cli("_VAULT_KDF_ROUNDS")
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _vault_magic()
     _is_sensitive_file = _cli("_is_sensitive_file")
     _sanitize_config_json = _cli("_sanitize_config_json")
     # LS-002（v5.60）：给备份补上 HOME 安全护栏！
@@ -617,7 +666,7 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
     exact=True 时先清空受管目录（backups/ 除外）再解包，真正回到备份时点。
     """
     _VAULT_KDF_ROUNDS = _cli("_VAULT_KDF_ROUNDS")
-    _VAULT_MAGIC = _cli("_VAULT_MAGIC")
+    _VAULT_MAGIC = _vault_magic()
     _is_sensitive_file = _cli("_is_sensitive_file")
     # LS-002（v5.60）：给恢复补上 HOME 安全护栏！
     # 严防 restore 向用户根目录、系统目录解压覆盖甚至在 exact 下清空整个盘符。

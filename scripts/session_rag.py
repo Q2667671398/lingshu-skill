@@ -206,7 +206,7 @@ def search(query: str, k: int = 10, *, path=None, workspace=None,
             try:
                 scope, scope_params = _scope_clauses(workspace=workspace, platform=platform)
                 # LS2-108（v5.87）：LIKE 模式转义 % 与 _ 通配符——用户输入含百分号
-                # 时不��退化成全表扫描，且 ESCAPE 子句让查询语义精确。
+                # 时不致退化成全表扫描，且 ESCAPE 子句让查询语义精确。
                 _q_esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 rows = conn.execute(
                     "SELECT id, session, platform, workspace, role, ts, text, 0.0 AS score"

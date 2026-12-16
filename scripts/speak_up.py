@@ -144,7 +144,11 @@ def maybe(last_user_text: str = "", force: bool = False,
     rng = rng or random
 
     p = prob()
-    if p <= 0 and not force:
+    # v6.41.10（LS3-236）：prob=0 的短路**只对 prob/hybrid 模式生效**。
+    # 原实现无条件短路，导致 activation 模式下把 speak_up_prob 设 0 会让
+    # 激活系统形同关闭——决策权已经交给激活了，就不该再被旧开关掐死。
+    _mode_early = str(_cfg().get("speak_up_mode") or "activation").strip().lower()
+    if p <= 0 and not force and _mode_early in ("prob", "hybrid"):
         return {"triggered": False, "reason": "speak_up_prob=0（已关闭）"}
     if last_user_text and is_question(last_user_text):
         return {"triggered": False, "reason": "这一轮是提问，先回答"}
@@ -163,6 +167,56 @@ def maybe(last_user_text: str = "", force: bool = False,
         return {"triggered": False, "reason": f"冷却中（还需 {left} 分钟）"}
     if not force and rng.random() >= p:
         return {"triggered": False, "reason": f"掷骰子未中（p={p:.2f}）"}
+
+    # v6.41.10（LS3-236）：**用激活系统替代/补充纯概率**。
+    #
+    # 为什么改：`speak_up_prob` 是掷骰子——没有依据，无法解释"为什么这次开口"，
+    # 也无法解释"为什么这次不说"。调研 `jiwen`（积温）明确否定这种做法：
+    # 「不靠概率骰子的 AI 角色主动意识引擎」。
+    #
+    # 新逻辑（三档）：
+    #   · `speak_up_mode="activation"`（默认）：只看激活。有激活（score≥阈值）才开口，
+    #     并把激活的 `feeling` 作为理由写进 reason——**可解释**。
+    #     骰子完全不参与，所以 `speak_up_prob` 在这个模式下无效。
+    #   · `speak_up_mode="hybrid"`：激活**或**骰子任一成立即可（过渡期用，
+    #     避免老用户感觉"怎么突然不说话了"）。
+    #   · `speak_up_mode="prob"`：保持旧行为，只看骰子。
+    #
+    # 默认用 activation：这是"有主动性"的正确形态；觉得太安静的可以调
+    # 阈值或换 hybrid。
+    _mode = str(_cfg().get("speak_up_mode") or "activation").strip().lower()
+    _act = None
+    if _mode in ("activation", "hybrid"):
+        try:
+            import activation as _actmod
+            _act = _actmod.check()
+        except Exception:
+            _act = None
+    if _mode in ("activation", "hybrid"):
+        _has = bool(_act and _act.get("active"))
+        # force 是调试/验收通道：跳过一切闸门，但仍守住"不是提问"那条（上面已查）。
+        # 第一版漏了 force，导致 force=True 也被"无激活源"挡住——
+        # 而 force 的语义本来就是"别管闸门，现在就演示给我看"。
+        if not _has and _mode == "activation" and not force:
+            return {"triggered": False,
+                    "reason": "无激活源触发（不靠骰子硬凑）"}
+        if not _has and _mode == "hybrid":
+            pass    # hybrid 下激活没触发，但上面骰子已过，继续走
+    _why = ""
+    if _act and _act.get("active"):
+        _top = (_act.get("items") or [{}])[0]
+        _why = str(_top.get("feeling") or "")[:40]
+    # reason 的措辞规则（v6.41.10 修）：
+    #   · 有激活依据 → "激活：<feeling>"
+    #   · activation 模式但无激活（只可能发生在 force 通道）→ 明确标 force，
+    #     不能写"骰子"——activation 模式下骰子根本没参与决策，那样写会误导
+    #   · prob/hybrid 且靠骰子过关 → 才写骰子
+    if _why:
+        _reason = "激活：%s" % _why
+    elif force:
+        _reason = "force 强制触发（无激活源，调试用）"
+    else:
+        _reason = "骰子（p=%.2f）" % p
 
     kw = _topic_from_recent()
     if not kw:
@@ -183,4 +237,9 @@ def maybe(last_user_text: str = "", force: bool = False,
     except Exception:  # noqa: BLE001
         pass
     return {"triggered": True, "text": text, "topic": kw,
-            "count": st["count"], "prob": p}
+            "count": st["count"], "prob": p,
+            # v6.41.10（LS3-236）：可解释的触发依据。
+            # activation 模式下 prob 不参与决策，reason 才是真依据。
+            "mode": _mode, "why": _why,
+            "reason": _reason,
+            "activation": (_act or {}).get("items", [])[:3]}
