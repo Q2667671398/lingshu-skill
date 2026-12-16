@@ -480,6 +480,18 @@ function renderMood(){
   if (ptEl && valEl) {
     const v = Number(m.valence ?? 0);
     const a = Number(m.arousal ?? 0);
+    const _inten = Number(m.intensity ?? 0);
+    const _hasMood = _inten > 0.001 && (m.active || []).length > 0;
+    // v6.41.15：**没有活跃情绪时不画点**。
+    // 原来无条件按 (v=0, a=0.1) 画一个点 → 落在地图中下部，
+    // 看起来像"有个说不清的情绪待在那里"，其实只是"平静/无数据"。
+    // 环模的意义是"我此刻在哪"，没情绪就不该占用一个坐标。
+    if (!_hasMood) {
+      ptEl.style.display = "none";
+      valEl.textContent = "无活跃情绪";
+      return;   // 后面 renderDesires 等还要跑，所以这里只清掉本块并 return 到调用方
+    }
+    ptEl.style.display = "";
     // x: valence [-1, 1] -> [0%, 100%]
     // y: arousal [0, 1] -> [100%, 0%] (高唤醒在上方)
     const posX = Math.max(5, Math.min(95, ((v + 1) / 2) * 100));
@@ -489,7 +501,7 @@ function renderMood(){
     ptEl.style.background = moodColor(m);
     ptEl.style.boxShadow = `0 0 10px ${ptEl.style.background}`;
     valEl.textContent = `v: ${v > 0 ? "+" : ""}${v.toFixed(2)} · a: ${a.toFixed(2)}`;
-    ptEl.title = `此刻情绪坐标\n愉悦度 (Valence): ${v}\n唤醒度 (Arousal): ${a}\n标签: ${m.label || "平静"}`;
+    ptEl.title = `此刻情绪坐标\n愉悦度 (Valence): ${v}\n唤醒度 (Arousal): ${a}\n标签: ${m.label || "平静"}\n强度: ${Math.round(_inten * 100)}%`;
   }
 
   renderDesires(ov);
@@ -1214,6 +1226,47 @@ async function renderData(force){
 
   const b = (d && d.backups) || {};
   if (dirBox) dirBox.textContent = b.dir ? `目录：${b.dir}` : "";
+
+  // 2026-12-16：改过「备份位置」后遗留的旧目录 —— 显示 + 一键移入垃圾桶
+  const legacyBox = $("data-legacy");
+  if (legacyBox){
+    const leg = (d && d.legacy_dirs) || [];
+    const usable = leg.filter(x => x.exists && !x.is_current);
+    if (!usable.length){
+      legacyBox.innerHTML = "";
+      legacyBox.style.display = "none";
+    } else {
+      legacyBox.style.display = "";
+      legacyBox.innerHTML = `<div class="sub" style="margin:10px 0 6px">旧备份位置（改过备份位置后遗留）</div>`
+        + usable.map(x => `<div class="row" style="align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05)">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12px;word-break:break-all">${esc(x.path)}</div>
+              <div class="sub">${x.count} 个备份包 · ${_fmtSize(x.size)}</div>
+            </div>
+            <button class="ghost" data-legacy="${esc(x.path)}">移入垃圾桶</button>
+          </div>`).join("");
+      legacyBox.onclick = async (ev) => {
+        const btn = ev.target.closest("[data-legacy]");
+        if (!btn) return;
+        const p = btn.dataset.legacy;
+        if (!await confirmDialog(`把旧备份目录移入垃圾桶？\n\n${p}\n\n只移不删，垃圾桶里可原样找回。`)) return;
+        btn.disabled = true;
+        try {
+          const r = await api("/api/data/legacy/purge", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path: p}),
+          });
+          if (r && (r.moved != null)) toast(`已移动 ${r.moved} 个备份包到垃圾桶`);
+          else toast("清理失败", true);
+        } catch (e) {
+          toast(e.message || "清理失败", true);
+        } finally {
+          renderData(true);
+        }
+      };
+    }
+  }
   const items = b.items || [];
   if (!items.length){
     listBox.innerHTML = '<div class="empty">还没有备份。点右上「立即备份」生成第一份。</div>';
@@ -1294,7 +1347,11 @@ function _settingRow(it){
     ? "" : ` <span class="set-def">默认 ${esc(String(it.default))}</span>`;
   const badge = it.restart ? '<span class="set-badge">需重启</span>' : "";
   let ctl;
-  if (it.kind === "bool"){
+  if (it.kind === "path"){
+    // 2026-12-16：路径型设置——文本框 + 「清空用默认」提示
+    ctl = `<input type="text" id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}"`
+        + ` value="${esc(String(it.value == null ? "" : it.value))}" placeholder="留空 = 自动选择" style="width:280px">`;
+  } else if (it.kind === "bool"){
     ctl = `<input type="checkbox" id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}"${it.value ? " checked" : ""}>`;
   } else if (it.kind === "choice"){
     const opts = (it.choices || []).map(c =>

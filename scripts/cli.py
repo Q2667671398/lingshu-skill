@@ -178,11 +178,20 @@ def _newest_startup_ts(home) -> int:
     return best
 
 
-def _ping_panel(ports=(8766, 3429, 6063), timeout: float = 1.0) -> int | None:
+def _ping_panel(ports=(8765, 8766, 3429, 6063), timeout: float = 1.0) -> int | None:
     """探测灵枢面板健康端点，返回响应的端口（None=都没起）。
 
     `/api/ping` 免鉴权（启动器在拿不到 token 时也用它判断"面板是否已在跑"），
     所以它可以当健康检查用。
+
+    v6.41.13 修两处（日志里 `静默异常: <urlopen error timed out>` × 48 的真凶）：
+    ① **端口列表漏了 8765** —— 那才是面板的默认端口（`panelPort: cfg.panelPort || 8765`），
+       原来探的是 8766/3429/6063 三个历史端口，于是面板明明开在 8765，
+       本函数却永远返回 None（健康检查形同虚设），还每次白等 3 次超时。
+    ② **连接失败不是异常**。端口没开 = `ConnectionRefusedError`/`URLError` 是
+       "探测的预期结果"，不是"程序出问题"。原来每失败一次就 log_event(warn)，
+       一次调用刷 3 条，日志被灌满（48 条就是这么来的）。
+       现在只对**非连接类**的意外错误记 warn（比如返回了畸形响应）。
     """
     import urllib.request as _u
     for port in ports:
@@ -191,7 +200,15 @@ def _ping_panel(ports=(8766, 3429, 6063), timeout: float = 1.0) -> int | None:
                 if 200 <= int(getattr(r, "status", r.getcode())) < 300:
                     return port
         except Exception as _e:
-            log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
+            # 连接被拒/超时/DNS = 该端口没服务，属预期；静默跳过
+            _t = f"{type(_e).__name__}: {_e}"
+            if any(k in _t for k in (
+                    "ConnectionRefused", "10061", "timed out", "timeout",
+                    "URLError", "urlopen error", "No route to host",
+                    "actively refused", "ConnectionReset")):
+                continue
+            # 真正的意外（比如读响应出错）才留痕
+            log_event("cli", f"面板探测异常（端口 {port}）: {_t[:80]}", level="warn")
             continue
     return None
 

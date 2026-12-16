@@ -1950,7 +1950,9 @@ class Handler(BaseHTTPRequestHandler):
             # 数据页：规模概览 + 备份列表（只读）
             import panel_data
             self._json({"stats": panel_data.data_stats(),
-                        "backups": panel_data.list_backups()})
+                        "backups": panel_data.list_backups(),
+                        # 2026-12-16：改过备份位置后遗留的旧目录（可清理）
+                        "legacy_dirs": panel_data.list_legacy_dirs()})
             return
         if path == "/api/config":
             # 设置页清单：白名单键的元数据 + 当前值 + 默认值（不返回任何密钥）
@@ -2405,6 +2407,24 @@ def _api_data_backup(self, path, data):
         r = panel_data.make_backup(keep=keep_val)
     except PermissionError as exc:
         self._json({"error": str(exc)}, 403)
+        return
+    self._json(r)
+
+
+def _api_data_legacy_purge(self, path, data):
+    """把旧备份目录移入垃圾桶（只移不删）。"""
+    import panel_data
+    target = str(data.get("path") or "").strip()
+    if not target:
+        self._json({"error": "缺少 path"}, 400)
+        return
+    try:
+        r = panel_data.purge_legacy_dir(target)
+    except PermissionError as exc:
+        self._json({"error": str(exc)}, 403)
+        return
+    except (FileNotFoundError, ValueError) as exc:
+        self._json({"error": str(exc)}, 400)
         return
     self._json(r)
 
@@ -4171,6 +4191,7 @@ _POST_ROUTES = {
         # 数据页
         "/api/data/backup": _api_data_backup,
         "/api/data/restore": _api_data_restore,
+        "/api/data/legacy/purge": _api_data_legacy_purge,
         # 生命周期：面板自退（页面「退出服务」按钮）
         "/api/shutdown": _api_shutdown,
         # 设置页
