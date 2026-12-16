@@ -515,14 +515,26 @@ def load_persona() -> dict:
                 changed = True
     # 五-F 迁移：旧档案没有 traits_baseline 时，用当前值当基线（当前值即平静状态）。
     # 只在缺失时建一次，之后由 _trait_relax / _trait_adopt 维护；只读模式不落盘。
-    if not isinstance(p.get("traits_baseline"), dict) and isinstance(tr, dict):
+    # LS3-243：原判据只看 `not isinstance(..., dict)`——空 dict `{}` 也是 dict，
+    # 于是"缺基线"的档案永远补不上，面板却一直显示"基准"（实际读的是 traits 当前值）。
+    # 现在改成按条目补：缺表就建表，缺条就补那一条，基线表从此不会再空着。
+    if isinstance(tr, dict):
+        _tb = p.get("traits_baseline")
+        if not isinstance(_tb, dict):
+            p["traits_baseline"] = {}
+            _tb = p["traits_baseline"]
+            changed = True
         _now_b = now_ts()
-        p["traits_baseline"] = {}
         for _name, _t in tr.items():
-            _v = _trait_int(trait_value(_t))
+            if isinstance(_tb.get(_name), dict):
+                continue
+            try:
+                _v = _trait_int(trait_value(_t))
+            except (TypeError, ValueError):
+                continue
             if _v is not None:
-                p["traits_baseline"][_name] = {"value": _v, "ts": _now_b}
-        changed = True
+                _tb[_name] = {"value": _v, "ts": _now_b}
+                changed = True
     hist = p.get("history")
     if isinstance(hist, list):
         for h in hist:
@@ -1899,15 +1911,15 @@ def daily_drift(days: int = 1) -> dict:
                 _old = dr.get(_k)
                 if not isinstance(_old, (int, float)) or isinstance(_old, bool):
                     continue
-                _new = max(0, min(100, int(_old) + _dv))
-                if _new != int(_old):
-                    dr[_k] = _new
-                    p.setdefault("history", []).append({
-                        "ts": now, "field": f"drives.{_k}", "from": int(_old), "to": _new,
-                        "why": f"内驱自然演化：{_why0}", "source": "drift"})
+                # LS3-243：软上限（同 traits 的 _soft_apply）＋余量账本＋必留痕。
+                # 以前是 `max(0, min(100, int(_old)+_dv))` 硬顶：到 100 后每天
+                # 照算出来的 +1/+2 被夹成 0 → 这一段整天什么也不发生，也不记历史。
+                _moved = _apply_drive(p, dr, p.setdefault("history", []), _k, _dv,
+                                      f"内驱自然演化：{_why0}", now=now, source="drift")
+                if _moved:
                     audit_log("ai", "drive_evolve", f"drives.{_k}",
-                              f"{int(_old)}→{_new}（{_why0}）")
-                    applied = True
+                              f"{int(_old)}→{dr.get(_k)}（{_why0}）")
+                applied = True   # 无论整数动没动，余量/痕迹都变了，要落盘
             if applied:
                 save_persona(p)
         except Exception as _e:
@@ -2277,6 +2289,107 @@ def mind_weigh(topic: str, benefit: float = 5, cost: float = 5,
     }
 
 
+def _drive_carry_store(p: dict) -> dict:
+    """内驱小数余量账本（state.drive_carry）。坏结构就地修复，不落盘由调用方负责。"""
+    st = p.get("state")
+    if not isinstance(st, dict):
+        st = {}
+        p["state"] = st
+    c = st.get("drive_carry")
+    if not isinstance(c, dict):
+        c = {}
+        st["drive_carry"] = c
+    return c
+
+
+# LS3-243：**内驱（drives）软上限**——与 traits 同一套"按剩余空间等比收缩"的思路，
+# 但缩放区间收窄到最上面/最下面 20 点。
+# 为什么不直接照抄 traits 的 _soft_apply：traits 的 room 是 0~100 全区间，
+# 于是一个 50 分的 trait 加 1 只算 0.5；而 drives 是**整数口径**（注入/面板/校验
+# 都按整数显示），0.5 取整后等于没动——用户会以为"调了没反应"。drives 以前是
+# 硬顶 min(100, base+delta)，痛点只在**撞顶那一下**，所以这里只把顶/底 20 点做成
+# 软区：80 以下增量全额，80→100 按剩余空间收缩，永远涨不满也永远还能涨。
+DRIVE_SOFT_KNEE = 20.0     # 软区宽度：80 以下 / 20 以上为全额区（= 100 - 80）
+
+
+def _drive_soft_apply(val: float, delta: float) -> float:
+    """drives 版软上限：软区内增量按剩余空间等比收缩，软区外全额。"""
+    if not delta:
+        return val
+    if delta > 0:
+        room = max(0.0, min(TRAIT_SOFT_CAP, TRAIT_SOFT_CAP - val))
+    else:
+        room = max(0.0, min(TRAIT_SOFT_CAP, val))
+    scale = min(1.0, room / DRIVE_SOFT_KNEE)
+    return val + float(delta) * scale
+
+
+def _drive_step(base: int, delta: float, carry: float = 0.0) -> tuple[int, float]:
+    """把增量按软上限施加到整数内驱 base 上，返回 (新整数, 小数尾数)。
+
+    LS3-243：drives 以前是硬顶 `min(100, base+delta)`，撞顶后 `val == old`
+    直接 continue——数值卡死，连历史都不记。现在改成软上限（`_drive_soft_apply`）：
+
+      · 贴近边界时增量收缩，趋近 100 而**到不了顶**（整数位封在 99）；
+      · 收缩后不足 1 点的部分记成 `carry` 尾数，下次并入 base 接着攒——
+        "软了但还是不动"是另一种卡死，尾数账本就是防这个；
+      · 绝不把已有的值反向调（旧硬顶留下的 100 原样保留）。
+
+    `base` 是整数位、`carry` 是 [0,1) 尾数，两者之和才是真实值。
+    """
+    val = float(base) + float(carry or 0.0)
+    target = _drive_soft_apply(val, float(delta))
+    target = max(0.0, min(float(TRAIT_SOFT_CAP), target))
+    new = int(math.floor(target))
+    if delta > 0:
+        new = max(min(new, int(TRAIT_SOFT_CAP) - 1), int(base))
+    elif delta < 0:
+        new = min(max(new, 0), int(base))
+    else:
+        new = int(base)
+    new = max(0, min(int(TRAIT_SOFT_CAP), new))
+    frac = round(target - new, 6)
+    return new, (frac if 0.0 <= frac < 1.0 else 0.0)
+
+
+def _apply_drive(p: dict, dr: dict, hist: list, key: str, delta: float,
+                 why: str, now: float | None = None, source: str | None = None) -> bool:
+    """内驱增量统一入口（mind_tune / 每日内驱演化共用）：软上限 + 尾数 + 必留痕。
+
+    返回 True = 整数真的变了。整数没变也照样写一条 history 说明
+    「软上限吸收 +x.xx，余量已累积」/「已在上限」——不再静默 continue。
+    """
+    old = dr.get(key)
+    # NEUTRAL_DRIVE 由 emotion.py 定义、经 core/brain 的命名空间合并注入；
+    # 单独 import persona 的场景（测试）取不到时用同值兜底 50。
+    base = int(globals().get("NEUTRAL_DRIVE", 50)) if old is None else int(old)
+    carry = _drive_carry_store(p)
+    frac_old = _num(carry.get(key), 0.0)
+    new, frac = _drive_step(base, float(delta), frac_old)
+    carry[key] = frac
+    entry = {"ts": int(now if now is not None else now_ts()),
+             "field": f"drives.{key}", "from": dr.get(key), "to": new, "why": why}
+    if source:
+        entry["source"] = source
+    if new == base:
+        if float(delta) > 0 and base >= int(TRAIT_SOFT_CAP):
+            # 旧硬顶留下的 100：软上限下同向增幅已趋零，原值保留
+            entry["why"] = f"{why}（已在上限 {base}，软上限下同向增幅趋零）"
+        elif float(delta) > 0 and base >= int(TRAIT_SOFT_CAP) - 1:
+            # 99 是软上限的整数位：趋近 100 而不到顶，尾数继续攒
+            entry["why"] = f"{why}（软上限：整数已封在 {base}（趋近 100 不到顶）；尾数 {frac:.2f} 已累积）"
+        elif old is None:
+            entry["to"] = dr.get(key)   # 还没成形：值仍是 None，别写成一个凭空的 50
+            entry["why"] = f"{why}（尚未成形，未起算；尾数 {frac:.2f} 已累积）"
+        else:
+            entry["why"] = f"{why}（软上限吸收 {float(delta):+.2f}，尾数 {frac:.2f} 已累积）"
+        hist.append(entry)
+        return False
+    hist.append(entry)
+    dr[key] = new
+    return True
+
+
 @_persona_txn
 def mind_set(curiosity: int | None = None, reason: int | None = None, why: str = "自我调节") -> dict:
     p = load_persona()
@@ -2294,20 +2407,18 @@ def mind_set(curiosity: int | None = None, reason: int | None = None, why: str =
 
 @_persona_txn
 def mind_tune(curiosity: int = 0, reason: int = 0, why: str = "用户态度") -> dict:
-    """按用户态度做增量调整。还没成形的从 50 起算，逐步长出真实数值。"""
+    """按用户态度做增量调整。还没成形的从 50 起算，逐步长出真实数值。
+
+    LS3-243：软上限替代硬顶（见 `_drive_step` / `_apply_drive`）——
+    接近边界时增量按剩余空间等比收缩；整数没动时也写一条 history 留痕。
+    """
     p = load_persona()
     dr = p.setdefault("drives", {})
     hist = p.setdefault("history", [])
     for key, delta in (("curiosity", curiosity), ("reason", reason)):
         if not delta:
             continue
-        old = dr.get(key)
-        base = NEUTRAL_DRIVE if old is None else int(old)
-        val = max(0, min(100, base + int(delta)))
-        if val == old:
-            continue
-        hist.append({"ts": now_ts(), "field": f"drives.{key}", "from": old, "to": val, "why": why})
-        dr[key] = val
+        _apply_drive(p, dr, hist, key, int(delta), why)
     save_persona(p)
     return dr
 
@@ -3067,34 +3178,71 @@ def _soft_apply(base: float, eff: float) -> float:
     return base + scaled
 
 
+def _soft_saturation(val: float) -> float:
+    """单值到 0/100 边界的饱和度（0~1，越大越贴近边界）。"""
+    return 1.0 - min(val, 100.0 - val) / 50.0
+
+
 def saturation_report(threshold: float = SATURATION_ALERT) -> dict:
-    """traits 距 0/100 边界的临界余量（0~1，越大越贴近边界）。
+    """traits / drives 距 0/100 边界的临界余量（0~1，越大越贴近边界）。
 
     饱和度 = 1 - min(v, 100-v)/50：正中 50 分 = 0（最稳），
     触到 0 或 100 = 1（完全饱和，所有同向调整都会被夹住）。
     只读；返回告警清单，供 CLI/每日例行决定要不要提醒。
+
+    LS3-243：**两套口径分开放**。面板曾把 drives（100/97）当 traits 饱和值展示，
+    而后端判的是 traits（91/72）——数字与判据错配，97 根本没被判定饱和。
+    现在 `traits` / `alerts` / `max` / `alert_count` 仍是 traits 口径（向后兼容），
+    drives 走 `drives` / `drive_alerts` / `drive_max` / `drive_alert_count`，
+    面板可以明确标注各自是谁。`baseline` 附 traits_baseline（性格回归基线），
+    因为面板曾经的"基准"其实读的是 traits 当前值——空表时要能分清。
     """
     try:
         threshold = max(0.0, min(float(threshold), 1.0))
     except (TypeError, ValueError):
         threshold = SATURATION_ALERT
     p = load_persona()
+    tb = p.get("traits_baseline") if isinstance(p.get("traits_baseline"), dict) else {}
     items = []
     for k, v in (p.get("traits") or {}).items():
         try:
             val = trait_value(v)
         except (TypeError, ValueError):
             continue
-        sat = 1.0 - min(val, 100.0 - val) / 50.0
+        sat = _soft_saturation(val)
+        base_v = _trait_int((tb.get(k) or {}).get("value")) if isinstance(tb.get(k), dict) else None
         items.append({"key": k, "value": round(val, 1),
                       "saturation": round(sat, 3),
                       "edge": "上限" if val >= 50 else "下限",
-                      "distance": round(min(val, 100.0 - val), 1)})
+                      "distance": round(min(val, 100.0 - val), 1),
+                      "baseline": base_v})
     items.sort(key=lambda x: -x["saturation"])
     alerts = [x for x in items if x["saturation"] >= threshold]
+    baseline = {x["key"]: x["baseline"] for x in items if x.get("baseline") is not None}
+    # —— 内驱（drives）同口径独立判定：软上限后仍可能贴近边界，要各自说清楚 ——
+    ditems = []
+    for k, v in (p.get("drives") or {}).items():
+        try:
+            val = float(v)
+        except (TypeError, ValueError):
+            continue
+        if not (0.0 <= val <= 100.0):
+            continue
+        sat = _soft_saturation(val)
+        ditems.append({"key": k, "value": round(val, 1),
+                       "saturation": round(sat, 3),
+                       "edge": "上限" if val >= 50 else "下限",
+                       "distance": round(min(val, 100.0 - val), 1)})
+    ditems.sort(key=lambda x: -x["saturation"])
+    dalerts = [x for x in ditems if x["saturation"] >= threshold]
     return {"ok": True, "threshold": threshold, "traits": items,
             "max": items[0]["saturation"] if items else 0.0,
-            "alerts": alerts, "alert_count": len(alerts)}
+            "alerts": alerts, "alert_count": len(alerts),
+            # LS3-243：基线表（可能完全为空 {}/缺条，面板据此决定要不要显示"基准"）
+            "baseline": baseline, "baseline_count": len(baseline),
+            # 内驱口径：与 traits 分开给出，别再把 drives 冒名成 traits 饱和
+            "drives": ditems, "drive_max": ditems[0]["saturation"] if ditems else 0.0,
+            "drive_alerts": dalerts, "drive_alert_count": len(dalerts)}
 
 
 

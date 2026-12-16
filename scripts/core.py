@@ -1861,6 +1861,11 @@ def write_pressure(pct: float, source: str = "") -> None:
 _TOKEN_PRESSURE_FILE = ".context-pressure.json"
 
 
+def _session_id_env() -> str:
+    """宿主注入的当前会话 id（唯一权威来源）。子智能体/非 DSH 宿主进程取不到 → ''。"""
+    return (os.environ.get("DSH_SESSION_ID") or "").strip()
+
+
 def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict | None:
     """挑一份最新且未过期的上下文压力样本（v5.68 的 per-session 优先）。
 
@@ -1868,6 +1873,12 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
     `.context-pressure-<sid>.json`，旧的全局 `.context-pressure.json` 从此不再更新。
     只读全局文件必然永远过期 → 调用方退回字符粗估（实测报 14% 而真实 67.7%）。
     顺序：当前会话 → 目录里最新的未过期样本 → 旧全局文件（兼容老采集器）。
+
+    LS3-244：返回的 dict 额外带两个私有键，说明这份样本**到底是谁的**：
+      `_sample_file`      实际读的文件名
+      `_session_matched`  True = 就是 session_id 那个会话的样本；
+                          False = 取不到会话时按"最新"兜底的别人的样本。
+    调用方（token_context_pressure）据此把不确定性显式暴露给用户。
     """
     try:
         import glob as _glob
@@ -1897,7 +1908,7 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
 
         def _scan(paths):
             """从候选里挑有效且最新的一份；全无效返回 (None, -1)。"""
-            _best, _best_ts = None, -1
+            _best, _best_ts, _best_p = None, -1, None
             for p in paths:
                 try:
                     dd = json.loads(p.read_text(encoding="utf-8-sig"))
@@ -1919,10 +1930,10 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
                 # 用 >= 让"先出现"的候选在时间戳相同时胜出——全局文件已前置，
                 # 这样同一次采样写入的全局/会话文件之间优先取全局，口径稳定。
                 if ts >= _best_ts:
-                    _best, _best_ts = dd, ts
-            return _best, _best_ts
+                    _best, _best_ts, _best_p = dd, ts, p
+            return _best, _best_ts, _best_p
 
-        best, best_ts = _scan(cands)
+        best, best_ts, best_path = _scan(cands)
         if best is None and sid:
             # 本会话样本缺失/过期（面板是常驻进程，env 里的会话可能早已结束），
             # 这时退回"最近活跃会话"总比没有数强——但不能反过来，否则就串台了。
@@ -1934,7 +1945,13 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
                 pp = Path(p)
                 if pp not in _fallback:
                     _fallback.append(pp)
-            best, best_ts = _scan(_fallback)
+            best, best_ts, best_path = _scan(_fallback)
+        if isinstance(best, dict):
+            # LS3-244：把"这份样本是谁的"带回去，别让调用方以为一定是本会话的。
+            best = dict(best)
+            best["_sample_file"] = Path(best_path).name if best_path else ""
+            best["_session_matched"] = bool(sid) and best_path is not None \
+                and Path(best_path).name == f".context-pressure-{sid}.json"
         return best
     except Exception:
         return None
@@ -1945,15 +1962,21 @@ def token_context_pressure(max_age_sec: int = 600, session_id: str = "") -> dict
 
     优先当前会话的 per-session 样本，其次最新的未过期样本（详见 _load_pressure_sample）。
     找不到 / 过期 / 字段无效一律返回 None（调用方再退回旧逻辑）。
+
+    LS3-244：多会话并行时"最新样本"可能是**别人的**，所以额外给出两个字段，
+    让调用方能把不确定性说出来，而不是静默拿错数字：
+      session_known  bool  是否取到了本会话 id（DSH_SESSION_ID 或显式传参）
+      ambiguous      bool  True = 不知道自己是哪个会话，拿到的样本可能属于别人
+      session_matched bool 样本确实来自本会话（session_known 且文件名对得上）
+      sample_file    str   实际读的样本文件名（排查用）
     """
     try:
         # v6.42：session_id 缺省时自动取宿主注入的当前会话 id。
         # 实测故障：所有调用方都不传 session_id，于是永远走"全局文件 + 时间戳猜"，
         # 而全局 .context-pressure.json 是**最后写它的那个会话**的内容——多窗口/子代理
         # 并行时必然串台，注入的水位反映的是别人的上下文。
-        if not session_id:
-            session_id = (os.environ.get("DSH_SESSION_ID") or "").strip()
-        d = _load_pressure_sample(max_age_sec, session_id)
+        sid = session_id or _session_id_env()
+        d = _load_pressure_sample(max_age_sec, sid)
         if d is None:
             return None
         p = HOME / _TOKEN_PRESSURE_FILE
@@ -1967,12 +1990,40 @@ def token_context_pressure(max_age_sec: int = 600, session_id: str = "") -> dict
         pct = _num(d.get("pct"), -1)
         if not (0 <= pct <= 100):
             return None
+        _known = bool(sid)
+        _matched = bool(d.get("_session_matched"))
+        # 取不到会话 id 时，样本必然来自"最新写入的那个会话"——多会话并行时就是串台。
+        # 只记一次（按样本文件去重），避免注入主链路每轮刷日志。
+        if not _known:
+            _log_unknown_session_once(str(d.get("_sample_file") or ""))
         return {"pct": round(pct, 1),
                 "pressure_tokens": int(_num(d.get("pressure_tokens"), 0)),
                 "context_window": int(_num(d.get("context_window"), 0)),
-                "ts": int(ts)}
+                "ts": int(ts),
+                "session_known": _known,
+                "session_matched": _matched,
+                "ambiguous": (not _known) or (not _matched),
+                "sample_file": str(d.get("_sample_file") or "")}
     except Exception:
         return None
+
+
+# 取不到会话 id 的告警去重：按样本文件记，同一个文件只报一次。
+_UNKNOWN_SESSION_LOGGED: set = set()
+
+
+def _log_unknown_session_once(sample_file: str) -> None:
+    """取不到 DSH_SESSION_ID 时记一次告警（说明水位可能来自别的会话）。"""
+    try:
+        key = sample_file or "-"
+        if key in _UNKNOWN_SESSION_LOGGED:
+            return
+        _UNKNOWN_SESSION_LOGGED.add(key)
+        log_event("pressure",
+                  f"取不到 DSH_SESSION_ID，水位样本 {sample_file or '?'} 无法确认属于当前会话"
+                  "（多会话并行时可能读到别人的数字）", level="warn")
+    except Exception:
+        pass
 
 
 def clear_pressure() -> None:

@@ -210,8 +210,9 @@ def embed_texts(texts: list) -> list | None:
             core._EMBED_DOWN_UNTIL = max(float(getattr(core, "_EMBED_DOWN_UNTIL", 0.0) or 0.0),
                                          _load_down_until())
         except Exception as _e:
-            log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
-            pass
+            # LS3-245：本模块不做 `from core import *`，没有 log_event 这个名字——
+            # 裸调会在异常分支里再抛 NameError。统一走 core.log_event。
+            core.log_event("mem_embed", f"静默异常: {_e}", level="warn")
         core._EMBED_STATE_LOADED = True
     if cfg and time.time() < float(getattr(core, "_EMBED_DOWN_UNTIL", 0.0) or 0.0):
         cfg = None
@@ -292,8 +293,7 @@ def embed_texts(texts: list) -> list | None:
         try:
             _cd = max(30.0, float((cfg or {}).get("fail_cooldown_sec") or 300))
         except Exception as _e:
-            log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
-            pass
+            core.log_event("mem_embed", f"静默异常: {_e}", level="warn")
         core._EMBED_DOWN_UNTIL = time.time() + _cd
         _save_down_until(core._EMBED_DOWN_UNTIL)
         # v6.41.0：告警降噪。
@@ -352,6 +352,5 @@ def embed_texts(texts: list) -> list | None:
                 out.append(v)
             return out
     except Exception as _e:
-        log_event("mem_embed", f"静默异常: {_e}", level="warn")  # LS3-OBS
-        pass
+        core.log_event("mem_embed", f"静默异常: {_e}", level="warn")
     return None

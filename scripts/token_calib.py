@@ -43,7 +43,10 @@ def load_samples(limit: int = MAX_SAMPLES) -> list:
             try:
                 o = json.loads(line)
             except Exception as _e:
-                log_event("token_calib", f"静默异常: {_e}", level="warn")  # LS3-OBS（v5.101）
+                # LS3-245：这里原来裸调 log_event()，而本模块只 `import core`，
+                # 一旦遇到坏行就 NameError——「跳过坏行」变成「整段炸掉」。
+                # 用 core.log_event 才是本模块（不做 star-import）的正确调用面。
+                core.log_event("token_calib", f"静默异常: {_e}", level="warn")
                 continue
             if isinstance(o, dict) and o.get("chars", 0) > 0 and o.get("tokens", 0) > 0:
                 out.append({"chars": float(o["chars"]), "tokens": float(o["tokens"]),
