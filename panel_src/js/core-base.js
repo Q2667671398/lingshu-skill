@@ -1063,7 +1063,7 @@ function switchTab(tab){
     diag: ["自诊断", "归因异常：死链 / 冲突未裁决 / 数据膨胀 / 来源归属"],
     store: ["插件商店", "AstrBot / cordis 等宿主适配插件，点安装导出后接入宿主"],
     ext: ["本地能力", "本地能力一键安装：Ollama 语义召回等"],
-    data: ["数据", "备份与恢复：整个记忆库打包成 zip，恢复前自动备份现状"],
+    data: ["数据", "备份与恢复：整个记忆库打包成 zip（含对话与记忆，可能含敏感信息），恢复前自动备份现状"],
     settings: ["设置", "开关与数值：直接写进 config.json，改完即刻生效"]
   };
   const t = titles[tab] || titles.overview;   // 未知 tab（旧缓存/坏链接）兜底，别在标题上抛 TypeError
@@ -1126,6 +1126,7 @@ $("btn-cfg-reload").addEventListener("click", () => renderSettings(true));
 $("btn-data-refresh").addEventListener("click", () => renderData(true));
 $("btn-data-backup").addEventListener("click", async (ev) => {
   const btn = ev.currentTarget;
+  if (!await confirmDialog("备份会打包完整记忆与对话（可能含敏感信息），请妥善保管。\n\n开始备份？")) return;
   btn.disabled = true;
   try {
     const r = await api("/api/data/backup", {

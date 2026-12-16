@@ -1277,6 +1277,15 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 # 注入随机 token：页面里每个 API 请求都会带上，杜绝无 Origin 直连偷读
                 content = content.replace("/*__PANEL_TOKEN__*/", TOKEN)
+                # R5-02：再注入「当日派生 token」，供第三方 iframe 加载时用。
+                # 派生 token 只读、逐日轮换，避免把主 TOKEN 拼进第三方面板 URL。
+                _day_p = time.strftime("%Y-%m-%d", time.localtime())
+                _derived_p = hashlib.sha256(
+                    (TOKEN + "|" + _day_p).encode("utf-8")).hexdigest()[:32]
+                content = content.replace(
+                    "</head>",
+                    '<script>window.PANEL_DERIVED_TOKEN="%s";</script>\n</head>'
+                    % _derived_p, 1)
             _body = content.encode("utf-8")
             # v6.33.1（C4）：内容哈希作 ETag——激活面板名/token 变了才会变，
             # 正常刷新命中 304，省掉 488KB 全量重传。

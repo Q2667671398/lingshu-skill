@@ -855,7 +855,7 @@ def mood_now(at: float | None = None) -> dict:
         if _neg_mult > 1.0 and _num(ev.get("valence"), 0) < 0:
             half *= _neg_mult          # 负面更耐放：半衰期变长 → 衰减更慢
         w = _num(ev.get("intensity"), 0.5) * (0.5 ** (age_h / half))
-        # 遗留微波截断门槛��
+        # 遗留微波截断门槛：
         # 如果事件权重已经衰减到 0.02 以下（余波已微乎其微），不再作为活跃事件维持负面/特殊标签，
         # 否则几天前的一条小情绪会因为浮点数残留一直占据 active[0]，导致概览卡片永远卡在旧情绪。
         if w < 0.02:
@@ -1812,7 +1812,7 @@ def affection_state(at: float | None = None) -> dict:
         s_step = min(abs(s_trend), days * 0.02)
         s_trend = round(s_trend + (-s_step if s_trend > 0 else s_step), 3)
 
-    # 阶段判定 (REL-03 关系演��)
+    # 阶段判定 (REL-03 关系演化)
     stage_info = _relationship_stage(affinity, trust, conflict)
 
     return {
@@ -1858,7 +1858,7 @@ def affection_nudge_from_emotion(emo_name: str, intensity: float = 0.5) -> dict:
     """由七情六欲牵动更新独立感情状态机。
 
     写盘冷却（SPEED 隐藏项修复）：AFFECTION_NUDGE_COOLDOWN 内的调用只累积到内存
-    待写标记，不重��写 persona.json——高频对话下每次 feel 都写盘会把写放大。"""
+    待写标记，不重复写 persona.json——高频对话下每次 feel 都写盘会把写放大。"""
     global _aff_last_nudge_ts
     if READONLY:
         return affection_state()

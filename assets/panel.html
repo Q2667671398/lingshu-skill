@@ -486,7 +486,7 @@
 .mt12{margin-top:12px}
 .mla{margin-left:auto}
 </style>
-<script>window.__LS_BUILD__ = "12-15 19:52";</script>
+<script>window.__LS_BUILD__ = "12-16 09:47";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -3767,7 +3767,7 @@ function switchTab(tab){
     diag: ["自诊断", "归因异常：死链 / 冲突未裁决 / 数据膨胀 / 来源归属"],
     store: ["插件商店", "AstrBot / cordis 等宿主适配插件，点安装导出后接入宿主"],
     ext: ["本地能力", "本地能力一键安装：Ollama 语义召回等"],
-    data: ["数据", "备份与恢复：整个记忆库打包成 zip，恢复前自动备份现状"],
+    data: ["数据", "备份与恢复：整个记忆库打包成 zip（含对话与记忆，可能含敏感信息），恢复前自动备份现状"],
     settings: ["设置", "开关与数值：直接写进 config.json，改完即刻生效"]
   };
   const t = titles[tab] || titles.overview;   // 未知 tab（旧缓存/坏链接）兜底，别在标题上抛 TypeError
@@ -3830,6 +3830,7 @@ $("btn-cfg-reload").addEventListener("click", () => renderSettings(true));
 $("btn-data-refresh").addEventListener("click", () => renderData(true));
 $("btn-data-backup").addEventListener("click", async (ev) => {
   const btn = ev.currentTarget;
+  if (!await confirmDialog("备份会打包完整记忆与对话（可能含敏感信息），请妥善保管。\n\n开始备份？")) return;
   btn.disabled = true;
   try {
     const r = await api("/api/data/backup", {
@@ -9538,10 +9539,12 @@ function renderDrivesHistory(hist) {
     fr.id = "custom-panel-frame";
     // entry 来自面板 manifest（/api/panels 列表下发），不是写死的 index.html——
     // manifest 允许作者自定义入口文件名，写死会让这类面板 404 → 被超时兜底误回退
-    // LS-058（v5.58）：iframe 无法通过自定义 Request Headers 传递 Bearer token，
-    // 在 src 查询参数中安全附加 ?token=PANEL_TOKEN，配合后端的等价 token 鉴权通道。
-    const tokParam = (typeof PANEL_TOKEN === "string" && !PANEL_TOKEN.includes("__PANEL_TOKEN__"))
-      ? "&token=" + encodeURIComponent(PANEL_TOKEN) : "";
+    // LS-058 / R5-02：iframe 传不了 Bearer，只能在 src 查询参数带 token。
+    // 这里用服务端注入的「当日派生 token」（只读、逐日轮换），**不再使用主 PANEL_TOKEN**——
+    // 否则第三方面板读 location.search 就能拿到主 token 去调写接口。
+    const _iframeTok = (typeof window.PANEL_DERIVED_TOKEN === "string")
+      ? window.PANEL_DERIVED_TOKEN : "";
+    const tokParam = _iframeTok ? "&token=" + encodeURIComponent(_iframeTok) : "";
     fr.src = "/api/panels/file?panel=" + encodeURIComponent(pname) +
       "&path=" + encodeURIComponent(entry || "index.html") + "&as_page=1" + tokParam;
     fr.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:none;z-index:800;background:#14181e";
