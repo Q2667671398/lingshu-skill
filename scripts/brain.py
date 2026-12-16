@@ -52,7 +52,25 @@ core._sync_state()
 core._recompute_paths()
 
 
+def _git_selfheal() -> None:
+    """v6.41.8：启动时静默自愈 .git 三件套（HEAD/config/index 反复丢）。
+
+    实测这个仓库一天能丢 10 次——表现是 `git ls-files` 返回空、
+    `make_manifest` 的发布清单从 143 个文件变成 199 个（把临时文件全收进去），
+    最惨的一次还丢了 6.41.4 的 release commit。
+    自愈只用人能在本地推导的信息重建（objects/|refs/|从不丢），
+    失败也静默——**不能因为 git 坏了让所有命令都跑不了**。
+    """
+    try:
+        import git_doctor
+        if git_doctor.missing():
+            git_doctor.repair()
+    except Exception:
+        pass
+
+
 def main(argv=None) -> int:
+    _git_selfheal()
     return cli.main(argv)
 
 

@@ -151,6 +151,22 @@ def main(argv=None) -> int:
         print("  · 重启面板" if not a.no_restart else "  · （不重启面板）")
         return 0
 
+    # ⓪ v6.41.8：**先自愈 .git**。
+    # 实测这个仓库的 HEAD/config/index 一天内能丢 10 次，每次发版都要人工先跑
+    # git_doctor；漏跑就会出现「commit 显示成功但历史里没有」的静默丢提交。
+    # 放在最前面，缺了就重建（重建只用人能推导的信息，objects/refs 从不丢）。
+    try:
+        import git_doctor
+        _gone = git_doctor.missing()
+        if _gone:
+            _fixed, _acted = git_doctor.repair()
+            print("[自愈] .git 缺 %s，已重建（%s）"
+                  % ("/".join(_gone), "；".join(_acted)[:70]))
+        else:
+            print("[OK] .git 三件套齐全")
+    except Exception as _ge:
+        print("[警告] .git 自检失败（继续发版）：%s" % _ge, file=sys.stderr)
+
     # ① 校验/同步/清单：任一失败就停，别带着脏状态发版
     for name, cmd in steps:
         rc, out, err = _run(cmd)

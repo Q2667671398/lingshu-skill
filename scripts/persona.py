@@ -920,6 +920,24 @@ def persona_brief(p: dict, mood: bool = True) -> str:
         tone = mood_tone_hint()
         lines.append(f"我此刻心情：{mb}。" + (f"{tone}。" if tone else "")
                      + "它会自然回落，也会影响我说话的语气。")
+        # v6.41.8：接线两个一直没人调用的函数（LS4-027 / LS4-028 写完就搁着）。
+        # 为什么要接在这里：情绪如果只报"我现在是什么心情"，模型只会把它当成一句描述；
+        # 补上"它在提示什么"（功能视角）和"它想保护我什么"（动机视角），
+        # 情绪才真的能影响判断，而不只是装饰。
+        # 参照 Psyche 的做法：情绪是**行为偏置**，不是标签。
+        try:
+            import emotion as _emo_h
+            # 注意：本函数的 mood 参数是 **bool**（要不要包含心情），不是心情字典——
+            # 第一版我写成 mood.get("label") 会 AttributeError，被 except 静默吞掉，
+            # 表面"没报错"其实完全没接线。心情标签要从 mood_now() 现取。
+            _cur = str((_emo_h.mood_now() or {}).get("label") or "")
+            _how = _emo_h.emotion_function(_cur) if _cur else ""
+            _prot = _emo_h.emotion_protect(_cur) if _cur else ""
+            _bits = [x for x in (_how, _prot) if x]
+            if _bits:
+                lines.append("这个情绪在提示：" + "；".join(_bits) + "。")
+        except Exception:
+            pass
     elif mood and st.get("mood"):
         lines.append(f"我此刻情绪：{st['mood']}" + (f"（{st['mood_note']}）" if st.get("mood_note") else "") + "。")
     habits = p.get("evolved", {}).get("habits", [])
