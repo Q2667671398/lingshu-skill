@@ -135,11 +135,15 @@ def ingest_messages(rows, *, session: str = "default", platform: str = "",
             # LS2-103（v5.87）：批量收集 + executemany 单事务提交——
             # 单条 INSERT 循环在大批次导入时慢 10 倍以上，改为收集后一次 executemany。
             batch.append((mid, session, platform, workspace, role, ts, text))
-        # 单事务批量写入：IntegrityError（主键冲突）按行数近似计 skipped
+        # 单事务批量写入：主键冲突按行数近似计 skipped。
+        # LS3-245：LS2-103 改成 executemany 时漏了"忽略重复主键"——裸 INSERT
+        # 遇到已存在的 id 会抛 IntegrityError 把**整批**回滚，幂等契约（按内容
+        # 哈希去重）就此失效：同一份 JSONL 导入第二次直接崩。改 INSERT OR IGNORE，
+        # 重复行被静默跳过（触发器的 AFTER INSERT 也不会对其触发，FTS 不会脏）。
         _before = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
         if batch:
             conn.executemany(
-                "INSERT INTO messages(id, session, platform, workspace, role, ts, text)"
+                "INSERT OR IGNORE INTO messages(id, session, platform, workspace, role, ts, text)"
                 " VALUES (?,?,?,?,?,?,?)", batch)
             conn.commit()
         _after = conn.execute("SELECT count(*) AS n FROM messages").fetchone()["n"]
@@ -234,8 +238,13 @@ def search(query: str, k: int = 10, *, path=None, workspace=None,
                 failures.record("session_rag.search", f"{type(exc).__name__}: {exc}",
                                 ctx={"q": q})
             except Exception as _e:
-                log_event("session_rag", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                pass
+                # LS3-245：本模块只 `import core`（且是函数内惰性）——裸调 log_event 是
+                # NameError，会把「记失败」变成真炸。用 core.log_event，并再兜一层。
+                try:
+                    import core as _core
+                    _core.log_event("session_rag", f"静默异常: {_e}", level="warn")
+                except Exception:
+                    pass
             return []
     return [{"id": r["id"], "session": r["session"], "platform": r["platform"],
              "workspace": r["workspace"], "role": r["role"], "ts": r["ts"],

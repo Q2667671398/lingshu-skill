@@ -1,5 +1,77 @@
 # 更新日志
 
+## v6.41.18（2026-12-16）
+
+### 智能体团队并行：4 条线同时修，挖出 6 个真 bug
+
+本轮用 4 个并行成员分包处理交接笔记的待办（写作用域互不重叠），
+最后由 lead 整合验证。**测试 160/161 通过**（唯一失败是环境问题）。
+
+#### LS3-242 innerHTML XSS 守卫：8 处全是测试自己的 bug
+
+`test_xss_innerhtml_guard` 报的 8 处「未转义」其实都在 `core-base.js`，
+内容签名早已登记在 `SAFE_SNIPPETS` 里——但键是 `"core.js"`。
+
+**根因**：v6.33.4 拆分 `core.js` → `core-base.js` 时，别名映射只写了单向：
+```python
+_alias = {"core.js": ("core.js", "core-base.js")}.get(f.name, (f.name,))
+```
+扫 `core-base.js` 时看不见 `"core.js"` 下的签名 → 已确认安全的 8 处全部重新报警。
+
+**修**：`_SPLIT_ALIAS` 改成对称互认 + `SAFE_LINES` 按当前行号补登 8 条（逐条写明理由）。
+
+#### LS3-243 人格饱和：口径错配 + drives 没跟上软上限
+
+- 面板告警把 **drives（100/97）** 贴在 **traits（91/72）** 的判据上。
+  后端 `saturation_report()` 新增独立 drives 口径（`drive_alerts` / `drive_max`），
+  traits 旧字段全部保留（向后兼容）。
+- `mind_tune()` 硬顶 `min(100,…)`，撞顶后直接 `continue` 连历史都不记。
+  新增 `_drive_soft_apply`：软区收窄到顶/底 20 点（80 以下全额，否则整数取整会没反应），
+  向上封在 99，旧硬顶留下的 100 原样保留、绝不调低；不足 1 点的尾数记 `state.drive_carry`。
+- `traits_baseline` 是 `{}` 却显示"基准"：迁移判据 `not isinstance(..., dict)` 对空 dict 失效，
+  永远补不上。改成按条目补齐。
+- 顺带修：`mi.curiosity === null` 时 `Number(null)=0`，面板误显示 0 → 改显 `—`。
+
+#### LS3-244 会话水位：缺 env 时报「会话未知」而不是猜
+
+`DSH_SESSION_ID` 取不到时（子智能体/非 DSH 宿主），原逻辑按 mtime 取最新——
+多会话并行时会读到别的窗口的数字。
+
+**新行为**：新增 `resolve_session()`，>2 个会话在 90 秒内同时活跃时判 `ambiguous`，
+`context status` 打印「⚠ 会话未知」+ 候选清单（带各自 pct）+ `--session <ID>` 提示，
+退出码 2。env 权威路径与显式 `--session` 原样保留。
+
+**顺带修一个隐藏 bug**：`analyze()` 里裸调 `now_ts()`（模块只 `import core`），
+NameError 被 `except` 吞掉 → 「按会话匹配压力样本」**永远不生效**，静默回退跨会话取最新。
+
+#### LS3-245 其余测试：15/15 通过，挖出 4 个真 bug
+
+| 文件 | bug |
+|---|---|
+| `scripts/brain.py` | `_EXTRA_SYNC` 漏了 4 个 `cli_*` 子模块 → `cli_backup.HOME` 一直指旧目录，**备份读的是空目录**（`test_v302_batch1` 就是因此失败） |
+| `scripts/session_rag.py` | `INSERT` 缺 `OR IGNORE`（v5.87 改 executemany 时漏的）→ 重复导入整批回滚 |
+| `scripts/token_calib.py` | 裸调 `log_event` → NameError 把「跳过坏行」变成整段崩 |
+| `scripts/mem_embed.py` | 同上，3 处 |
+
+其余 10 个是**测试断言过时**（代码改成降噪/软上限/新语义后没跟上），已对齐：
+`test_confirm_destructive`（拆分后路径变）、`test_dream_replay`（parents 层数）、
+`test_inject_lazy`（动态地板 + 重复退化守卫）、`test_p27_speak_up`（activation 模式）、
+`test_p28_lock_recovery` / `test_p31_audit_fixes`（同主机锁语义）、
+`test_p39_dream_pending_relink`（新簇追加语义）、`test_mem_embed`（降噪后不写 warn）。
+
+#### 附带修：`run_tests.py --jobs 4` 把 "4" 当成文件名关键字
+
+`keywords = [a for a in argv if not a.startswith("-")]` 只排除 `-` 开头的参数，
+于是 `--jobs 4` 的 `4` 被收进 keywords → 过滤出「文件名含 4」的用例。
+**之前的"全量回归"实际只跑了 4 个文件，而输出仍显示"共 N 个测试文件"，极易误判全绿。**
+已修（吃掉 `--jobs` 的值和 `--jobs=N` 形式）。
+
+#### 已知遗留（下一批）
+
+- `scripts/` 里**还有约 29 个模块裸调 `log_event` 但未导入**（同类 NameError 隐患），建议单独清理一批
+- `test_p13_icon_visible` 在非 ASCII 临时目录下失败（环境问题，非代码 bug）
+- `app_context.py` 里 2 处旧 `log_event` 裸名调用未改（不在会话识别逻辑里）
+
 ## v6.41.17（2026-12-16）
 
 ### 修 npm 包的发布缺陷：manifest 哈希与文件对不上

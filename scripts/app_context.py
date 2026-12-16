@@ -41,6 +41,12 @@ FOLD_MIN_RUN = 4      # 连续可折叠 >=4 条才算一段
 KEEP_RECENT = 6       # 末尾这几条不建议折叠
 MSG_CAP = 600         # messages 命令默认最多列多少条
 
+# LS3-244：多会话并行的判定窗口（秒）。
+# 实测有 4 个会话在 20 秒内同时活跃（多窗口 + 子智能体），它们的
+# session.v4.jsonl.zstd 的 mtime 只差几秒——此时"按 mtime 取最新"**分不出**
+# 用户正在说的那个，只能承认"会话未知"，不许拿别人的数字冒充。
+AMBIGUOUS_WINDOW_SEC = 90
+
 # 已知的「宿主/灵枢自己注入」来源：摘对话时要剔掉，否则人格块会被当成用户原话。
 INJECTED_KINDS = {
     "skill-invocation", "time-context", "runtime-context", "skill-catalog",
@@ -166,55 +172,198 @@ def list_sessions() -> list[dict]:
     return out
 
 
-def find_session(session: str | None = None, cwd: str | None = None) -> Path | None:
-    """定位要读的会话文件。
+def _env_session_id() -> str:
+    """宿主注入的当前会话 id（唯一权威来源）。非 DSH 宿主进程/子智能体取不到 → ''。"""
+    return (os.environ.get("DSH_SESSION_ID") or "").strip()
+
+
+def _session_id_of(path: Path | str) -> str:
+    """会话文件路径 → 会话 id（目录名 session-<id> 去掉前缀）。"""
+    name = Path(path).parent.name or ""
+    return name[len("session-"):] if name.startswith("session-") else name
+
+
+def session_candidates(cwd: str | None = None) -> list[dict]:
+    """候选会话文件（按 mtime 倒序），带 age_sec。
+
+    工作区已知就只列该工作区的会话；工作区里一个文件都没有时，才退到全局列表。
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            key = str(p)
+            if key in seen:
+                return
+            seen.add(key)
+            st = os.stat(key)
+        except OSError:
+            return
+        out.append({
+            "session": _session_id_of(p),
+            "path": str(p),
+            "mtime": int(st.st_mtime),
+            "age_sec": max(0, int(time.time() - st.st_mtime)),
+            "bytes": st.st_size,
+        })
+
+    ws_path, ids = _find_workspace(cwd)
+    base = ws_path or _workdir(cwd)
+    for sid in ids:
+        p = _constructed_session(base, sid) or _glob_session(sid)
+        if p:
+            _add(p)
+    # 直接枚举项目目录：workspace.json 的 sessionIds 未必及时收录**刚开的新会话**
+    # （实测当前会话就不在名单里），只认名单会漏掉"正在说的那个"。
+    try:
+        for h in glob.glob(str(SESSIONS_ROOT / session_dir_name(base) / "*" / SESSION_FILE)):
+            _add(Path(h))
+    except OSError:
+        pass
+    if not out:
+        for r in list_sessions():
+            _add(Path(r["path"]))
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return out
+
+
+def resolve_session(session: str | None = None, cwd: str | None = None) -> dict:
+    """定位会话并**如实报告不确定性**（LS3-244）。
+
+    返回：
+      path          Path | None       选中的会话文件（ambiguous 时可能为 None）
+      session_id    str               会话 id
+      source        str               explicit|env|workspace-active|workspace-newest|fuzzy|none
+      authoritative bool              是否来自权威来源（显式 --session 或 DSH_SESSION_ID）
+      ambiguous     bool              True = 多会话并行、mtime 分不出谁是谁 → 不许猜
+      candidates    list[dict]        候选（session/path/mtime/age_sec/bytes），最近在前
+      reason        str               一句话说明（给用户看）
+
+    规则：
+      · 显式 session / DSH_SESSION_ID → 权威路径，原样保留（v6.42 的既有逻辑）。
+      · 取不到 env：窗口内 **>=2 个会话在写** → 判「会话未知」，不选任何一个。
+      · 只有 1 个活跃 / 都静默 → 取唯一活跃（或最近写入的那个），并标注来源。
+    """
+    res: dict = {"path": None, "session_id": "", "source": "none",
+                 "authoritative": False, "ambiguous": False,
+                 "candidates": [], "reason": ""}
+
+    def _done(p: Path | None, source: str, authoritative: bool = False,
+              ambiguous: bool = False, reason: str = "") -> dict:
+        if p is not None:
+            res["path"] = str(p)
+            res["session_id"] = _session_id_of(p)
+        res["source"] = source
+        res["authoritative"] = authoritative
+        res["ambiguous"] = ambiguous
+        res["reason"] = reason
+        return res
+
+    # 1) 显式 id：先按当前 cwd 拼，再试列目录，最后才模糊匹配
+    if session:
+        p = _constructed_session(cwd, session) or _glob_session(session)
+        if p:
+            return _done(p, "explicit", True)
+        try:
+            hits = glob.glob(str(SESSIONS_ROOT / "*" / f"*{session}*" / SESSION_FILE))
+        except OSError:
+            hits = []
+        paths = [Path(h) for h in hits]
+        if len(paths) == 1:
+            return _done(paths[0], "fuzzy", True, reason=f"按「{session}」模糊匹配到 1 个会话")
+        if len(paths) > 1:
+            paths.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+            return _done(paths[0], "fuzzy", False, True,
+                         reason=f"按「{session}」模糊匹配到 {len(paths)} 个会话，无法确定是哪个")
+        return _done(None, "none", reason=f"指定会话「{session}」不存在")
+
+    # 2) 权威来源（v6.42）：宿主注入的当前会话 id。环境变量只属于本进程，零歧义。
+    _env_sid = _env_session_id()
+    if _env_sid:
+        p = _constructed_session(cwd, _env_sid) or _glob_session(_env_sid)
+        if p:
+            return _done(p, "env", True)
+        # env 有值但文件不在（面板常驻进程里 env 可能是上一轮遗留）→ 继续找，但记下原因
+        res["reason"] = f"DSH_SESSION_ID={_env_sid} 但找不到对应会话文件"
+
+    # 3) 取不到 env：看候选，多个同时在写就判「会话未知」，绝不按 mtime 猜一个
+    cands = session_candidates(cwd)
+    res["candidates"] = cands
+    if not cands:
+        return _done(None, "none", reason=res["reason"] or "没有会话文件")
+    active = [c for c in cands if c["age_sec"] <= AMBIGUOUS_WINDOW_SEC]
+    if len(active) >= 2:
+        names = "、".join(c["session"][:12] for c in active[:5])
+        more = f" 等 {len(active)} 个" if len(active) > 5 else ""
+        return _done(None, "ambiguous", False, True,
+                     reason=(f"未取到 DSH_SESSION_ID，且 {len(active)} 个会话在 {AMBIGUOUS_WINDOW_SEC} 秒内"
+                             f"同时活跃（{names}{more}）——按 mtime 分不出哪个是当前会话"))
+    if len(active) == 1:
+        c = active[0]
+        return _done(Path(c["path"]), "workspace-active", False,
+                     reason="唯一活跃会话（{} 秒前写入）".format(c["age_sec"]))
+    c = cands[0]
+    return _done(Path(c["path"]), "workspace-newest", False,
+                 reason="无活跃会话，取最近写入的那个（{} 秒前）".format(c["age_sec"]))
+
+
+# 最近一次 find_session / resolve_session 的判定结果（供需要区分"权威/猜的"的调用方读取）。
+_LAST_RESOLUTION: dict | None = None
+
+
+def last_resolution() -> dict | None:
+    """最近一次会话判定结果（含 source / ambiguous / candidates）。"""
+    return _LAST_RESOLUTION
+
+
+def find_session(session: str | None = None, cwd: str | None = None,
+                 allow_guess: bool = False) -> Path | None:
+    """定位要读的会话文件（只读入口；需要明确判定请用 resolve_session）。
 
     优先用「编码规则直拼路径」而不列目录——实测 Python 枚举该目录在某些
     环境下会返回空，但按确定路径直接 open 是可靠的。
-    """
-    if session:
-        # 显式 id：先按当前 cwd 拼，再试列目录
-        p = _constructed_session(cwd, session)
-        if p:
-            return p
-        p = _glob_session(session)
-        if p:
-            return p
-        hits = glob.glob(str(SESSIONS_ROOT / "*" / f"*{session}*" / SESSION_FILE))
-        return Path(hits[0]) if hits else None
-    # 权威来源（v6.42）：宿主注入的当前会话 id。
-    # 实测故障：同一工作目录下多个会话**并行**（多窗口 + 子代理），它们的
-    # session.v4.jsonl.zstd 的 mtime 只差几秒（本机实测 10:03:12 / 10:03:14 /
-    # 10:03:21 三个会话同时在写），按 mtime 排序分不出"用户正在说的这个"，
-    # 于是水位长期读到别的会话——这就是"一直读第一个会话"的根因。
-    # 环境变量只属于**本进程**，零歧义；拼不到路径再退回 mtime，绝不更糟。
-    _env_sid = (os.environ.get("DSH_SESSION_ID") or "").strip()
-    if _env_sid:
-        _p = _constructed_session(cwd, _env_sid) or _glob_session(_env_sid)
-        if _p:
-            return _p
 
-    ws_path, ids = _find_workspace(cwd)
-    base = ws_path or cwd
-    # 修（v6.x）：同一工作目录会有**多个会话并行**（新开窗口、子代理、旧会话未关）。
-    # 原来按 workspace.json 里的顺序返回第一个能找到文件的，于是可能选中**旧会话**，
-    # 导致水位/上下文全部报错会话的数字（实测：当前会话 68%，却读了另一个会话的 10%）。
-    # 这里改成按会话文件 mtime 取最新——用户"正在说的这个"，文件一定在写。
-    cands: list[tuple[float, Path]] = []
-    for sid in ids:
-        p = _constructed_session(base, sid) or _glob_session(sid)
-        if not p:
-            continue
-        try:
-            cands.append((p.stat().st_mtime, p))
-        except OSError:
-            continue
-    if cands:
-        cands.sort(key=lambda x: x[0], reverse=True)
-        return cands[0][1]
-    # 兜底：全局最新
-    alls = list_sessions()
-    return Path(alls[0]["path"]) if alls else None
+    LS3-244：取不到 DSH_SESSION_ID 且多会话并行时**不再猜** → 返回 None
+    （调用方应转为「会话未知」）；确实需要"随便给一个"的老调用方传 allow_guess=True。
+    """
+    global _LAST_RESOLUTION
+    r = resolve_session(session, cwd)
+    _LAST_RESOLUTION = r
+    if r["ambiguous"] and not allow_guess:
+        return None
+    p = r.get("path")
+    return Path(p) if p else None
+
+
+def _read_pressure_for_session(sid: str, max_age_sec: int = 86400) -> dict | None:
+    """按会话读它**自己的**压力样本（`.context-pressure-<sid 末40位>.json`），绝不跨会话兜底。
+
+    采集器文件名是 `String(sid).slice(-40)` 归一化后的结果（会带截断残片，如
+    `.context-pressure-ion-3953d6f7-...json`），不能按 sid 反推拼名；这里按
+    "文件名包含 sid 末 30 位" 匹配。匹配不到返回 None，由调用方决定怎么兜底。
+    """
+    if not sid:
+        return None
+    try:
+        tail = str(sid)[-30:]
+        if not tail:
+            return None
+        for f in glob.glob(str(core.HOME / ".context-pressure*.json")):
+            if tail not in Path(f).name:
+                continue
+            d = _load_json(Path(f))
+            if not isinstance(d, dict) or not d.get("available"):
+                continue
+            ts = float(d.get("ts") or 0)
+            if ts <= 0 or (core.now_ts() - ts) > max_age_sec:
+                continue
+            if not (float(d.get("pct") or 0) > 0 or float(d.get("pressure_tokens") or 0) > 0):
+                continue
+            return d
+    except Exception:
+        return None
+    return None
 
 
 # ---------------------------------------------------------------- 读事件
@@ -465,40 +614,17 @@ def analyze(path: Path) -> dict:
     # 截断残片（实测文件名是 `.context-pressure-ion-3953d6f7-....json`），按 sid 反推
     # 根本拼不上；一旦拼错就会落到"取最新"兜底，反而读到别的会话的数字。
     # 多会话并行时，"正在说的那个会话"文件一定在写，mtime 最新即可对齐。
-    press = None
-    try:
-        if hasattr(core, "_load_pressure_sample"):
-            # 会话与水位必须**同源**：上面 find_session 选中哪个会话，就只读它的样本。
-            # 采集器的文件名是 `<sid 末40位>`（会留下截断残片，如 ion-3953d6f7-...），
-            # 所以不能按 sid 直接拼——这里按"文件名以 sid 末尾片段结束"来匹配。
-            _sid_full = ""
-            try:
-                _stem = path.parent.name or ""
-                _sid_full = _stem[len("session-"):] if _stem.startswith("session-") else _stem
-            except Exception:
-                _sid_full = ""
-            if _sid_full:
-                import glob as _g
-                tail = _sid_full[-30:]
-                for _f in _g.glob(str(core.HOME / ".context-pressure*.json")):
-                    if tail and tail in Path(_f).name:
-                        _try = core._load_pressure_sample(86400)
-                        # 直接按文件读，避免挑选器跳到别的会话
-                        try:
-                            _dd = _load_json(Path(_f))
-                            if isinstance(_dd, dict) and _dd.get("available") \
-                                    and float(_dd.get("ts") or 0) > 0 \
-                                    and (now_ts() - float(_dd.get("ts") or 0)) <= 86400 \
-                                    and (float(_dd.get("pct") or 0) > 0
-                                         or float(_dd.get("pressure_tokens") or 0) > 0):
-                                press = _dd
-                        except Exception:
-                            pass
-                        break
-            if press is None:
+    _sid_full = _session_id_of(path)
+    press = _read_pressure_for_session(_sid_full) if _sid_full else None
+    _press_matched = press is not None
+    if press is None:
+        try:
+            if hasattr(core, "_load_pressure_sample"):
+                # 兜底：本会话样本缺失时取"最新那份"——多会话并行时它可能属于别人，
+                # 所以下面用 _press_matched=False 把它标出来，别当成本会话的数字。
                 press = core._load_pressure_sample(86400)
-    except Exception:
-        press = None
+        except Exception:
+            press = None
     if press is None:
         press = _load_json(core.HOME / PRESSURE) if hasattr(core, "HOME") else None
     press = press if isinstance(press, dict) else {}
@@ -534,6 +660,7 @@ def analyze(path: Path) -> dict:
             "window": press.get("context_window") or context_window,
             "source": press.get("source"),
             "age_sec": (int(time.time()) - int(press.get("ts") or 0)) if press.get("ts") else None,
+            "matched": _press_matched,
         },
         "totals": {
             "messages": len(msgs),
@@ -1062,9 +1189,13 @@ def autofold(min_pct: float = 60.0, max_turns: int = 3, dry_run: bool = False) -
     分工：本函数只负责"生成摘要 + 记账"；真正把 `decision.messages` 换掉的是插件
     （`context-fold.js`，需 `contextFold: true`）。两边都开启才算"自动压缩"。
     """
-    path = find_session()
+    res = resolve_session()
+    path = res.get("path")
     if not path:
+        if res.get("ambiguous"):
+            return {"ok": False, "reason": "会话未知", "session_resolution": res}
         return {"ok": False, "reason": "找不到会话文件"}
+    path = Path(path)
     d = analyze(path)
     pct = float((d.get("pressure") or {}).get("pct") or 0.0)
     plan = d.get("plan") or []
@@ -1138,6 +1269,9 @@ def render_status(d: dict) -> list[str]:
                 _stale = f"  ⚠ 样本已 {_age/3600:.1f} 小时未更新，非当前实时值"
             else:
                 _stale = f"  ⚠ 样本已 {int(_age/60)} 分钟未更新，非当前实时值"
+        # LS3-244：样本不是本会话的（按"最新那份"兜底来的）必须标出来，别冒充本会话水位。
+        if p.get("matched") is False:
+            _stale += "  ⚠ 该样本不是本会话的（取的是最近写入的别的会话），仅供参考"
         lines.append(f"水位：{p.get('pct')}%（{p.get('tokens')} / {p.get('window')} token，"
                      f"源 {p.get('source')}）{_stale}")
         eff = d.get("effective") or {}
@@ -1227,6 +1361,39 @@ def render_errors(d: dict) -> list[str]:
 
 # ---------------------------------------------------------------- CLI
 
+def render_resolution(res: dict) -> list[str]:
+    """会话判定的说明块。ambiguous 时明确报「会话未知」并列出候选，不替用户猜。"""
+    lines = []
+    if res.get("ambiguous"):
+        lines.append("⚠ 会话未知：" + (res.get("reason") or "无法确定当前是哪个会话"))
+        lines.append("   下面的数字不保证属于你的会话（可能是别的窗口）——请显式指定后再读：")
+        lines.append("   brain.py context status --session <ID>   （或在 DSH 宿主里运行以自动注入 DSH_SESSION_ID）")
+        cands = res.get("candidates") or []
+        if cands:
+            lines.append(f"   候选会话（最近写入在前，共 {len(cands)} 个）：")
+            for c in cands[:8]:
+                _age = c.get("age_sec", 0)
+                _p = ""
+                try:
+                    _d = _read_pressure_for_session(c.get("session"), 86400)
+                    if _d:
+                        _p = f"  {float(_d.get('pct') or 0):.0f}%"
+                except Exception:
+                    _p = ""
+                lines.append(f"     {str(c.get('session'))[:44]:<44} {_age} 秒前   {c.get('bytes', 0) // 1024}KB{_p}")
+        return lines
+    src = res.get("source")
+    if src == "explicit":
+        pass  # 显式 --session：用户自己指定的，不必多话
+    elif src == "env":
+        pass  # 权威路径（DSH_SESSION_ID）：正常情况，保持输出干净
+    elif src == "workspace-active" and res.get("session_id"):
+        lines.append(f"（会话来源：未取到 DSH_SESSION_ID，取唯一活跃会话 {res['session_id'][:12]}…）")
+    elif src == "workspace-newest" and res.get("session_id"):
+        lines.append(f"（会话来源：未取到 DSH_SESSION_ID，无活跃会话，取最近写入的 {res['session_id'][:12]}…）")
+    return lines
+
+
 def run(args) -> int:
     cmd = getattr(args, "ctx_cmd", None) or "status"
     as_json = bool(getattr(args, "json", False))
@@ -1242,19 +1409,36 @@ def run(args) -> int:
                 print(f"{r['session']:<44} {when}  {r['bytes'] // 1024:>5}KB  {r['project']}")
         return 0
 
-    path = find_session(session)
+    res = resolve_session(session)
+    last = {k: res.get(k) for k in ("session_id", "source", "authoritative", "ambiguous",
+                                    "reason", "candidates")}
+    path = res.get("path")
     if path is None:
+        if res.get("ambiguous"):
+            block = render_resolution(res)
+            if as_json:
+                print(json.dumps({"error": "session_unknown", "reason": res.get("reason"),
+                                  "candidates": res.get("candidates") or []},
+                                 ensure_ascii=False, indent=2))
+            else:
+                for line in block:
+                    print(line)
+            return 2  # 状态不可得（与"找不到会话文件"同类；cli 约定里 3 = 鉴权拒绝，别占用）
         print("找不到会话文件（~/.dsh/sessions 下没有 session.v4.jsonl.zstd）。"
               "如果 APP 版本不同，可能改了存储格式。", file=__import__("sys").stderr)
         return 2
 
+    path = Path(path)
     d = analyze(path)
+    d["session_resolution"] = last
 
     if cmd == "status":
         if as_json:
             print(json.dumps({k: v for k, v in d.items() if not k.startswith("_")},
                              ensure_ascii=False, indent=2))
         else:
+            for line in render_resolution(res):
+                print(line)
             for line in render_status(d):
                 print(line)
         return 0

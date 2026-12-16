@@ -27,7 +27,13 @@ _MODULES = (core, memory, emotion, persona, dream, cli)
 # 登记进 _SYNC_TARGETS，让 _sync_state() 把状态同步过去（注意只登记进同步表，
 # 不进 _MODULES：它们的命名空间不该参与双向合并）。
 _EXTRA_SYNC = []
-for _name in ("mem_lesson", "mem_score", "mem_topic", "mem_dialogue"):
+for _name in ("mem_lesson", "mem_score", "mem_topic", "mem_dialogue",
+              # LS3-245：cli.py 末尾 star-import 的四个 cli_* 子模块同样
+              # `from core import *` 拿了一份 HOME/READONLY 的快照，之前没进同步表——
+              # 测试/宿主改 core.HOME 后（core._sync_state()）它们仍指向旧目录，
+              # 实测 `cmd_backup` 在临时 HOME 里只备份到 1 个文件（cli_backup.HOME
+              # 还是旧值）→ 备份演练失败、restore/ro 闸落空。
+              "cli_backup", "cli_memory", "cli_persona", "cli_tools"):
     _m = sys.modules.get(_name)
     if _m is not None:
         _EXTRA_SYNC.append(_m)

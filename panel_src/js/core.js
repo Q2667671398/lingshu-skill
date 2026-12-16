@@ -167,27 +167,55 @@ function renderOverview(){
   const mi = ov.mind || {};
   const mEl = $("p-mind-cur");
   if (mEl) {
-    // UI-CLEAR（v5.93）：内驱值与性格基准并列展示、语义分开标——
-    // 用户看到的"好奇心 91 / 理智 82"是内驱演化值，而人格页"性格"是初识基准(80/70)，
-    // 两组数字并存曾被误读为"显示不对"。现在主行带基准副注，一眼分清。
-    const _cur = Number.isFinite(Number(mi.curiosity)) ? Number(mi.curiosity) : null;
-    const _rea = Number.isFinite(Number(mi.reason)) ? Number(mi.reason) : null;
-    const _base = (ov.persona && (ov.persona.traits || {})) || {};
-    const _bCur = _base["好奇"] != null ? Number(_base["好奇"] ?? (typeof _base["好奇"] === "object" ? _base["好奇"].value : NaN)) : null;
-    const _bRea = _base["理智"] != null ? Number(_base["理智"] ?? (typeof _base["理智"] === "object" ? _base["理智"].value : NaN)) : null;
+    // LS3-243 口径修正（三件事一次说清）：
+    //   1) 主行「好奇心 / 理智」= drives（内驱实时值，ov.mind）；
+    //   2) 副注「性格」= traits 当前值——traits 是随经历漂移的，**不是**基准；
+    //   3) 副注「基准」只认 traits_baseline（回归基线）。基线表为空就不显示"基准"，
+    //      绝不再拿 traits 冒充。后端附带在 saturation.baseline（light 轮询也有），
+    //      完整 persona 里也有 traits_baseline，两处都认。
+    // 旧代码还有个小 bug：traits 新结构是 {value:91,...}，`Number(traits["好奇"])` = NaN，
+    // 所以"基准 91/72"要么算成 NaN 不显示、要么在旧纯数字档案里显示成一个错的名字。
+    const _numify = (v) => (v === null || v === undefined || v === "") ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+    const _cur = _numify(mi.curiosity);
+    const _rea = _numify(mi.reason);
+    const _traits = (ov.persona && ov.persona.traits) || {};
+    const _tCur = _traits["好奇"] != null ? tval(_traits["好奇"]) : null;
+    const _tRea = _traits["理智"] != null ? tval(_traits["理智"]) : null;
+    const _baseMap = (ov.saturation && ov.saturation.baseline && Object.keys(ov.saturation.baseline).length)
+      ? ov.saturation.baseline
+      : ((ov.persona && ov.persona.traits_baseline) || {});
+    const _bCur = _baseMap["好奇"] != null ? tval(_baseMap["好奇"]) : null;
+    const _bRea = _baseMap["理智"] != null ? tval(_baseMap["理智"]) : null;
+    const _pair = (a, b) => (Number.isFinite(a) && Number.isFinite(b)) ? `${a}/${b}`
+      : (Number.isFinite(a) ? `好奇 ${a}` : (Number.isFinite(b) ? `理智 ${b}` : ""));
     const _suffix = [];
-    if (Number.isFinite(_bCur) || Number.isFinite(_bRea)) {
-      _suffix.push(`基准 ${Number.isFinite(_bCur) && Number.isFinite(_bRea) ? `${_bCur}/${_bRea}` : (Number.isFinite(_bCur) ? `好奇${_bCur}` : `理智${_bRea}`)}`);
-    }
-    mEl.textContent = `好奇心 ${_cur ?? "—"} / 理智 ${_rea ?? "—"}`
-      + (_suffix.length ? `（内驱实时值${_suffix.length ? " · " + _suffix.join(" · ") : ""}）` : "");
-    mEl.title = "内驱值=(随经历自然演化的实时值)；基准=初识时定下的性格底色（人格页可改）。理智决定深度，好奇心决定广度。";
-    // 饱和度告警 (v5.35)：当数值接近 0 或 100 时亮起红色警告
+    if (Number.isFinite(_tCur) || Number.isFinite(_tRea)) _suffix.push(`性格 ${_pair(_tCur, _tRea)}`);
+    if (Number.isFinite(_bCur) || Number.isFinite(_bRea)) _suffix.push(`基准 ${_pair(_bCur, _bRea)}`);
+    mEl.title = "主行=内驱实时值（drives，随经历演化）；性格=traits 当前值（也会随经历漂移）；"
+      + "基准=traits_baseline 回归基线（没有基线就不显示）。理智决定深度，好奇心决定广度。";
+    // 饱和度告警：后端 saturation_report 判的是 **traits**；drives 走独立字段 drive_alerts。
+    // LS3-243：以前这里拿 drives 的数（100/97）贴在"已饱和"后面，而告警依据是 traits(91)
+    // ——数字与判据错配（97 根本没被判饱和）。现在各标各名、各列各的。
     const sa = ov.saturation || {};
-    if (sa.alert_count > 0) {
+    const _satAlerts = Array.isArray(sa.alerts) ? sa.alerts : [];
+    const _drvAlerts = Array.isArray(sa.drive_alerts) ? sa.drive_alerts : [];
+    const _drvName = { curiosity: "好奇心", reason: "理智", caution: "谨慎" };
+    const _satItem = (a, name) => `${esc(name)} ${esc(String(a.value))}（${esc(String(a.edge || ""))}·余 ${esc(String(a.distance ?? "?"))}）`;
+    if (_satAlerts.length || _drvAlerts.length) {
       mEl.style.color = "var(--red)";
-      mEl.innerHTML = `<span style="font-weight:bold">⚠ 人格已饱和</span> (${esc(String(_cur ?? "?"))}/${esc(String(_rea ?? "?"))})${_suffix.length ? ` <span style="font-weight:normal">${esc(_suffix.join(" · "))}</span>` : ""}`;
-      mEl.title = "饱和点：" + sa.alerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") + "\n后果：同向演化已锁死。建议：通过相反事件或人工回滚降温。";
+      const _parts = [];
+      if (_satAlerts.length) _parts.push("性格 " + _satAlerts.map(a => _satItem(a, a.key)).join("、"));
+      if (_drvAlerts.length) _parts.push("内驱 " + _drvAlerts.map(a => _satItem(a, _drvName[a.key] || a.key)).join("、"));
+      // 告警行里性格值已按"哪一项贴边"逐条列出，副注只再补基准/其它，不重复整对数字
+      const _subSuffix = _suffix.filter(x => /^基准/.test(x));
+      mEl.innerHTML = `<span style="font-weight:bold">⚠ 数值贴近边界</span> · ${_parts.join(" · ")}`
+        + (_subSuffix.length ? ` <span style="font-weight:normal">${esc(_subSuffix.join(" · "))}</span>` : "");
+      const _thr = Number.isFinite(Number(sa.threshold)) ? Math.round(Number(sa.threshold) * 100) + "%" : "";
+      mEl.title = `饱和度 ≥ ${_thr}（饱和度 = 1 - min(v,100-v)/50：50 分 = 0，触到 0 或 100 = 1）\n`
+        + "性格（traits）：" + (_satAlerts.length ? _satAlerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") : "无") + "\n"
+        + "内驱（drives）：" + (_drvAlerts.length ? _drvAlerts.map(a => `${_drvName[a.key] || a.key}${a.edge}(${a.value})`).join("、") : "无") + "\n"
+        + "后果（软上限 v6.41.5 / LS3-243）：越贴近边界，同向演化的增量按剩余空间等比缩小，但不会锁死、永远还能变；"
+        + "建议通过相反方向的事件或人工调整回落。";
     } else {
       mEl.style.color = "";
       mEl.innerHTML = `好奇心 ${esc(String(_cur ?? "—"))} / 理智 ${esc(String(_rea ?? "—"))}${_suffix.length ? `<span class="sub">（内驱实时 · ${esc(_suffix.join(" · "))}）</span>` : ""}`;
@@ -285,21 +313,25 @@ function renderOverview(){
 
   const traits = p.traits || {};
   // UI-SYNC: 概览卡片性格进度条对齐动态内驱值（当存在内驱实时演化时，显示内驱值；并保留初识基线提示）
+  // LS3-243：drives 为 null（还没成形）时别再 `Number(null)=0` 把进度条和标注打成 0。
+  const _driveNum = (x) => (x === null || x === undefined || x === "") ? null : (Number.isFinite(Number(x)) ? Number(x) : null);
+  const _curShow = _driveNum(mi.curiosity);
+  const _reaShow = _driveNum(mi.reason);
   $("p-traits").innerHTML = Object.keys(traits).length
     ? Object.entries(traits).map(([k, v]) => {
         let val = tval(v);
         let note = "";
-        if (k === "好奇" && Number.isFinite(Number(mi.curiosity))) {
-          const curVal = Number(mi.curiosity);
-          if (curVal !== val) {
-            note = ` title="初识基准: ${val}，随经历演化实时值: ${curVal}"`;
-            val = curVal;
+        // LS3-243：这里进度条显示的是驱动值，而 traits 是"性格当前值"（会随经历漂移），
+        // 不是"初识基准"——旧文案把它叫基准，和 traits_baseline 混淆了。
+        if (k === "好奇" && _curShow !== null) {
+          if (_curShow !== val) {
+            note = ` title="性格(traits)当前值: ${val}；此处进度条显示内驱实时值(drives): ${_curShow}"`;
+            val = _curShow;
           }
-        } else if (k === "理智" && Number.isFinite(Number(mi.reason))) {
-          const reaVal = Number(mi.reason);
-          if (reaVal !== val) {
-            note = ` title="初识基准: ${val}，随经历演化实时值: ${reaVal}"`;
-            val = reaVal;
+        } else if (k === "理智" && _reaShow !== null) {
+          if (_reaShow !== val) {
+            note = ` title="性格(traits)当前值: ${val}；此处进度条显示内驱实时值(drives): ${_reaShow}"`;
+            val = _reaShow;
           }
         }
         if (!note && v && typeof v === "object" && v.why) {
@@ -1573,7 +1605,9 @@ function logFingerprint(x){
 // 把 history 里 drives.curiosity / drives.reason 等从→到记录按时间画成折线，
 // 让人一眼看出"好奇心/理智这一路是怎么涨的"。纯 SVG，无第三方库。
 function renderDrivesHistory(hist) {
-  const rows = (hist || []).filter(x => /^drives\./.test(String(x.field || "")));
+  // LS3-243：软上限后，撞在边界/余量没凑满 1 点的调整也会记一条 history（from==to，
+  // why 里写明"软上限吸收"）——那是审计留痕，不是"变化"，不进折线、不计数。
+  const rows = (hist || []).filter(x => /^drives\./.test(String(x.field || "")) && x.from !== x.to);
   if (!rows.length) return "";
   // 按维度分组
   const byDim = {};
