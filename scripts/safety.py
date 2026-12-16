@@ -266,6 +266,15 @@ def backup_dir_candidates(home: Path | str) -> list[Path]:
     forced = (os.environ.get("BRAIN_BACKUP_DIR") or "").strip()
     if forced:
         return [Path(forced)]
+    # 2026-12-16：面板「备份位置」设置（config.json 的 backup_dir）优先于自动选址
+    try:
+        import json as _json
+        _cfg = _json.loads((home / "config.json").read_text(encoding="utf-8"))
+        _bd = str(_cfg.get("backup_dir") or "").strip()
+        if _bd:
+            return [Path(_bd)]
+    except Exception:
+        pass
     try:
         import tempfile as _tf
         _tmp = Path(_tf.gettempdir()).resolve()
