@@ -176,6 +176,9 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     {"key": "backup_keep_weekly", "group": "自动更新与备份", "label": "保留：每周几份",
      "kind": "int", "min": 0, "max": 52, "step": 1,
      "hint": "周层保留（每周最多留 1 份，这里填周数）"},
+    {"key": "backup_dir", "group": "自动更新与备份", "label": "备份位置",
+     "kind": "path", "default": "",
+     "hint": "备份 zip 的存放目录（留空=自动选跨卷目录）。改了以后旧目录会在数据页显示为旧路径，可一键移入垃圾桶"},
 ]
 
 _BY_KEY = {x["key"]: x for x in CONFIG_SCHEMA}
@@ -256,6 +259,14 @@ def coerce(spec: dict, raw) -> Any:
         if hi is not None and num > hi:
             raise ValueError(f"{spec['label']} 不能大于 {hi}")
         return num
+    if kind == "path":
+        # 2026-12-16：路径型设置。空串=用默认；只拦非法字符，目录存在性由使用方再探
+        s = str(raw).strip().strip('"').strip("'")
+        if s == "":
+            return ""
+        if any(ch in s for ch in ("\x00", "\n", "\r")):
+            raise ValueError(f"{spec['label']} 含非法字符")
+        return s
     if kind == "choice":
         s = str(raw).strip()
         if s not in spec["choices"]:
