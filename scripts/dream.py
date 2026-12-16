@@ -1181,6 +1181,21 @@ def write_dream_report(report: dict) -> Path:
         lines += ["", "## 淡忘的轮廓"]
         for f in report["forgotten"][:10]:
             lines.append(f"- {f['gist']}")
+    # v6.41.12（LS3-238）：教训的趋势聚合——**趋势盲区**的解法。
+    # 可检索复盘库指出：任何单条都像孤例，横看才发现「6/11 起事故同源」。
+    # 以前 dream 只看单条记忆，不按 category 聚合；同一类故障反复出现看不出来。
+    try:
+        import lesson_trend as _lt
+        _tr = _lt.trend(days=30)
+        if _tr.get("alerts"):
+            lines += ["", "## 教训趋势（同类故障反复出现）"]
+            for _a in _tr["alerts"]:
+                lines.append("- 【%s】近 30 天出现 %d 条（占 %.0f%%）——别当孤例看"
+                             % (_a["category"], _a["count"], _a["share"] * 100))
+            if _tr.get("note"):
+                lines.append("  " + _tr["note"])
+    except Exception:
+        pass    # 趋势只是锦上添花，绝不能因为读取失败让做梦失败
     write_text_atomic(path, "\n".join(lines) + "\n")
     return path
 

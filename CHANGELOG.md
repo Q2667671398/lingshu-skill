@@ -1,5 +1,54 @@
 # 更新日志
 
+## v6.41.13（2026-12-16）
+
+### LS3-237 / 238 / 240：教训检索入口、趋势聚合、面板二次确认
+
+（v6.41.12 已被另一批日志噪声修复占用，本批顺延为 6.41.13）
+
+#### LS3-237：`lessons search --symptom / --category`
+
+想"按报错码找教训"以前只能走 `prior` 或全文搜。v6.35.5 让新教训自动带
+`symptoms/category/tags`，但 CLI 侧没有入口。
+
+```
+brain.py lessons search --symptom ERR_CONNECTION_TIMED_OUT
+brain.py lessons search --category network
+brain.py lessons search 关键词
+```
+
+#### 存量回填：`scripts/lesson_backfill.py`
+
+做这项时发现 **12 条教训全部 `category=(无)`**（都是 v6.35.5 之前的存量），
+所以 `--symptom` 搜不到任何东西。
+
+回填工具：**默认 dry-run**，`--apply` 才写，写前备份到 `垃圾桶/`；
+只**新增**字段，人工填过的一律不覆盖。实测回填 12 条，抽出 4 个 category
++ 5 个症状签名。
+
+#### LS3-238：教训趋势聚合（趋势盲区）
+
+复盘库指出第二种失败模式：**任何单条都像孤例，横看才发现「6/11 起同源」**。
+`shape_audit` 的 64 格趋势能看分布变化，但教训的 category 没有跨时间聚合。
+
+新增 `scripts/lesson_trend.py`，接进做梦报告：某类近 30 天 ≥3 条且占比 ≥30%
+→ 梦报里点出「别当孤例看」；**样本不足时明说「还看不出趋势」**。
+实测 12 条分散在 4 类，如实报告"分布分散"。
+
+#### LS3-240：面板危险操作二次确认
+
+改 `panel_port` 这类项原来只有小 badge，误点后果是服务断开但用户不知道。
+现在需重启的项（`data-restart=1`）或 `panel_port` 改动时二次确认。
+
+**踩到的规范**：第一版用原生 `window.confirm`，被
+`test_panel_build` 的 `test_panel_uses_custom_dialogs` 拦住——项目规范是
+统一走自定义 `confirmDialog`。已改。
+
+#### LS3-235：`.git` 根因仍未明
+
+治标已足够：v6.41.8 起两处自愈（brain.py 启动 + release.py 发版前），
+v6.41.11 起两道发版闸。根因留待办，不阻塞发版。
+
 ## v6.41.12（2026-12-16）
 
 ### 清掉日志里四类噪声，其中一条在偷偷删备份

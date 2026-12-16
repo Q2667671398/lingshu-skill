@@ -1894,29 +1894,47 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
                 pp = Path(p)
                 if pp not in cands:
                     cands.append(pp)
-        best, best_ts = None, -1
-        for p in cands:
-            try:
-                dd = json.loads(p.read_text(encoding="utf-8-sig"))
-            except Exception:
-                continue
-            if not isinstance(dd, dict) or not dd.get("available"):
-                continue
-            ts = _num(dd.get("ts"), 0)
-            if ts <= 0 or (now - ts) > max(0, int(max_age_sec)):
-                continue
-            pct = _num(dd.get("pct"), -1)
-            # pct=0 且 tokens=0 = "本轮还没发请求"的空样本，不是真实水位。
-            # 它带着最新 ts，若当有效值就会把水位刷成 0%（实测踩到）。
-            _tok0 = _num(dd.get("pressure_tokens"), 0)
-            if pct <= 0 and _tok0 <= 0:
-                continue
-            if not (0 <= pct <= 100):
-                continue
-            # 用 >= 让"先出现"的候选在时间戳相同时胜出——全局文件已前置，
-            # 这样同一次采样写入的全局/会话文件之间优先取全局，口径稳定。
-            if ts >= best_ts:
-                best, best_ts = dd, ts
+
+        def _scan(paths):
+            """从候选里挑有效且最新的一份；全无效返回 (None, -1)。"""
+            _best, _best_ts = None, -1
+            for p in paths:
+                try:
+                    dd = json.loads(p.read_text(encoding="utf-8-sig"))
+                except Exception:
+                    continue
+                if not isinstance(dd, dict) or not dd.get("available"):
+                    continue
+                ts = _num(dd.get("ts"), 0)
+                if ts <= 0 or (now - ts) > max(0, int(max_age_sec)):
+                    continue
+                pct = _num(dd.get("pct"), -1)
+                # pct=0 且 tokens=0 = "本轮还没发请求"的空样本，不是真实水位。
+                # 它带着最新 ts，若当有效值就会把水位刷成 0%（实测踩到）。
+                _tok0 = _num(dd.get("pressure_tokens"), 0)
+                if pct <= 0 and _tok0 <= 0:
+                    continue
+                if not (0 <= pct <= 100):
+                    continue
+                # 用 >= 让"先出现"的候选在时间戳相同时胜出——全局文件已前置，
+                # 这样同一次采样写入的全局/会话文件之间优先取全局，口径稳定。
+                if ts >= _best_ts:
+                    _best, _best_ts = dd, ts
+            return _best, _best_ts
+
+        best, best_ts = _scan(cands)
+        if best is None and sid:
+            # 本会话样本缺失/过期（面板是常驻进程，env 里的会话可能早已结束），
+            # 这时退回"最近活跃会话"总比没有数强——但不能反过来，否则就串台了。
+            _fallback = []
+            g = HOME / _TOKEN_PRESSURE_FILE
+            if g.is_file():
+                _fallback.append(g)
+            for p in sorted(_glob.glob(str(HOME / ".context-pressure*.json"))):
+                pp = Path(p)
+                if pp not in _fallback:
+                    _fallback.append(pp)
+            best, best_ts = _scan(_fallback)
         return best
     except Exception:
         return None

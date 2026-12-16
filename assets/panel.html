@@ -486,7 +486,7 @@
 .mt12{margin-top:12px}
 .mla{margin-left:auto}
 </style>
-<script>window.__LS_BUILD__ = "12-16 09:47";</script>
+<script>window.__LS_BUILD__ = "12-16 10:27";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -8922,11 +8922,11 @@ function _settingRow(it){
   const badge = it.restart ? '<span class="set-badge">需重启</span>' : "";
   let ctl;
   if (it.kind === "bool"){
-    ctl = `<input type="checkbox" id="${id}" data-key="${esc(it.key)}"${it.value ? " checked" : ""}>`;
+    ctl = `<input type="checkbox" id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}"${it.value ? " checked" : ""}>`;
   } else if (it.kind === "choice"){
     const opts = (it.choices || []).map(c =>
       `<option value="${esc(c)}"${String(it.value) === c ? " selected" : ""}>${esc(c)}</option>`).join("");
-    ctl = `<select id="${id}" data-key="${esc(it.key)}">${opts}</select>`;
+    ctl = `<select id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}">${opts}</select>`;
   } else if (it.kind === "enum"){
     // LS-076（v5.69）：enum 设置渲染为选项控件——支持 ["a","b"] 与 [{value,label}] 两种 options
     const opts = (it.options || []).map(o => {
@@ -8934,12 +8934,12 @@ function _settingRow(it){
       const label = (o && typeof o === "object") ? String(o.label ?? o.value ?? "") : String(o);
       return `<option value="${esc(v)}"${String(it.value) === v ? " selected" : ""}>${esc(label)}</option>`;
     }).join("");
-    ctl = `<select id="${id}" data-key="${esc(it.key)}">${opts}</select>`;
+    ctl = `<select id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}">${opts}</select>`;
   } else {
     const step = it.step != null ? it.step : (it.kind === "float" ? 0.05 : 1);
     const min = it.min != null ? ` min="${it.min}"` : "";
     const max = it.max != null ? ` max="${it.max}"` : "";
-    ctl = `<input type="number" id="${id}" data-key="${esc(it.key)}" value="${esc(String(it.value))}"`
+    ctl = `<input type="number" id="${id}" data-key="${esc(it.key)}" data-restart="${it.restart ? 1 : 0}" value="${esc(String(it.value))}"`
       + ` step="${step}"${min}${max}>`;
   }
   return `<div class="set-row">
@@ -9003,6 +9003,30 @@ async function renderSettings(force){
     if (!key) return;
     let value = el.type === "checkbox" ? el.checked : el.value;
     if (el.type === "number" && el.value === "") return;   // 空输入不提交，等用户填
+    // v6.41.12（LS3-240）：**需重启的项加二次确认**。
+    // 为什么：改 panel_port 这类项现在只有一个小 badge 提示，
+    // 误点的后果是面板服务断开但用户不知道（下次打开发现连不上，只会以为坏了）。
+    // 用 confirm 而不是自建弹窗：这是低频操作，原生确认框最省事也最不易出错。
+    const _isRestart = !!(el.dataset && el.dataset.restart === "1");
+    const _needsConfirm = _isRestart || key === "panel_port";
+    if (_needsConfirm) {
+      // 注意：**不能用 window.confirm** —— 项目规范是统一走自定义 confirmDialog
+      // （test_panel_build 的 test_panel_uses_custom_dialogs 会拦住原生弹窗）。
+      const _title = _isRestart ? "需要重启面板" : "会改变监听端口";
+      const _msg = _isRestart
+        ? `修改「${key}」需要重启面板才能生效。\n重启期间面板会短暂断开，确定要改吗？`
+        : `修改「${key}」会改变面板监听端口，可能导致当前页面失去连接。\n确定要继续吗？`;
+      let _ok = true;
+      try {
+        if (typeof confirmDialog === "function") _ok = await confirmDialog(_title, _msg);
+      } catch (_) { _ok = false; }
+      if (!_ok) {
+        // 取消时恢复原值：重新渲染设置页（会从 /api/config 重新拉盘上的真实值）
+        _settingsLoaded = false;
+        try { renderSettings(true); } catch (_) {}
+        return;
+      }
+    }
     el.disabled = true;
     try {
       const r = await api("/api/config", {
