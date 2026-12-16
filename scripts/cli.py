@@ -1827,6 +1827,19 @@ def _main(argv=None) -> int:
                            help="激活系统：闹钟/欲望/情绪/念头四源，判断此刻该不该主动动一下")
     p_act.add_argument("--json", action="store_true")
 
+    # v6.41.14（LS3-239）：元认知闭环——建议 → 回看是否生效
+    p_mc = sub.add_parser("metacog",
+                          help="元认知闭环：advise 登记建议 / review 回看是否生效 / stats")
+    p_mc.add_argument("action", nargs="?", default="review",
+                      choices=["advise", "review", "stats", "list"])
+    p_mc.add_argument("key", nargs="?", default="")
+    p_mc.add_argument("text", nargs="?", default="")
+    p_mc.add_argument("--metric", default="",
+                      choices=["", "water", "pending", "unresolved", "mood_intensity"])
+    p_mc.add_argument("--expect", default="down", choices=["up", "down"])
+    p_mc.add_argument("--window-hours", type=float, default=24.0)
+    p_mc.add_argument("--json", action="store_true")
+
     # 候选7：跨对话上下文摄取——把别的会话导出的对话增量读成记忆
     p_dlg = sub.add_parser("ingest-dialogues",
                            help="跨对话摄取：把其他会话导出的对话（JSONL/MD/TXT）增量读成记忆")
@@ -3595,6 +3608,49 @@ def _main(argv=None) -> int:
             print(json.dumps(rep, ensure_ascii=False, indent=2))
             return 0
         print(_act.render(rep))
+        return 0
+
+    if args.cmd == "metacog":
+        import metacog as _mc
+        if args.action == "advise":
+            if not args.key or not args.text:
+                print("用法：metacog advise <key> <text> [--metric M] [--expect down|up]",
+                      file=sys.stderr)
+                return 2
+            try:
+                it = _mc.advise(args.key, args.text, args.metric, args.expect,
+                                args.window_hours)
+            except ValueError as exc:
+                print("[错误] %s" % exc, file=sys.stderr)
+                return 1
+            print("已登记建议「%s」：%s" % (it["key"], it["text"]))
+            if it.get("metric"):
+                print("  指标 %s 基线 %s，期望 %s，窗口 %.0f 小时"
+                      % (it["metric"], it["baseline"], it["expect"], args.window_hours))
+            return 0
+        if args.action == "stats":
+            rep = _mc.stats()
+            if args.json:
+                print(json.dumps(rep, ensure_ascii=False, indent=2))
+            else:
+                print(_mc.render_stats(rep))
+            return 0
+        if args.action == "list":
+            d = _mc._load()
+            items = d.get("items") or []
+            if args.json:
+                print(json.dumps(items, ensure_ascii=False, indent=2))
+            else:
+                print("最近 %d 条建议：" % len(items))
+                for it in items[-10:]:
+                    print("  [%s] %s  %s" % (it.get("status"), it.get("metric") or "-",
+                                           str(it.get("text") or "")[:60]))
+            return 0
+        rep = _mc.review()
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            print(_mc.render_review(rep))
         return 0
 
 

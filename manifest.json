@@ -1,24 +1,24 @@
 {
-  "version": "6.41.13",
+  "version": "6.41.14",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "4ca79863b85b9dba0e7e53affc8bf81cc134c778e3b2468a345bf4f67a7cad7f",
-      "size": 710949
+      "sha256": "06f63eb6f5ed5344198b520b064a41fdfba1e87d63b5ad1fdddef16ff09329dd",
+      "size": 713016
     },
     "README.md": {
-      "sha256": "cfcd963b43eda56b86b7fb0c44c566677ad6230ea4afd1fad8f695459fe6e15b",
+      "sha256": "74f5dbb65056c1e2fe568f2a9b60b19c255b7883757ab07f351f6b604c35335a",
       "size": 121538
     },
     "SKILL-lite.md": {
-      "sha256": "7b8a7cb4ee1a921a0ea147061cb7cacb05f864d4e1480aed543ee986c13b9163",
+      "sha256": "88ee6434cf861e4ac25be2dcb3bf28c6daab45a6dd7adc7465ca2759810c6f56",
       "size": 4870
     },
     "SKILL-tiny.md": {
-      "sha256": "07b63b4e66fa8bd6325e68d179876641889361e809d4ce95d18fd4f35f902569",
+      "sha256": "47d135a3b61349590e148c1d6bf934fb13e7ea0399439d7e9477648dd90bea77",
       "size": 2439
     },
     "SKILL.md": {
-      "sha256": "302aa3512c3ae526ae22ae20094de68702a4869a621473607926c88433205967",
+      "sha256": "9ef7f782107d0c03b585466943775a25161b849da69af43131ca42ff210ee0d7",
       "size": 31038
     },
     "assets/lingshu-icon-192.png": {
@@ -174,7 +174,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "8afec14beb8c3a8daffd1430300d06d9ac58c0a9e84dfb294cb09d3b1848eb74",
+      "sha256": "5652f66dd05598dfee09f2c15e63e7fc64cee69afe402f8ccafbc9f5a35535bc",
       "size": 1808
     },
     "scripts/activation.py": {
@@ -234,8 +234,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "08b206c5d508412e8fa2d007605a9f2854c1e3220508bdf2d88cbd296bad94a8",
-      "size": 272363
+      "sha256": "db456d919f42d50cd64638e8a73e3ade06d02a87db775cfaf6404c7f2d5f1cdc",
+      "size": 274955
     },
     "scripts/cli_backup.py": {
       "sha256": "240a9080aa7e0b89c41ef2cccf629836ca97ffd0d952d9e47285cb784096ce92",
@@ -510,8 +510,8 @@
       "size": 1001
     },
     "scripts/safety.py": {
-      "sha256": "37c2c54ecf42a4b3df92b32081d29545d5b7a90633f91556dc63687258dba466",
-      "size": 19001
+      "sha256": "120ff76cb504b40ac4e61b7211a0d662f6a3b91f94e8a4365620f96ac72f7e9b",
+      "size": 19961
     },
     "scripts/safety_net.py": {
       "sha256": "edb066a0460b3c82a704a132417eeeaad429f87bf87bbbf0421586462f6783c9",
