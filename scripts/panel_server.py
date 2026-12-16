@@ -294,6 +294,11 @@ def overview(light: bool = False) -> dict:
             # 只取前 3 条 + 截断，控制负载：四桶是"看一眼有没有"的面板摘要，
             # 不是让面板读全量（全量走 persona self-model CLI）。
             "self_model": _safe("self_model", _self_model_brief, {}),
+            # v6.41.15：情绪覆盖度（偏斜自检）。
+            # 为什么放进 light：面板情绪卡要能显示"记录可能偏正面"——
+            # 实测这个库 15 条情绪全是正面（只成功时记），环模左半边永远空，
+            # 不提示就像"我真的很开心"，其实是采样偏差造成的假象。
+            "emotion_coverage": _safe("emotion_coverage", _emotion_coverage_brief, {}),
         }
 
     records = brain.load_all() + brain.load_archive()
@@ -465,6 +470,25 @@ def _self_model_brief() -> dict:
             brief.append(str(s or "")[:120])
         out[k] = {"count": len(items), "items": brief}
     return out
+
+
+def _emotion_coverage_brief() -> dict:
+    """情绪覆盖度的面板摘要（v6.41.15）。
+
+    只回**判定与短文案**，不回明细列表——light 轮询是 30s 一次，
+    明细（哪些象限多少条）能省则省；面板要的只是"有没有偏"。
+    """
+    try:
+        import emotion_coverage as _ec
+        rep = _ec.coverage(days=30)
+        return {"total": rep.get("total", 0),
+                "positive": rep.get("positive", 0),
+                "negative": rep.get("negative", 0),
+                "skewed": bool(rep.get("skewed")),
+                "note": str(rep.get("note") or "")[:160]}
+    except Exception as exc:  # noqa: BLE001
+        brain.log_event("panel", f"emotion_coverage 读取失败：{exc}", level="warn")
+        return {}
 
 
 def _health_score() -> dict:
@@ -4297,8 +4321,34 @@ class _ExclusiveServer(ThreadingHTTPServer):
     allow_reuse_address = False
 
 
+def _detach_from_code_dir() -> None:
+    """把面板进程的工作目录从「技能目录」搬到「数据目录」（v6.42 P0）。
+
+    为什么必须搬：面板是常驻进程（launcher 用 DETACHED 起、空闲自退），
+    Windows 会把「当前工作目录」算作对该目录的占用。cwd 停在技能目录时，
+    卸载/更新/删除技能目录一律报「正由另一进程使用」，重启 DSH 也没用——
+    面板不随 DSH 退出，而任务管理器里它的名字只有 python.exe，看不出来。
+
+    搬之前先把原 cwd 记进环境变量：会话定位（app_context.find_session）靠
+    "当前工作目录"认工作区，chdir 之后若不补偿，水位会找不到会话、
+    退化成全局取样。所以这一步不能省。
+    """
+    if not os.environ.get("LINGSHU_STARTUP_CWD"):
+        try:
+            os.environ["LINGSHU_STARTUP_CWD"] = os.getcwd()
+        except OSError:
+            pass
+    try:
+        target = str(brain.HOME)
+        if os.path.isdir(target):
+            os.chdir(target)
+    except OSError:
+        pass
+
+
 def serve(port: int = 8765, open_browser: bool = True) -> None:
     brain.ensure_home()
+    _detach_from_code_dir()
     brain._resolve_readonly(False)   # 面板也要探测只读：数据目录不可写时 POST 写接口返回 403
     _startup_update_check()
     # ① 自动探测接管（启动即探一次，后台线程、失败静默）：本机已有 Ollama 在跑

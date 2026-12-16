@@ -470,6 +470,9 @@
               <div id="emo-coord-point" style="position:absolute;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 8px var(--amber);transform:translate(-50%,-50%);left:50%;top:50%;transition:left .3s,top .3s" title="当前坐标"></div>
             </div>
             <div id="emo-coord-val" class="sub" style="font-size:11px;margin-top:4px;opacity:.8">v: 0.00 · a: 0.00</div>
+            <!-- v6.41.15：情绪覆盖度提示。只在记录明显偏斜时出现，
+                 主动暴露"数据不全"而不是假装情绪健康（实测这个库 15 条全是正面）。 -->
+            <div id="emo-coverage-warn" class="sub" style="display:none;margin-top:6px;font-size:10.5px;line-height:1.5;color:var(--amber);opacity:.9"></div>
           </div>
         </div>
       </div>

@@ -489,8 +489,7 @@ function renderMood(){
     if (!_hasMood) {
       ptEl.style.display = "none";
       valEl.textContent = "无活跃情绪";
-      return;   // 后面 renderDesires 等还要跑，所以这里只清掉本块并 return 到调用方
-    }
+    } else {
     ptEl.style.display = "";
     // x: valence [-1, 1] -> [0%, 100%]
     // y: arousal [0, 1] -> [100%, 0%] (高唤醒在上方)
@@ -502,6 +501,21 @@ function renderMood(){
     ptEl.style.boxShadow = `0 0 10px ${ptEl.style.background}`;
     valEl.textContent = `v: ${v > 0 ? "+" : ""}${v.toFixed(2)} · a: ${a.toFixed(2)}`;
     ptEl.title = `此刻情绪坐标\n愉悦度 (Valence): ${v}\n唤醒度 (Arousal): ${a}\n标签: ${m.label || "平静"}\n强度: ${Math.round(_inten * 100)}%`;
+    }
+    // v6.41.15：情绪覆盖度提示（只在明显偏斜时出现）。
+    const cw = $("emo-coverage-warn");
+    if (cw) {
+      // renderMood() 没有 ov 参数——从全局状态 S.ov 取（core-base.js 里维护）
+      const _ovSrc = (typeof S !== "undefined" && S && S.ov) ? S.ov : null;
+      const cov = (_ovSrc && _ovSrc.emotion_coverage) || null;
+      if (cov && cov.skewed) {
+        cw.style.display = "";
+        cw.textContent = "⚠ " + (cov.note || "情绪记录分布偏斜");
+      } else if (cov && cov.total) {
+        cw.style.display = "none";
+      }
+    }
+
   }
 
   renderDesires(ov);

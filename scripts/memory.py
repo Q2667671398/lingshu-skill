@@ -3535,7 +3535,9 @@ def _git_branch(path: str | None = None, ttl: float = _BRANCH_TTL) -> str:
     detached HEAD 返回短 hash（也算一个"分支身份"，避免和主分支混）。
     """
     try:
-        cwd = str(path or os.getcwd())
+        # v6.42：面板进程 chdir 到数据目录后，os.getcwd() 不再是用户的工作区。
+        # 优先用切换前记下的 LINGSHU_STARTUP_CWD，否则记到的分支会是数据目录的。
+        cwd = str(path or os.environ.get("LINGSHU_STARTUP_CWD") or os.getcwd())
     except OSError:
         return ""
     # 缓存键带上 .git/HEAD 的 mtime：`git checkout` 会改写 HEAD，mtime 一变缓存
