@@ -1,24 +1,24 @@
 {
-  "version": "6.41.8",
+  "version": "6.41.9",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "61c9daf31461d907b8e1652fc2a3ecce6e4c35b6c751bebe1952b969a5adbcf0",
-      "size": 699672
+      "sha256": "2f5f8f5c5ee4203b86b257298eda2e06b165b219362b16f04410e7a33bd6deb1",
+      "size": 701821
     },
     "README.md": {
-      "sha256": "892179336f44240e9b87b3bf78507eee0210e274bafb263634fdcabf971165a1",
+      "sha256": "64e139a27dce95c468db88564a40ae17555611f4a0a0110145af0dae3c2b55b8",
       "size": 121537
     },
     "SKILL-lite.md": {
-      "sha256": "d79a30fe1726184a7f5f3d4f9ad6cb9237784c7c277e7e09958f49e28e5a7c47",
+      "sha256": "1ff4ee579c6f46ca354ca37d006131586958afcce82c155ef63918314abe120a",
       "size": 4869
     },
     "SKILL-tiny.md": {
-      "sha256": "474406efe8643be1dce87f7e5f261df70c20264eb8204586469d9749eaaf5dea",
+      "sha256": "f24604ed29eea9a8684f7d4ea72dfbbbda749c99a287382026d81b6ee00d3729",
       "size": 2438
     },
     "SKILL.md": {
-      "sha256": "6d7cd1b3fb444c33ea8fb8e5608c609debf2c63014fd0e8c10f269f60f58e7c9",
+      "sha256": "a1edb6d8bf985c1e1a1969ba32b5d8d50af4eb086ac3c5971f6921d4eaba510f",
       "size": 31037
     },
     "assets/lingshu-icon-192.png": {
@@ -170,7 +170,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "b7eb8d489850afcb3a77e69595962cfc7aa6141182e710ad33245a9860b1d9d0",
+      "sha256": "06cae6ea9dd4e1b0380821f18a66e9a4e2f7eea9d6e71352ed42125878ebd8e9",
       "size": 1775
     },
     "scripts/activation.py": {
@@ -254,8 +254,8 @@
       "size": 10014
     },
     "scripts/core.py": {
-      "sha256": "5d5061e0d0aeea779c02767eddf4eed6a6f2be03eddd75779e1088804cc07564",
-      "size": 140202
+      "sha256": "82caa13516b47c28de04d221de07681e793e55701e769caf604ec22ab0e1b974",
+      "size": 140774
     },
     "scripts/coverage_report.py": {
       "sha256": "53e1c731f4182fac68190d68d23459bcd8059c0b39ebc5a4ba0e56a0d562ad01",
@@ -358,8 +358,8 @@
       "size": 13902
     },
     "scripts/mem_embed.py": {
-      "sha256": "3a5a4b9babf95912195e27e0d37cffca7243dfb6ec38e198f263d3bf19bfda67",
-      "size": 9022
+      "sha256": "a01b44236d6e0773446a5c841dfd407e36b77e0f441476e7a7905b221ee5a3ef",
+      "size": 10063
     },
     "scripts/mem_exchange.py": {
       "sha256": "edfae9084778392989a9ed16c254ceb8a4084153ed6b2a768432c3fc6282d87d",

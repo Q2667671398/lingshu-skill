@@ -65,9 +65,26 @@ _FB_EMBED_CACHE_MAX = 2000
 
 def fallback_encode_cached(text: str, dims: int) -> list | None:
     """fallback_embed.encode 的进程内 LRU 缓存（查询/旧记忆在线编码时避免重复 hash）。
-    任何异常返回 None，不炸。"""
+    任何异常返回 None，不炸。
+
+    v6.41.9（LS3-241）：**这个开关原来是空转的**。
+    `embed.fallback.enabled` 在面板上能关，但本函数一直无条件走降级向量——
+    也就是"调了没用"。现在真的读它：关掉就返回 None，调用方按"无向量"处理。
+    """
     global _FB_EMBED_CACHE
     try:
+        # 开关（默认开）。读配置失败按"开"处理（fail-open，别让配置坏掉就丢功能）
+        # 注意：不能走 _embed_cfg()——那个函数在**没配 url 时直接返回 None**
+        # （它的语义是"嵌入服务配置"，不是"全部 embed 配置"），
+        # 而这里要读的是同一层里的 fallback.enabled。第一版就是这样写错的：
+        # 没配 Ollama 时 _embed_cfg() 返回 None → {} → 开关被当成"未设置"→ 永远放行。
+        try:
+            _raw = _core().load_config().get("embed") or {}
+            _fb = _raw.get("fallback") or {}
+            if isinstance(_fb, dict) and _fb.get("enabled") is False:
+                return None
+        except Exception:
+            pass
         key = (dims, str(text or ""))
         hit = _FB_EMBED_CACHE.get(key)
         if hit is not None:
