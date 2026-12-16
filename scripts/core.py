@@ -1873,21 +1873,27 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
         import glob as _glob
         now = now_ts()
         cands = []
+        sid = ""
         if session_id:
             sid = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in str(session_id))[-40:]
             p = HOME / f".context-pressure-{sid}.json"
             if p.is_file():
                 cands.append(p)
-        # 全局文件优先：采集器现在每次采样都会回写它，代表"最近活跃的那个会话"。
-        # 它新鲜时就是最可信的一份（不再需要靠 mtime 猜，猜错会读到别的会话）。
-        g = HOME / _TOKEN_PRESSURE_FILE
-        if g.is_file() and g not in cands:
-            cands.append(g)
-        # 目录里其余样本作为兜底
-        for p in sorted(_glob.glob(str(HOME / ".context-pressure*.json"))):
-            pp = Path(p)
-            if pp not in cands:
-                cands.append(pp)
+            # v6.42：知道自己是哪个会话时，就**只认这个会话的样本**。
+            # 早先不管知不知道都追加全局文件、再按 ts 取最新，等于把"最后写的那个
+            # 会话"当成自己——多窗口/子代理并行时这就是串台的直接来源。
+            # 命中 per-session 文件即返回，不再让全局文件参与竞争。
+        if not cands:
+            # 全局文件：采集器每次采样都会回写它，代表"最近活跃的那个会话"。
+            # 仅在无法确定当前会话（老宿主/TUI/脚本手跑）时才用它兜底。
+            g = HOME / _TOKEN_PRESSURE_FILE
+            if g.is_file():
+                cands.append(g)
+            # 目录里其余样本作为兜底
+            for p in sorted(_glob.glob(str(HOME / ".context-pressure*.json"))):
+                pp = Path(p)
+                if pp not in cands:
+                    cands.append(pp)
         best, best_ts = None, -1
         for p in cands:
             try:
@@ -1923,6 +1929,12 @@ def token_context_pressure(max_age_sec: int = 600, session_id: str = "") -> dict
     找不到 / 过期 / 字段无效一律返回 None（调用方再退回旧逻辑）。
     """
     try:
+        # v6.42：session_id 缺省时自动取宿主注入的当前会话 id。
+        # 实测故障：所有调用方都不传 session_id，于是永远走"全局文件 + 时间戳猜"，
+        # 而全局 .context-pressure.json 是**最后写它的那个会话**的内容——多窗口/子代理
+        # 并行时必然串台，注入的水位反映的是别人的上下文。
+        if not session_id:
+            session_id = (os.environ.get("DSH_SESSION_ID") or "").strip()
         d = _load_pressure_sample(max_age_sec, session_id)
         if d is None:
             return None

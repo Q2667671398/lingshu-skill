@@ -172,6 +172,18 @@ def find_session(session: str | None = None, cwd: str | None = None) -> Path | N
             return p
         hits = glob.glob(str(SESSIONS_ROOT / "*" / f"*{session}*" / SESSION_FILE))
         return Path(hits[0]) if hits else None
+    # 权威来源（v6.42）：宿主注入的当前会话 id。
+    # 实测故障：同一工作目录下多个会话**并行**（多窗口 + 子代理），它们的
+    # session.v4.jsonl.zstd 的 mtime 只差几秒（本机实测 10:03:12 / 10:03:14 /
+    # 10:03:21 三个会话同时在写），按 mtime 排序分不出"用户正在说的这个"，
+    # 于是水位长期读到别的会话——这就是"一直读第一个会话"的根因。
+    # 环境变量只属于**本进程**，零歧义；拼不到路径再退回 mtime，绝不更糟。
+    _env_sid = (os.environ.get("DSH_SESSION_ID") or "").strip()
+    if _env_sid:
+        _p = _constructed_session(cwd, _env_sid) or _glob_session(_env_sid)
+        if _p:
+            return _p
+
     ws_path, ids = _find_workspace(cwd)
     base = ws_path or cwd
     # 修（v6.x）：同一工作目录会有**多个会话并行**（新开窗口、子代理、旧会话未关）。
