@@ -484,13 +484,13 @@ def schedule_allows_dream(when: float | None = None) -> bool:
     已配置 → 只在 cron 匹配时返回 True。
     """
     try:
-        spec = (brain.load_config() or {}).get("dream_schedule") or ""
+        spec = (core.load_config() or {}).get("dream_schedule") or ""
     except Exception:
         return True
     if not str(spec).strip():
         return True
     try:
-        return bool(brain.cron_matches(spec, when))
+        return bool(core.cron_matches(spec, when))
     except Exception as _e:
         log_event("dream", f"dream_schedule 判定失败（按放行处理）：{_e}", level="warn")
         return True
@@ -802,7 +802,7 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
         # 未配置时 schedule_allows_dream 恒 True，行为与改造前一致。
         try:
             if not schedule_allows_dream(now):
-                _sched = (brain.load_config() or {}).get("dream_schedule") or ""
+                _sched = (core.load_config() or {}).get("dream_schedule") or ""
                 log_event("dream", f"时间表未到（{_sched}），自动做梦顺延", level="info")
                 return {**report, "skipped": True, "skip_reason": "dream_schedule 未匹配"}
         except Exception as _e:
