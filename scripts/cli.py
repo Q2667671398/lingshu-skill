@@ -1993,12 +1993,17 @@ def _main(argv=None) -> int:
 
     # #36 教训库 CLI：list / add / validate。教训是失败闭环的产物——
     # 做梦提炼（pending）+ 人工补录（active），validate 校准置信度，低置信自动退役。
-    p_les = sub.add_parser("lessons", help="教训库：列表 / 添加 / 校验（#36 失败闭环）")
-    p_les.add_argument("action", nargs="?", default="list", choices=["list", "add", "validate"])
+    p_les = sub.add_parser("lessons", help="教训库：列表 / 添加 / 校验 / 按症状检索（#36 失败闭环）")
+    p_les.add_argument("action", nargs="?", default="list",
+                       choices=["list", "add", "validate", "search"])
     p_les.add_argument("text", nargs="*", default=[],
-                       help="add：教训内容；validate：教训 id（les_ 开头）")
+                       help="add：教训内容；validate：教训 id；search：关键词")
     p_les.add_argument("--bad", action="store_true",
                        help="validate：标记这次教训没用/踩坑（降权，低于 0.2 自动退役）")
+    p_les.add_argument("--symptom", default="",
+                       help="search：按症状签名检索（报错码/异常名，如 ERR_CONNECTION_TIMED_OUT）")
+    p_les.add_argument("--category", default="",
+                       help="search：按故障类别筛选（network/import/encoding/file-io/…）")
     p_les.add_argument("--confidence", type=float, default=0.5, help="add：初始置信度 0-1（默认 0.5）")
     p_les.add_argument("--evidence", default="", help="add：证据记忆 id，逗号分隔")
     p_les.add_argument("--json", action="store_true")
@@ -4684,6 +4689,52 @@ def _main(argv=None) -> int:
                 word = "确认有效" if not args.bad else "踩坑反馈"
                 print(f"教训 {lid} {word}：置信度 {r['confidence']:.2f}，"
                       f"累计验证 {r['times_validated']} 次")
+            return 0
+        if action == "search":
+            # v6.41.12（LS3-237）：**按症状检索教训**。
+            # 为什么需要：v6.35.5 让 add_lesson 自动写 symptoms/category/tags，
+            # prior 也纳入了匹配；但 CLI 侧没有入口——想"按报错码找教训"只能
+            # 走 prior 或全文搜，既慢又不精确。下次出问题时手里拿的是报错文本，
+            # 要能直接对号（这是症状签名设计的初衷）。
+            _symptom = str(getattr(args, "symptom", "") or "").strip().lower()
+            _category = str(getattr(args, "category", "") or "").strip().lower()
+            _kw = " ".join(args.text).strip().lower()
+            if not (_symptom or _category or _kw):
+                print("用法：lessons search --symptom ERR_CONNECTION_TIMED_OUT"
+                      "  /  --category network  /  lessons search 关键词",
+                      file=sys.stderr)
+                return 2
+            rows = list_lessons(include_retired=False)
+            hits = []
+            for les in rows:
+                syms = [str(x).lower() for x in (les.get("symptoms") or [])]
+                cat = str(les.get("category") or "").lower()
+                tags = [str(x).lower() for x in (les.get("tags") or [])]
+                text = str(les.get("text") or "").lower()
+                ok = True
+                if _symptom:
+                    # 症状精确命中（子串，兼容 "ERR_CONNECTION_TIMED_OUT" 这类长码）
+                    ok = ok and any(_symptom in s for s in syms)
+                if _category:
+                    ok = ok and (cat == _category or cat.startswith(_category))
+                if _kw:
+                    ok = ok and (_kw in text or any(_kw in t for t in tags)
+                                 or any(_kw in s for s in syms))
+                if ok:
+                    hits.append(les)
+            if args.json:
+                print(json.dumps(hits, ensure_ascii=False, indent=2))
+                return 0
+            if not hits:
+                print("没有匹配的教训。")
+                return 0
+            print(f"命中 {len(hits)} 条教训：")
+            for les in hits[:10]:
+                syms = "、".join(str(x) for x in (les.get("symptoms") or [])[:3])
+                print(f"  - {les.get('id')}  [{les.get('category') or '?'}]  "
+                      f"置信 {float(les.get('confidence') or 0):.2f}"
+                      + (f"  症状: {syms}" if syms else ""))
+                print(f"      {str(les.get('text') or '')[:100]}")
             return 0
         # list（默认；退役的教训只在 --json 里能看到）
         ls = list_lessons(include_retired=False)
