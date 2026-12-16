@@ -1144,7 +1144,7 @@ python scripts/brain.py auto-update [--check] [--force] [--source auto|npm|git]
 ### 想改灵枢？先看那份台账
 
 所有待办、审计发现（已修/未修）、外部借鉴结论与验证入口，都集中在
-**`docs/审核改进待办.md`** —— 只此一份，不分散。
+**`docs/交接笔记-2026-12-16.md`** —— 只此一份，不分散。
 
 ### 写互斥：为什么"同一个进程"也要防
 
@@ -1471,6 +1471,9 @@ python scripts/brain.py serve   # 或直接双击 start-panel.bat
 | 跨对话摄取 | `ingest-dialogues [--path 目录] [--limit N] [--dry-run]`（默认关；`config set dialogue_ingest true` + `dialogue_sources` 目录；`dialogue_ingest_auto` 由 startup 后台子进程执行） |
 | 注入缓存 / 只读回放 / 饱和 | `session-state [show\|clear]`（需 `session_state_cache=true`） / `replay [--days 90] [--limit 20]` / `saturation [--threshold 0.8]` |
 | 激活（主动性） | `activation [--json]`——闹钟/欲望/情绪/念头四源，只回答「该不该动 / 为什么动 / 带着什么感觉」，不决定「动什么」（面板「激活方式」组可调，默认全开） |
+| 元认知闭环 | `metacog [advise\|review\|stats\|list]`——登记建议→记指标基线→回看是否真的生效（converging/holding/diverging），`stats` 找出长期没被采纳的建议 |
+| 情绪覆盖度 | `emotion_coverage [--days 30] [--backfill]`——查情绪记录是否偏斜（只记正面会让环模象限空着），`--backfill` 只**列出**可能漏记的失败事件，不自动编造情绪 |
+| 教训检索 | `lessons search --symptom ERR_xxx / --category network / 关键词`——按症状签名或故障类别找教训 |
 | 上下文账单 | `context-stats [--json] [--budget N] [--query Q]`（按段拆注入包：字符 / 估算 token / 占预算） |
 | 五段装配试排 | `context-plan [--budget N] [--json]`（stable/summary/retrieved/recent/current 按预算排一遍，看会裁什么） |
 | 会话摘要 | `summarize --input 对话.jsonl [--json] [--prev 旧摘要.md]`（五段式；模型可选，失败/不合格自动回退离线抽取） |

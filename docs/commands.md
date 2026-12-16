@@ -123,6 +123,10 @@
 | 解引用 | `deref <记忆id>`（取一条记忆的证据原文；注入时只给要点，全文按需取） |
 | 收尾清点 | `checkpoint [--repo 路径] [--json]`（用 git 证据写一条收尾记忆，幂等）/ `replay`（只读回放人格偏移与拐点）/ `saturation`（traits 距 0/100 余量，≥0.8 告警） |
 | 激活（主动性） | `activation [--json]`：闹钟/欲望/情绪/念头四源，判断**此刻该不该主动动一下**。只回答"该不该动 / 为什么动 / 带着什么感觉"，不决定"动什么"。面板「激活方式」组可逐项开关与调阈值（默认全开） |
+
+| 元认知闭环 | `metacog [advise\|review\|stats\|list]`——登记建议 + 记指标基线 → 回看是否真的生效（converging/holding/diverging）；`stats` 找出长期没被采纳的建议 |
+| 情绪覆盖度 | `emotion_coverage [--days 30] [--json] [--backfill]`——查情绪记录是否偏斜；`--backfill` 只**列出**可能漏记的失败事件（不自动编造情绪） |
+| 教训检索 | `lessons search --symptom ERR_xxx / --category network / 关键词`——按症状签名或故障类别找教训 |
 | 跨对话摄取 | `ingest-dialogues <文件…> [--dry-run]`（其他会话导出的 JSONL/MD/TXT 增量读成记忆）/ `extract <文件>`（静默即记即存，供调度插件后台调用） |
 | 教训库 | `lesson "教训" [--tags ...]`（一条命令三写：mistake 记忆 + pending 知识 + 笔记）/ `lessons [--bad] [--confidence N] [--evidence N]` |
 | 话题栈 | `topic [list\|touch\|feedback\|drop\|status] [名字]`（拟人闲聊用，记聊过的话题与权重） |
