@@ -1,5 +1,46 @@
 # 更新日志
 
+## v6.41.9（2026-12-16）
+
+### LS3-241：21 个 bool 配置项的「是否真生效」核查
+
+**为什么做这项**：这一轮已经发现两次「写完没接线」（`emotion_protect`/`emotion_function`）
+和两次「light 分支漏字段」（`onboarding`、`self_model`）。**配置项存在 ≠ 有代码读它**。
+
+**核查结果：21 个 bool 项里 2 个真有问题**
+
+#### ① `embed.fallback.enabled` 是空转的（已修）
+
+面板上能关，但 `fallback_encode_cached()` 一直**无条件**走降级向量——
+「调了没用」。现在真的读配置：关掉返回 None，调用方按"无向量"处理。
+
+**踩的坑**：第一版用 `_embed_cfg()` 读，但那个函数**没配 url 时直接返回 None**
+（它的语义是"嵌入服务配置"不是"全部 embed 配置"），于是 `(or {}).get("fallback")`
+拿到空 dict → 开关被当成"未设置" → 永远放行。
+改成直接读 `load_config()["embed"]["fallback"]` 才对。
+
+实测：`enabled: false` 时返回 False，还原后返回 True。
+
+#### ② 顺带修一个崩溃 bug：`load_config()` 缓存不自愈
+
+`_CFG_CACHE` 如果被置成 `None`（外部代码"清缓存"的常见写法），
+`_CFG_CACHE["ver"]` 会抛 `TypeError: 'NoneType' object is not subscriptable`。
+实测踩到：一次调试里 `core._CFG_CACHE = None` 让 load_config 全线崩。
+
+已加自愈：非 dict 或缺 `ver` 键就重建。**缓存是纯优化，坏了该重建，不该成为崩溃源。**
+
+#### 5 个误报（我的扫描脚本局限，非代码问题）
+
+`desire_maslow_enabled` 与 4 个 `activation_*` 被初版扫描判为空转，
+实际都有读取点——只是读法特殊（`_SWITCHES` 配置表 / `_dep_b` 延迟解析），
+正则匹配不到。已逐个人工确认。
+
+### 新增 `docs/待办-LS3-234-241.md`
+
+八项待办，其中 **LS3-234（DR-001 注入分层）标记为已评估否决**，理由写清：
+- 收益小：真正的大变量是 mistakes 段（579 字符），原计划要前移的 water 只有 233 字符
+- 风险高：water 段在 `try` 块内，按行号整块搬移会破坏 try/except 配对（已试过失败并回滚）
+
 ## v6.41.8（2026-12-16）
 
 ### 一、接线两个「写完就没再被调用」的函数

@@ -549,12 +549,20 @@ _CFG_CACHE = {"ver": None, "data": None}
 
 
 def load_config() -> dict:
+    global _CFG_CACHE
     path = HOME / "config.json"
     try:
         _st = path.stat()
         _ver = (_st.st_mtime_ns, _st.st_size)
     except OSError:
         _ver = None
+    # v6.41.9（LS3-241）：**缓存自愈**。
+    # 有人（测试脚本、调试代码、将来的我）会把 _CFG_CACHE 置成 None 来表示"清缓存"，
+    # 而下面直接 _CFG_CACHE["ver"] → TypeError: 'NoneType' object is not subscriptable。
+    # 实测就踩到了：一次调试里 `core._CFG_CACHE = None` 让 load_config 全线崩。
+    # 缓存是纯优化，坏掉就该重建，绝不该成为崩溃源。
+    if not isinstance(_CFG_CACHE, dict) or "ver" not in _CFG_CACHE:
+        _CFG_CACHE = {"ver": None, "data": None}
     if _ver is not None and _CFG_CACHE["ver"] == _ver and _CFG_CACHE["data"] is not None:
         # 浅拷贝：顶层 dict 独立，嵌套结构共享。调用方改配置都是整体替换
         # (cfg['embed'] = {...})，不是原地改嵌套，所以不会污染缓存。
