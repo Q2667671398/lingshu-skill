@@ -167,7 +167,32 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     # 地板取 1500（略高于不可丢段 1270 的实测体积）而不是 2000：
     #   · 高压时确实该省，不该无条件塞满
     #   · 但要保证"装得下不可丢段"，否则警告没有任何可操作性
-    _IMMUTABLE_FLOOR = 1500
+    # v6.41.0：地板从**写死 1500** 改成**动态估算不可丢段体积**。
+    #
+    # 为什么必须改：1500 是按"不可丢段 1270 字符"标定的，但那个数字会漂——
+    # persona 长出新的习惯/洞见、水位守则变长、关系描述变细，都会推高它。
+    # 日志实证（12-16 09:44）：`丢弃可丢段后仍超 char_budget（4357>1500）`
+    # —— 不可丢段已经涨到 4357，比地板高近 3 倍，于是每轮必然：
+    #   丢掉全部可丢段（dynamic/mistakes/recent/rules/skills 全丢）
+    #   仍然超预算 → 刷一条 info
+    #   而真正需要的动态信息（recent/dynamic）被牺牲掉了
+    # 也就是说：地板太低不但省不下，还把该给 AI 看的实时信息饿死了。
+    #
+    # 现在：先按最小形态量一次不可丢段的真实体积，地板取 "实测值 × 1.15"，
+    # 且不低于 1500（防止极小 persona 时地板失去意义）。
+    # v6.41.0：地板动态化（第二版）。
+    # 第一版想用 persona_brief()+water_hint_text() 估算，但实测发现这俩加起来
+    # 只有 1010 字符，而真实不可丢段是 **1412**（persona 777 + water 233 + other 402）
+    # —— other 段（会话实时状态那类）估不进去，估算值系统性偏低。
+    # 于是改成：直接用**上一次成功注入时实测到的不可丢段体积**（存 config），
+    # 首次运行时用保守默认 1600（刚测出来的 1412 × 1.13）。
+    _IMMUTABLE_FLOOR = 1600
+    try:
+        _last_imm = _cfg_num(cfg, "inject_immutable_chars", 0, int)
+        if _last_imm > 0:
+            _IMMUTABLE_FLOOR = max(1500, int(_last_imm * 1.10))
+    except Exception:
+        pass
     if char_budget < _IMMUTABLE_FLOOR:
         char_budget = _IMMUTABLE_FLOOR
     # 每条记忆注入时的正文截断上限（可调）：budget 提高后单条也别无限长，

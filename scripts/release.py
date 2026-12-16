@@ -179,6 +179,24 @@ def main(argv=None) -> int:
     except Exception as _ge:
         print("[警告] .git 自检失败（继续发版）：%s" % _ge, file=sys.stderr)
 
+    # ⓪b v6.41.11：**发版前全量语法检查**（血泪教训）。
+    # v6.41.10 发版时 cli_backup.py 有个 IndentationError（我前一天改注释时缩进改坏了），
+    # 结果：npm 和 git 都把坏代码**推出去了**，只有最后一步 skill install 才报错，
+    # 而整体 exit code 还是 0 —— 等于"静默发了个坏的"。
+    # 所以必须在任何外部动作之前，把所有脚本 compile 一遍。
+    _bad = []
+    for _py in sorted((ROOT / "scripts").rglob("*.py")):
+        try:
+            compile(_py.read_text(encoding="utf-8"), str(_py), "exec")
+        except SyntaxError as _se:
+            _bad.append("%s:%s %s" % (_py.name, _se.lineno, _se.msg))
+    if _bad:
+        print("[中止] 有 %d 个脚本语法错误，**不发布**：" % len(_bad), file=sys.stderr)
+        for _b in _bad[:6]:
+            print("   " + _b, file=sys.stderr)
+        return 1
+    print("[OK] 全部脚本语法检查通过")
+
     # ① 校验/同步/清单：任一失败就停，别带着脏状态发版
     for name, cmd in steps:
         rc, out, err = _run(cmd)
@@ -276,6 +294,14 @@ def main(argv=None) -> int:
     print("[%s] 同步本机副本 %s" % ("OK" if rc == 0 else "失败",
                                     ((out or err) or "").strip().splitlines()[-1][:80]
                                     if ((out or err) or "").strip() else ""))
+    # v6.41.11：副本同步失败**必须让整条命令失败**。
+    # v6.41.10 的教训：npm/git 都成功了，最后这步 IndentationError，
+    # 但脚本仍 exit 0——看起来"发版完成"，实际运行时副本是坏的。
+    # 发布是"全链到位"才算成功，最后一步失败就该红。
+    if rc != 0:
+        print("[失败] 本机副本同步失败，这次发版不算完成"
+              "（npm/git 已推出，需要修好后重跑）", file=sys.stderr)
+        return 1
 
     # ⑥ 重启面板
     if not a.no_restart:
