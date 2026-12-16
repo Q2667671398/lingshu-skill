@@ -2,12 +2,12 @@
   "version": "6.41.17",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "d1e8e318972253331802bd224532786a2bb450b14a23a7b861b9295c7f813de6",
-      "size": 716724
+      "sha256": "bb83be443e32209f905ca7b89c5538dd5cbc9d778d47bf9153fb562f8d525ae1",
+      "size": 717733
     },
     "README.md": {
-      "sha256": "b6b217eb9b257df8b2621872c15fc2072686c0f2c6946bfe27feb615daeeccdd",
-      "size": 121538
+      "sha256": "c364bbf650ef17097edaf3d6e13503cc12a44dd6538dd19c814318e0d47c3545",
+      "size": 122099
     },
     "SKILL-lite.md": {
       "sha256": "ce9dae7130678928e779bcd2c03d11626985aab6ef94c2f63085040d7ec36841",
@@ -18,8 +18,8 @@
       "size": 2439
     },
     "SKILL.md": {
-      "sha256": "56897e1d4d6d371683ff348bbe33b444710aac0a0d32087e35d51364a1735d6e",
-      "size": 31038
+      "sha256": "d9c3d6b5ba068a64e49837f957daf492fe6214d8db0e012ad7d596548333c05c",
+      "size": 31043
     },
     "assets/lingshu-icon-192.png": {
       "sha256": "6c22cb44848c7e9582971d18aabc5939af5796da8c656db96e3e6950d51db5ec",
@@ -118,8 +118,8 @@
       "size": 54
     },
     "docs/commands.md": {
-      "sha256": "72414e99d6c04fc9f9c6af723ecde78697c89ead55c0f5ce5a45849237a87517",
-      "size": 33337
+      "sha256": "1b016e29605774497f6478747f3834a2ffde0a0683d01c9f479a134940d34e7b",
+      "size": 33867
     },
     "docs/mechanics.md": {
       "sha256": "ca8985e8af3e51e3e7676eb0a50ff2032d9584c6bdec96b28e99085faf15689e",
@@ -148,26 +148,6 @@
     "docs/使用指南.md": {
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
-    },
-    "docs/外部项目调研与改进建议-2026-12-15.md": {
-      "sha256": "fac63e2c8b896675b9e957e05e774768ac99785f9db5b6b0f08747da2d2f1aa3",
-      "size": 11801
-    },
-    "docs/待办-LS3-234-241.md": {
-      "sha256": "0b8b73178a1a83ccc0b98458904670ffe4a61e2ea46d6ae4764b1dde7ee8396a",
-      "size": 5611
-    },
-    "docs/待办-大小模型解耦评估.md": {
-      "sha256": "69097640800e8ced7727feb52565f1756ab4a29799583e4f4a4588fc20e5d38b",
-      "size": 3821
-    },
-    "docs/待办-记忆质量改进.md": {
-      "sha256": "0aab77c9be0e67f1f4c7b1e4c1632c9634a86345d9ee0d8264e144a2f7f4eea6",
-      "size": 5618
-    },
-    "docs/拆分施工图-LS3-190-192.md": {
-      "sha256": "f851f7cd49bec229d0d2e419102874c29410eb41cca0b9bd3c4ac4b3f98042d9",
-      "size": 7171
     },
     "index.js": {
       "sha256": "af3dcfd73a1e6d1de029a9b6abfae8df7e2c63ad7f08c05200f896ff7f797657",
