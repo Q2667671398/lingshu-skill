@@ -83,11 +83,21 @@ def session_dir_name(cwd: str) -> str:
     return "--" + "-".join(_encode_part(x) for x in parts if x) + "--"
 
 
+def _workdir(cwd: str | None = None) -> str:
+    """当前「工作区」目录：显式参数 > 启动时记下的 cwd > 进程 cwd。
+
+    v6.42：面板启动后会把 cwd 切到数据目录（为了不再锁住技能目录），
+    所以这里不能再直接信 os.getcwd()——否则面板里的水位会去数据目录下
+    找会话、一个都找不到。LINGSHU_STARTUP_CWD 是切换前由 panel_server 记下的。
+    """
+    return cwd or os.environ.get("LINGSHU_STARTUP_CWD") or os.getcwd()
+
+
 def _constructed_session(cwd: str | None, session_id: str) -> Path | None:
     """不走列目录，直接按编码规则拼出会话文件路径。"""
     if not session_id:
         return None
-    base = cwd or os.getcwd()
+    base = _workdir(cwd)
     cand = SESSIONS_ROOT / session_dir_name(base) / session_id / SESSION_FILE
     return cand if cand.is_file() else None
 
@@ -100,7 +110,7 @@ def _find_workspace(cwd: str | None = None):
     ws = ((idx.get("tables") or {}).get("workspaces") or {})
     if not isinstance(ws, dict):
         return None, []
-    want = os.path.normcase(os.path.abspath(cwd or os.getcwd()))
+    want = os.path.normcase(os.path.abspath(_workdir(cwd)))
 
     def _norm(p: str) -> str:
         return os.path.normcase(os.path.abspath(p))

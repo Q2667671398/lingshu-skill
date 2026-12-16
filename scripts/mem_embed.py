@@ -138,6 +138,59 @@ def _save_down_until(ts: float) -> None:
         pass                                    # 状态落盘失败不能影响嵌入主链路
 
 
+# ---------------------------------------------------------------- v6.42 缓存与批量
+#
+# 两个实测出来的浪费：
+#   ① 同一段文本被反复嵌入（rebuild 重算、召回重试、多轮 recall 区间重叠），
+#      而 Ollama 冷加载一次是 10 秒量级——每次都白付一遍网络与加载成本；
+#   ② 所谓 batch_size 其实没生效：下面一直是**逐条** POST /api/embeddings，
+#      N 条就 N 次往返。Ollama 的 /api/embed 支持 input:[...] 一次拿回整批。
+#
+# 两者都不改变降级语义：缓存只是"少发请求"，批量失败就回退逐条，
+# 逐条也失败才走外层冷却 + fallback_embed，跟原来一模一样。
+
+_EMBED_CACHE: dict = {}
+_EMBED_CACHE_MAX = 1024
+
+
+def _cache_get(cfg: dict, text: str):
+    return _EMBED_CACHE.get((cfg.get("url"), cfg.get("model"), text))
+
+
+def _cache_put(cfg: dict, text: str, vec: list) -> None:
+    if len(_EMBED_CACHE) >= _EMBED_CACHE_MAX:
+        # 嵌入缓存不需要精确 LRU：按插入顺序淘汰四分之一，够用且 O(1) 摊还。
+        for k in list(_EMBED_CACHE)[: _EMBED_CACHE_MAX // 4]:
+            _EMBED_CACHE.pop(k, None)
+    _EMBED_CACHE[(cfg.get("url"), cfg.get("model"), text)] = vec
+
+
+def _batch_endpoint(url: str) -> str | None:
+    """把 Ollama 的单条端点换成批量端点；不认识的形态返回 None（不猜）。
+
+    /api/embeddings 一次只吃一条 prompt；/api/embed（Ollama 0.4+）接受
+    input:[...] 并返回 embeddings:[[...],...]。用户也可能配了第三方服务，
+    那种 URL 不匹配就一律走原逐条路径，绝不改写。
+    """
+    return url.replace("/api/embeddings", "/api/embed") if "/api/embeddings" in url else None
+
+
+def _finite_vec(vec) -> list | None:
+    """结构校验 + 逐元素有限性校验；不合格返回 None。
+
+    LS-043（v5.66）的教训：NaN/Infinity 一旦写进记忆或参与排序，
+    相似度会全线污染，且事后极难定位。所以宁可整批降级也不收。
+    """
+    if not isinstance(vec, list) or not vec:
+        return None
+    try:
+        out = [float(x) for x in vec]
+    except (TypeError, ValueError):
+        return None
+    import math as _math
+    return out if all(_math.isfinite(x) for x in out) else None
+
+
 def embed_texts(texts: list) -> list | None:
     """批量生成 embedding（Ollama /api/embeddings）。
 
@@ -180,28 +233,57 @@ def embed_texts(texts: list) -> list | None:
             out.append(v)
         return out
     import urllib.request  # 标准库，延迟 import：不用 Dense 时不付加载成本
-    out = []
+    enc = [str(t or "")[: cfg["max_chars"]] for t in texts]
+    # 先吃缓存：命中的条目根本不产生网络请求。
+    out: list = [None] * len(enc)
+    missing: list = []
+    for i, t in enumerate(enc):
+        hit = _cache_get(cfg, t)
+        if hit is not None:
+            out[i] = hit
+        else:
+            missing.append(i)
+    if not missing:
+        return out
+    todo = [enc[i] for i in missing]
+
+    def _post(url: str, payload: dict):
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=cfg["timeout_sec"]) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     try:
-        for t in texts:
-            body = json.dumps({
-                "model": cfg["model"],
-                "prompt": str(t or "")[: cfg["max_chars"]],
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                cfg["url"], data=body,
-                headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=cfg["timeout_sec"]) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            vec = data.get("embedding")
-            if not isinstance(vec, list) or not vec:
-                return None
-            # LS-043（v5.66）：逐元素执行有限数校验！NaN/Infinity 绝不能写入记忆或参与排序
-            import math as _math
-            _fvec = [float(x) for x in vec]
-            if not all(_math.isfinite(x) for x in _fvec):
-                core.log_event("embed", "embedding 返回了 NaN/Infinity 向量，已拒绝", level="warn")
-                return None
-            out.append(_fvec)
+        vecs: list | None = None
+        # ① 批量端点：一次 HTTP 拿回整批。只在确实是 Ollama 形态、且不止一条时尝试——
+        #    单条走批量的收益为零，多一次失败分支不值得。
+        _b = _batch_endpoint(cfg["url"])
+        if _b and len(todo) > 1:
+            try:
+                data = _post(_b, {"model": cfg["model"], "input": todo})
+                got = data.get("embeddings")
+                if isinstance(got, list) and len(got) == len(todo):
+                    _tmp = [_finite_vec(v) for v in got]
+                    if all(v is not None for v in _tmp):
+                        vecs = _tmp
+            except Exception:            # 批量端点不支持/版本老 → 回退逐条，不算冷却
+                vecs = None              # 不打日志：老 Ollama 每次都会命中这里，属预期
+        # ② 回退：逐条单条端点（老 Ollama，或用户配的第三方实现）。
+        if vecs is None:
+            _tmp2 = []
+            for t in todo:
+                data = _post(cfg["url"], {"model": cfg["model"], "prompt": t})
+                v = _finite_vec(data.get("embedding"))
+                if v is None:
+                    core.log_event("embed", "embedding 返回空/NaN/Infinity 向量，已拒绝", level="warn")
+                    return None
+                _tmp2.append(v)
+            vecs = _tmp2
+        for i, v in zip(missing, vecs):
+            out[i] = v
+            _cache_put(cfg, enc[i], v)
         core._EMBED_DOWN_UNTIL = 0.0
         _save_down_until(0)
         return out
