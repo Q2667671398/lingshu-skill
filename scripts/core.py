@@ -2040,13 +2040,34 @@ _UNKNOWN_SESSION_LOGGED: set = set()
 def _log_unknown_session_once(sample_file: str) -> None:
     """取不到 DSH_SESSION_ID 时记一次告警（说明水位可能来自别的会话）。"""
     try:
-        # v6.41.21：**进程内只报一次**（原来按样本文件各报一次）。
+        # v6.41.21：**跨进程时间窗口去重**（原来按样本文件各报一次）。
         # 实测多会话并行时有 3 个不同的 .context-pressure-session-*.json，
         # 于是同一条告警刷了 7 条——信息完全一样，只是样本文件名不同。
-        # 告警的用处是"提醒你水位可能不是本会话的"，说一次就够；
-        # 具体哪个文件在 `context status` 里本来就能看到。
-        if _UNKNOWN_SESSION_LOGGED:
+        #
+        # 第一版只做"进程内去重"→ 无效：每次跑 brain.py 都是新进程，
+        # 集合每次都是空的（实测 1 小时内仍写 3 条）。
+        # 现在改用 config 里的时间戳做**跨进程**窗口去重（默认 6 小时一次）。
+        import time as _t
+        _now = _t.time()
+        try:
+            _cfg0 = load_config()
+            _LAST = float(_cfg0.get("_unknown_session_logged_at") or 0)
+            _WIN = float(_cfg0.get("unknown_session_log_window_sec") or 6 * 3600)
+        except Exception:
+            _LAST, _WIN = 0.0, 6 * 3600
+        if _now - _LAST < _WIN:
             return
+        # 记时间戳（失败不影响主流程）
+        try:
+            _cfg1 = load_config()
+            _cfg1["_unknown_session_logged_at"] = _now
+            # 用 atomic_json 直接写（本模块没有 save_config 这个函数——
+            # 第一版我写了 _save_config，运行时会 NameError 被 except 吞掉，
+            # 等于去重时间戳永远存不下、窗口永远不生效）
+            atomic_json(HOME / "config.json", _cfg1)
+            invalidate_config_cache()
+        except Exception:
+            pass
         _UNKNOWN_SESSION_LOGGED.add(sample_file or "-")
         log_event("pressure",
                   f"取不到 DSH_SESSION_ID，水位样本 {sample_file or '?'} 无法确认属于当前会话"

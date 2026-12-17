@@ -2179,6 +2179,49 @@ def edit_persona(identity: dict | None = None, traits: dict | None = None,
     return p
 
 
+
+def reconcile_learned_buckets(likes: list, dislikes: list) -> dict:
+    """让 evolved.learned_likes / learned_dislikes 与"面板提交的最终列表"对齐。
+
+    v6.41.22（LS3-249）：用户报「人格自我设定改了不变」。
+
+    成因：面板的「喜欢」是把 `p.likes` 和 `evolved.learned_likes` **合并显示**的
+    （见 persona_brief 的 `likes = p.get("likes", []) + _fmt_bucket("learned_likes")`）。
+    但保存时只写顶层 `p.likes`，演化桶里的旧条目原封不动。
+    于是用户删掉一个"长出来的"喜好 → 顶层没了、learned 还在 → 下次渲染又冒出来。
+
+    做法：把传入的最终列表当作权威，凡是不在其中的 learned_* 条目都移除。
+    **只删不增**——不把顶层新词塞进 learned（那是"学习"的产物，不该由手改伪造）。
+    """
+    wanted_l = {str(x).strip() for x in (likes or []) if str(x).strip()}
+    wanted_d = {str(x).strip() for x in (dislikes or []) if str(x).strip()}
+
+    def _name_of(item):
+        if isinstance(item, dict):
+            return str(item.get("name") or item.get("text") or "").strip()
+        return str(item or "").strip()
+
+    p = load_persona()
+    ev = p.get("evolved")
+    if not isinstance(ev, dict):
+        ev = {}
+        p["evolved"] = ev
+
+    changed = 0
+    for key, wanted in (("learned_likes", wanted_l), ("learned_dislikes", wanted_d)):
+        bucket = ev.get(key)
+        if not isinstance(bucket, list):
+            continue
+        kept = [x for x in bucket if _name_of(x) in wanted]
+        if len(kept) != len(bucket):
+            changed += len(bucket) - len(kept)
+            ev[key] = kept
+
+    if changed:
+        save_persona(p)
+    return p
+
+
 def mind_state() -> dict:
     """好奇心/理智没有出厂值。返回 None 表示还没从互动里长出来。"""
     p = load_persona()
