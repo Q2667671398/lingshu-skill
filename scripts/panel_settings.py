@@ -49,9 +49,13 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool", "hint": "封存时顺手写一条情绪事件（强度封顶，不猜）"},
     {"key": "session_state_cache", "group": "记忆行为", "label": "会话状态缓存",
      "kind": "bool", "hint": "库没变时复用上次注入文本，跨天首轮更快"},
+    # LS3-260（v6.41.28）：下限 30 → 60。代码侧（memory.py 的 _inject_cache_load）
+    # 有 `max(60, …)` 硬地板，30~59 会被静默抬到 60；面板范围必须与代码一致，
+    # 否则用户设 30 以为生效了，实际等于 60（假开关）。
     {"key": "session_state_ttl", "group": "记忆行为", "label": "缓存有效期（秒）",
-     "kind": "int", "min": 30, "max": core.DAY, "step": 30,
-     "hint": "缓存多久内有效，过期重新生成"},
+     "kind": "int", "min": 60, "max": core.DAY, "step": 30,
+     "hint": "缓存多久内有效，过期重新生成。下限是 60 秒：代码里有 60 秒硬地板"
+             "（防止缓存过短导致几乎每次都重建，反而比不缓存更慢），低于 60 会被抬到 60"},
     {"key": "dialogue_ingest", "group": "记忆行为", "label": "导入其它 AI 的对话",
      "kind": "bool", "hint": "把 Claude/Codex 等会话记录摄取进记忆库"},
     {"key": "dialogue_ingest_auto", "group": "记忆行为", "label": "自动导入（无需手动触发）",

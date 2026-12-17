@@ -804,6 +804,138 @@ def save_notes(rows: list) -> None:
         brain.write_jsonl(NOTES_FILE, rows)
 
 
+# ------------------------------------------------- LS3-261 journal 幂等 upsert
+# 根因（2026-12-17 实测）：journal 分支是"按 (type,date,title) 全等的读-改-写"，
+# 命中同标题同日就走更新分支——但更新分支里只有"以 12月X日 周Y 起笔"的新版正文
+# 才算整篇替换，其余按长度比：新正文比旧短，就把**整篇新正文原样追加**到旧正文
+# 末尾。于是同一篇日记里叠出两遍完整叙述（实测 n_9f10986158：491 字 =
+# "35件事"版 + "33件事"版拼在一起）。行级多篇来自 append_same_day=False
+# （note write --new / 面板 append:false）绕过全部去重，以及 v6.20.2 之前
+# force=True 的 `append_same_day=not force` 写法。
+# 现在：journal 以 (date, type) 为唯一键做幂等 upsert——一天只认一篇，
+# 重跑只更新那一篇；正文合并永远按"段"处理，同一段不会在同一篇里出现两次。
+_DIARY_V2_RE = re.compile(r"^\d{1,2}月\d{1,2}日\s*周")
+# 同日重编判定阈值：旧篇段落被新篇"覆盖"到这个比例，就认定"这是同一篇的重编"，
+# 整篇换新（否则"35件事/33件事"两版会像打补丁一样并排留着）。
+_DIARY_REGEN_OVERLAP = 0.34
+# 段落"同一件事"阈值（2026-12-17 拿真实重复日记实测标定）：
+#   同一天重编的对应段落 ≈ 0.33~1.00（"35件事" vs "33件事" = 0.375，
+#   "理智 76.5" vs "78.6" = 0.953），不同天的段落 ≤ 0.41。
+# 字符级相似度到这个值，就当作"同一段的另一种说法"，只保留最新那份。
+_BLOCK_SAME_STORY = 0.34
+# 短段不按相似度判重（"今天做了 B 事。" vs "今天做了 C 事。" 相似度有 0.45，
+# 但它们显然是两件事）——只有两段都不短于这个字数，才信相似度。
+_BLOCK_SIM_MIN_CHARS = 16
+# 日记脚手架：日期行 / 收尾的"HH:MM 记" / "（理智…）"一行——每次重编都会重新生成，
+# 不算"独立内容"，重编时不留旧版（否则每 force 一次就多一行"19:03 记"）。
+_DIARY_SCAFFOLD_RE = re.compile(
+    r"^(?:[　\s]*（理智|\d{1,2}:\d{2}\s*记$|\d{1,2}月\d{1,2}日\s*周)")
+
+
+def _is_diary_scaffold(block: str) -> bool:
+    return bool(_DIARY_SCAFFOLD_RE.match((block or "").strip()))
+
+
+def _diary_v2(body: str) -> bool:
+    """正文是否是 v6.32.1 之后的新版日记（"12月11日 周五"起笔）。"""
+    return bool(_DIARY_V2_RE.match((body or "").strip()))
+
+
+def _note_blocks(text: str) -> list:
+    """按空行切段——日记正文的段落单位（diary_voice 用 \\n\\n 连接）。"""
+    src = (text or "").replace("\r\n", "\n")
+    return [b.strip() for b in re.split(r"\n\s*\n", src) if b.strip()]
+
+
+def _block_key(block: str) -> str:
+    return re.sub(r"\s+", "", str(block or ""))
+
+
+def _dedupe_blocks(blocks) -> list:
+    """段落级去重，保留首次出现的顺序。"""
+    seen, out = set(), []
+    for b in blocks:
+        k = _block_key(b)
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        out.append(b)
+    return out
+
+
+def _block_similar(a: str, b: str) -> float:
+    """两段正文的字符级相似度（0~1）。"""
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, _block_key(a), _block_key(b)).ratio()
+
+
+def _covered(block: str, others) -> bool:
+    """这段是不是"已经被 others 里某段表达过"（同段或同一件事的另一种说法）。"""
+    kb = _block_key(block)
+    for other in others:
+        ko = _block_key(other)
+        if kb == ko:
+            return True
+        # 短段只认完全相同，不比相似度（否则"今天做了B事"会盖住"今天做了C事"）
+        if min(len(kb), len(ko)) < _BLOCK_SIM_MIN_CHARS:
+            continue
+        if _block_similar(block, other) >= _BLOCK_SAME_STORY:
+            return True
+    return False
+
+
+def _orphan_blocks(old_blocks, new_blocks) -> list:
+    """旧篇里"新篇完全没表达过"的段落——重编时不能跟着一起丢的独立内容。
+
+    日记自己的脚手架（日期行 / "HH:MM 记" / "（理智…）"）不算内容：每次重编都会
+    重新生成，留着只会越叠越多。
+    """
+    return [b for b in old_blocks
+            if not _is_diary_scaffold(b) and not _covered(b, new_blocks)]
+
+
+def merge_journal_body(old_body: str, new_body: str,
+                       append_same_day: bool = True) -> tuple:
+    """同日日记正文合并，返回 (正文, 方式)。
+
+    方式 ∈ replace（整篇替换）/ same（无变化）/ merge（旧篇差异段并入）。
+    硬约束：同一段正文不会在同一篇里出现两次（含"同一件事的另一种说法"）。
+
+    判定顺序：
+      1. --new / 面板 append:false → 整篇替换（"立刻重编这一篇"，不是再开一篇）；
+      2. 旧篇是旧版模板腔、新篇是新版叙述 → 整篇替换；
+      3. 新旧都是同一天的日记重编（新版格式，或旧篇大半段落被新篇覆盖）→
+         用新篇替换，但旧篇里"新篇完全没提"的独立内容仍保留（不轻易丢东西）；
+      4. 其余情况（当天追加的另一段内容）→ 旧篇全留 + 只补旧篇没有的差异段。
+    """
+    old = (old_body or "").strip()
+    new = (new_body or "").strip()
+    if not old:
+        return new, "replace"
+    if not new or _block_key(old) == _block_key(new):
+        return old, "same"
+    # --new / 面板 append:false：语义是"立刻重编这一篇"，不是"一天再开一篇"
+    if not append_same_day:
+        return new, "replace"
+    if _diary_v2(new) and not _diary_v2(old):
+        # 旧版模板腔 → 新版叙述：整篇换掉，别把旧模板留在下面
+        return new, "replace"
+    old_blocks = _dedupe_blocks(_note_blocks(old))
+    new_blocks = _dedupe_blocks(_note_blocks(new))
+    if not new_blocks:
+        return old, "same"
+    covered = sum(1 for b in old_blocks if _covered(b, new_blocks))
+    overlap = covered / max(1, len(old_blocks))
+    if _diary_v2(new) or overlap >= _DIARY_REGEN_OVERLAP:
+        # 同一篇的重编：整篇换新，但保住旧篇里"独立成段、新篇没提"的内容
+        orphans = _orphan_blocks(old_blocks, new_blocks)
+        out = _dedupe_blocks(new_blocks + orphans)
+        return "\n\n".join(out), ("replace" if not orphans else "merge")
+    # 旧篇全留，新篇只补旧篇没有的段（首次内容 + 追加差异段）
+    merged = old_blocks + [b for b in new_blocks if not _covered(b, old_blocks)]
+    return "\n\n".join(_dedupe_blocks(merged)), "merge"
+
+
 def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
                memory_ids=None, append_same_day: bool = True) -> tuple:
     if kind not in NOTE_KINDS:
@@ -818,46 +950,27 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
     # 读-改-写整段加锁（save_notes 用同一把锁，可重入）：避免并发写笔记互相覆盖
     with brain._locked(NOTES_FILE):
         rows = load_notes()
-        if append_same_day and kind == "journal":
-            for old in rows:
-                if old.get("type") == kind and old.get("date") == today and old.get("title") == title:
-                    # DIARY-EVOLVE（v5.97）：更新当天的日记。如果最新重编的篇幅更丰富（涵盖了全天后续发生的大事），
-                    # 用最新重编的正文直接替换，而不是简单地在末尾重复追加一段开场白与结尾！
-                    old_body = old.get("body", "")
-                    # v6.32.1：新版日记（日期行起笔，如"12月10日 周四"）直接替换旧正文——
-                    # 旧版格式（"把今天摊开看"开场+"先这样，明天见"结尾）比新版长，
-                    # 按"谁长用谁"会永远走追加分支，一天叠出三段重复（实测）。
-                    import re as _re
-                    _new_fmt = bool(_re.match(r"^\d{1,2}月\d{1,2}日 周", body.strip()))
-                    if _new_fmt or len(body) >= len(old_body):
-                        old["body"] = body.strip()
-                    else:
-                        old["body"] = (old_body + "\n\n" + body).strip()
-                    old["updated"] = brain.now_ts()
-                    old["mood"] = mood or old.get("mood", "")
-                    old["tags"] = _dedupe((old.get("tags") or []) + list(tags or []))
-                    old["memory_ids"] = _dedupe((old.get("memory_ids") or []) + list(memory_ids or []))
-                    save_notes(rows)
-                    return old, "updated"
-            # v6.30.0 同日去重兜底（v6.28.1 实测 12-08 出现 3 篇同日日记）：
-            # append_same_day 匹配要求 type+date+title 三者全等，历史上标题或日期
-            # 格式一变（旧版"砚的日记 · "前缀差异）就绕过去重新建。这里补最后一道：
-            # 同日已有任意 journal 时，合并进最新那篇而不是再开新篇——一天只能有一篇日记。
-            _same_day = [r for r in rows if r.get("type") == "journal" and r.get("date") == today]
+        if kind == "journal":
+            # LS3-261：(date, type) 幂等 upsert——journal 一天一篇。
+            # 正本固定为"当天最早创建的那条"（created 永不改，保证每次重跑都命中同一篇）；
+            # 历史上已经重复出来的同一天其它条目保持原样不动（删除一律进垃圾桶，
+            # 由 note dedupe 出报告，不在写路径里偷偷删）。
+            _same_day = sorted((r for r in rows
+                                if r.get("type") == "journal" and r.get("date") == today),
+                               key=lambda r: r.get("created") or 0)
             if _same_day:
-                old = max(_same_day, key=lambda r: r.get("updated", 0) or r.get("created", 0))
-                old_body = old.get("body", "")
-                import re as _re2
-                _new_fmt2 = bool(_re2.match(r"^\d{1,2}月\d{1,2}日 周", body.strip()))
-                if _new_fmt2 or len(body) >= len(old_body):
-                    old["body"] = body.strip()
-                else:
-                    old["body"] = (old_body + "\n\n" + body).strip()
-                old["updated"] = brain.now_ts()
-                old["mood"] = mood or old.get("mood", "")
-                old["memory_ids"] = _dedupe((old.get("memory_ids") or []) + list(memory_ids or []))
+                hit = _same_day[0]
+                merged_body, mode = merge_journal_body(hit.get("body", ""), body,
+                                                       append_same_day)
+                hit["body"] = merged_body
+                if not str(hit.get("title") or "").strip():
+                    hit["title"] = title
+                hit["mood"] = mood or hit.get("mood", "")
+                hit["tags"] = _dedupe((hit.get("tags") or []) + list(tags or []))
+                hit["memory_ids"] = _dedupe((hit.get("memory_ids") or []) + list(memory_ids or []))
+                hit["updated"] = brain.now_ts()
                 save_notes(rows)
-                return old, "updated"
+                return hit, "unchanged" if mode == "same" else "updated"
 
         now = brain.now_ts()
         rec = {
@@ -875,6 +988,61 @@ def write_note(kind: str, title: str, body: str, mood: str = "", tags=None,
         rows.append(rec)
         save_notes(rows)
     return rec, "created"
+
+
+def dedupe_report() -> dict:
+    """LS3-261：报告 journal 的历史重复，**只出报告、不删不写**。
+
+    用户规矩：删除一律进垃圾桶，历史重复不许自动清理。所以这里只算：
+    哪天重复、保留哪篇（正本=当天最早创建）、哪些条目的差异段会被并进来、
+    合并后正文多少段/多少字、每篇自身有没有"整篇重复"的段。
+    """
+    rows = load_notes()
+    groups: dict = {}
+    for r in rows:
+        if r.get("type") == "journal" and r.get("date"):
+            groups.setdefault(str(r["date"]), []).append(r)
+    days = []
+    for date in sorted(groups):
+        group = sorted(groups[date], key=lambda r: r.get("created") or 0)
+        bodies = [str(r.get("body") or "").strip() for r in group]
+        merged = bodies[0]
+        for b in bodies[1:]:
+            merged, _m = merge_journal_body(merged, b, True)
+        inside = []
+        for r, b in zip(group, bodies):
+            # 按"行"检测篇内重复：新版日记是单换行分行（"12月X日"日期行 + 段落），
+            # 光按空行切段太粗——n_9f10986158 那种"一篇里叠了两遍"就是行级重复。
+            lines = [ln.strip() for ln in b.splitlines() if ln.strip()]
+            uniq = _dedupe_blocks(lines)
+            if len(uniq) != len(lines):
+                inside.append({"id": r.get("id"), "lines": len(lines),
+                               "unique_lines": len(uniq),
+                               "duplicate_lines": len(lines) - len(uniq)})
+        if len(group) == 1 and not inside:
+            continue
+        days.append({
+            "date": date,
+            "count": len(group),
+            "keep": group[0].get("id"),
+            "keep_title": group[0].get("title"),
+            "drop_rows": [r.get("id") for r in group[1:]],
+            "ids": [r.get("id") for r in group],
+            "titles": [r.get("title") for r in group],
+            "chars_before": sum(len(b) for b in bodies),
+            "chars_after": len(merged),
+            "blocks_before": sum(len(_note_blocks(b)) for b in bodies),
+            "blocks_after": len(_note_blocks(merged)),
+            "duplicate_inside": inside,
+            "merged_body": merged,
+        })
+    return {
+        "dry_run": True,
+        "journal_rows": sum(len(v) for v in groups.values()),
+        "journal_days": len(groups),
+        "duplicate_days": [d["date"] for d in days],
+        "days": days,
+    }
 
 
 def update_note(nid: str, **fields) -> dict:
@@ -1411,7 +1579,7 @@ def _run(argv=None) -> int:
     a.add_argument("--level", choices=EVIDENCE_LEVELS, default=None, help="显式指定等级（默认自动+1）")
 
     # ---- 笔记
-    p = sub.add_parser("note", help="笔记与日志")
+    p = sub.add_parser("note", help="笔记与日志", aliases=["notes"])
     ns = p.add_subparsers(dest="act", required=True)
     a = ns.add_parser("write", help="写一条笔记")
     a.add_argument("title")
@@ -1420,7 +1588,8 @@ def _run(argv=None) -> int:
     a.add_argument("--mood", default="")
     a.add_argument("--tags", default="")
     a.add_argument("--memory-ids", default="")
-    a.add_argument("--new", action="store_true", help="同一天同标题也新建，不追加")
+    a.add_argument("--new", action="store_true",
+                   help="整篇替换当天那一篇（不追加差异段）；仍然一天一篇，不会新建第二篇")
     a = ns.add_parser("list", help="列出笔记")
     a.add_argument("--type", default=None, choices=NOTE_KINDS)
     a.add_argument("--days", type=int, default=None)
@@ -1433,6 +1602,10 @@ def _run(argv=None) -> int:
     a.add_argument("id")
     a = ns.add_parser("tidy", help="整理笔记：报表体旧日记改判 log、同文闪念归并（v6.30.0 NOTE-ROLE）")
     a.add_argument("--dry-run", action="store_true", help="只预览改判/归并数量，不落盘")
+    a = ns.add_parser("dedupe", help="LS3-261：报告同日重复的日记（只出报告，不删任何条目）")
+    a.add_argument("--dry-run", action="store_true",
+                   help="只出报告（本命令当前恒为只读；保留此开关便于脚本统一调用）")
+    a.add_argument("--json", action="store_true", help="输出 JSON（含合并后正文）")
     a = ns.add_parser("digest", help="生成成长素材包")
     a.add_argument("--days", type=int, default=7)
 
@@ -1693,12 +1866,13 @@ def _run(argv=None) -> int:
             return 0
 
     # ---------------- note
-    if args.cmd == "note":
+    if args.cmd in ("note", "notes"):
         if args.act == "write":
             rec, how = write_note(args.type, args.title, args.body, args.mood,
                                   _split(args.tags), _split(args.memory_ids),
                                   append_same_day=not args.new)
-            print(f"{'已追加到' if how == 'appended' else '已写入'}：{rec['id']}  {rec['date']} [{rec['type']}] {rec['title']}")
+            _label = {"created": "已写入", "updated": "已更新", "unchanged": "无变化"}
+            print(f"{_label.get(how, '已写入')}：{rec['id']}  {rec['date']} [{rec['type']}] {rec['title']}")
             return 0
         if args.act == "list":
             rows = list_notes(args.type, args.days, args.limit)
@@ -1723,6 +1897,31 @@ def _run(argv=None) -> int:
                 print("没有这条笔记。", file=sys.stderr)
                 return 1
             _print_note(rec)
+            return 0
+        if args.act == "dedupe":
+            rep = dedupe_report()
+            if args.json:
+                print(json.dumps(rep, ensure_ascii=False, indent=2))
+                return 0
+            if not rep["days"]:
+                print(f"没有重复：日记 {rep['journal_rows']} 篇 / {rep['journal_days']} 天，"
+                      f"每天一篇。")
+                return 0
+            print(f"日记 {rep['journal_rows']} 篇 / {rep['journal_days']} 天；"
+                  f"其中 {len(rep['days'])} 天有重复。")
+            print("（只出报告，不删任何条目——删除一律进垃圾桶，需人工确认）")
+            for d in rep["days"]:
+                print()
+                print(f"[{d['date']}] {d['count']} 篇")
+                for _id, _t in zip(d["ids"], d["titles"]):
+                    mark = "← 保留正本（当天最早创建）" if _id == d["keep"] else "→ 待并入"
+                    print(f"  {_id}  {_t}  {mark}")
+                print(f"  合并方案：正文 {d['chars_before']} → {d['chars_after']} 字，"
+                      f"{d['blocks_before']} → {d['blocks_after']} 段；"
+                      f"其余 {len(d['drop_rows'])} 篇移入垃圾桶（需人工确认）")
+                for _in in d["duplicate_inside"]:
+                    print(f"  篇内重复：{_in['id']} 共 {_in['lines']} 行，其中 "
+                          f"{_in['duplicate_lines']} 行重复（去重后 {_in['unique_lines']} 行）")
             return 0
         if args.act == "tidy":
             res = notes_tidy(dry_run=args.dry_run)

@@ -5295,6 +5295,10 @@ def _inject_cache_load(cfg: dict, key: str) -> str | None:
         data = json.loads(f.read_text(encoding="utf-8-sig"))
         if data.get("key") != key:
             return None
+        # LS3-260（v6.41.28）：60 秒是**有意**的硬地板，不是 bug——
+        # 缓存过短（<60s）几乎每次注入都要重建，比不缓存更慢，净亏。
+        # 面板设置项 session_state_ttl 的下限已同步改为 60，两端范围一致，
+        # 用户不会再设 30~59 被这里静默抬到 60（假开关已消除）。
         ttl = max(60, int(cfg.get("session_state_ttl") or 300))
         if now_ts() - int(data.get("ts") or 0) > ttl:
             return None
