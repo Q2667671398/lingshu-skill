@@ -99,6 +99,64 @@ def _vault_magic() -> bytes:
 # NameError: _DEFERRED。正确做法是各函数体内显式 `X = _cli("X")`（见下）。
 
 
+# ---------------------------------------------------------------- 记录数口径
+# LS3-263（v6.41.29）：**备份清单与 restore 输出必须同一套文件清单**。
+#
+# 症状：restore 打完只报「合计 5 条」，而 zip 里 _backup_manifest.json 的
+# total_records 是 13 —— 用户看到"备份 13 条怎么只恢复 5 条"，以为丢数据。
+# 根因：两处口径不同。manifest 数 7 个主文件 + 两类归档分片，restore 只数
+# 4 个主文件（hippocampus/cortex/dust/archive），knowledge/notes/emotions
+# 与 self_model_archive_*.jsonl / audit_archive_*.jsonl 全部漏掉。
+#
+# 现在两边共用下面这一套常量与 record_counts()：口径改一处两边同步。
+REC_COUNT_MAIN_FILES = ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl",
+                        "archive.jsonl", "knowledge.jsonl", "notes.jsonl",
+                        "emotions.jsonl")
+# 归档分片都在 HOME 根目录（persona.py / core.py 的 glob 口径一致）
+REC_COUNT_ARCHIVE_PATTERNS = ("self_model_archive_*.jsonl", "audit_archive_*.jsonl")
+
+
+def _count_jsonl_lines(path: Path) -> int:
+    """数非空行；读不出来返回 -1（与 manifest 的既有约定一致）。"""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            return sum(1 for ln in fh if ln.strip())
+    except OSError:
+        return -1
+
+
+def record_counts(home=None):
+    """统计记忆库记录数，返回 ``(counts, main_names, shard_names)``。
+
+    口径 = ``_backup_manifest.json`` 的 ``counts``：7 个主文件
+    （``REC_COUNT_MAIN_FILES``）+ 两类归档分片（``REC_COUNT_ARCHIVE_PATTERNS``）。
+
+    · ``counts`` 只收录**实际存在**的文件（name → 非空行数，读故障记 -1）；
+    · ``main_names`` / ``shard_names`` 是命中的文件名列表，供输出注明分母
+      （例如「合计 13 条（7 主文件 + 2 归档分片）」）。
+    """
+    base = Path(home) if home is not None else Path(HOME)
+    counts: dict[str, int] = {}
+    mains: list[str] = []
+    shards: list[str] = []
+    for name in REC_COUNT_MAIN_FILES:
+        f = base / name
+        if f.is_file():
+            counts[name] = _count_jsonl_lines(f)
+            mains.append(name)
+    for pat in REC_COUNT_ARCHIVE_PATTERNS:
+        try:
+            found = sorted(base.glob(pat))
+        except OSError:
+            found = []
+        for af in found:
+            if not af.is_file():
+                continue
+            counts[af.name] = _count_jsonl_lines(af)
+            shards.append(af.name)
+    return counts, mains, shards
+
+
 def _default_backup_dir() -> Path:
     """备份默认位置：显式环境变量 > **跨卷目录** > 记忆库内部 backups。
 
@@ -465,37 +523,12 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
             # 事后（以及面板恢复前）不必解包就能判断它是不是空壳。
             try:
                 import json as _json
-                _counts = {}
-                for _name in ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl",
-                              "archive.jsonl", "knowledge.jsonl", "notes.jsonl",
-                              "emotions.jsonl"):
-                    _f = HOME / _name
-                    if _f.is_file():
-                        try:
-                            _counts[_name] = sum(
-                                1 for _ln in _f.open(encoding="utf-8", errors="replace")
-                                if _ln.strip())
-                        except OSError:
-                            _counts[_name] = -1
-                # LS3-260（v6.41.28）：归档分片也要进统计。
-                # 原来 counts 只数固定 7 个主文件，把按年份裁出去的
-                # self_model_archive_*.jsonl / audit_archive_*.jsonl 漏掉了——
-                # 这些分片**本身早已随全库遍历打进包里**（文件在、数据在），
-                # 只是清单没统计 → 面板/人工核对"总记录数"偏少，误以为备份不全。
-                # 两类分片都放在 HOME 根目录（persona.py / core.py 的 glob 口径一致）。
-                try:
-                    for _pat in ("self_model_archive_*.jsonl", "audit_archive_*.jsonl"):
-                        for _af in sorted(HOME.glob(_pat)):
-                            if not _af.is_file():
-                                continue
-                            try:
-                                _counts[_af.name] = sum(
-                                    1 for _ln in _af.open(encoding="utf-8", errors="replace")
-                                    if _ln.strip())
-                            except OSError:
-                                _counts[_af.name] = -1
-                except OSError:
-                    pass
+                # LS3-260（v6.41.28）：归档分片也要进统计（否则按年份裁出去的
+                # self_model_archive_*.jsonl / audit_archive_*.jsonl 不进清单，
+                # "总记录数"偏少，误以为备份不全）。
+                # LS3-263（v6.41.29）：改走 record_counts()——**restore 打印用的是
+                # 同一个函数**，两处口径从此不可能再漂移。
+                _counts, _cnt_mains, _cnt_shards = record_counts(HOME)
                 _ver = ""
                 try:
                     for _ln in (HOME / "VERSION").read_text(encoding="utf-8").splitlines():
@@ -823,6 +856,7 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
     # 目录名带随机后缀：同秒并发恢复不会互撞；替换时逐文件持锁，
     # 防止与正在跑的面板/CLI 并发互相踩写（不再只锁 hippocampus/persona 两个文件）。
     tmp_dir = HOME / f".restore-tmp-{int(now_ts())}-{os.urandom(4).hex()}"
+    _manifest_total = None   # 备份清单自报的记录数（LS3-263：与恢复后实测值对账）
     try:
         with _open_backup_zip(zp, password) as zf:
             tmp_dir.mkdir(parents=True, exist_ok=False)
@@ -843,6 +877,16 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+            # LS3-263：顺手取备份包自报的 total_records，最后与"恢复后实测"对账。
+            # 取不到就 None（老备份没有清单，或清单损坏）——只影响那行对账提示。
+            try:
+                if "_backup_manifest.json" in zf.namelist():
+                    _mv = json.loads(zf.read("_backup_manifest.json").decode("utf-8", "replace"))
+                    _mv = _mv.get("total_records") if isinstance(_mv, dict) else None
+                    if isinstance(_mv, int) and not isinstance(_mv, bool) and _mv >= 0:
+                        _manifest_total = _mv
+            except Exception:
+                _manifest_total = None
             if exact:
                 # 先清空**灵枢自己管的**文件（保留 backups/ 与本次临时目录），再整包落回。
                 # 只删白名单内的路径：记忆库里用户自己放进去的东西（草稿、导出包、
@@ -938,16 +982,29 @@ def cmd_restore(zip_path: str, yes: bool = False, password: str | None = None,
     except OSError:
         pass
     # LS2-095（v5.90）：恢复成功后打印各层记录数增减差异
+    # LS3-263（v6.41.29）：**口径改成与 _backup_manifest.json 完全一致**——
+    # 旧实现只数 hippocampus/cortex/dust/archive 4 个主文件，而清单数的是
+    # 7 主文件 + 两类归档分片。实测同一份包：清单 total_records=13，restore
+    # 却打「合计 5 条」→ 用户以为"备份 13 条只恢复 5 条，数据丢了"。
+    # 现在复用 record_counts()（备份清单用的同一个函数），并把分母写进输出。
     try:
-        _counts = {}
-        for _n in ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl", "archive.jsonl"):
-            _f = HOME / _n
-            if _f.is_file():
-                _counts[_n] = sum(1 for _l in _f.open(encoding="utf-8", errors="replace")
-                                  if _l.strip())
-        _total = sum(_counts.values())
-        print(f"恢复后记录数：{'、'.join(f'{k.replace('.jsonl', '')}={v}' for k, v in _counts.items())}"
-              f"（合计 {_total} 条）")
+        _counts, _mains, _shards = record_counts(HOME)
+        _main_sum = sum(_counts[n] for n in _mains if _counts[n] > 0)
+        _shard_sum = sum(_counts[n] for n in _shards if _counts[n] > 0)
+        _total = _main_sum + _shard_sum
+        _main_txt = "、".join(f"{n[:-6]}={_counts[n]}" for n in _mains)
+        _shard_txt = "、".join(f"{n[:-6]}={_counts[n]}" for n in _shards)
+        _cmp = ""
+        if _manifest_total is not None:
+            _cmp = ("，与备份清单一致" if _manifest_total == _total
+                    else f"，⚠备份清单 total_records={_manifest_total}（不一致，请检查恢复结果）")
+        # 分母写在等号后面：既给出总数，也说明"这个总数是怎么凑出来的"
+        # （几个主文件几条 + 几个归档分片几条），别再让 5 和 13 对不上。
+        _split = (f"{len(_mains)} 主文件 {_main_sum} 条 + {len(_shards)} 归档分片 {_shard_sum} 条"
+                  if _shards else f"{len(_mains)} 主文件 {_main_sum} 条，无归档分片")
+        print(f"恢复后记录数：{_main_txt}"
+              + (f"、{_shard_txt}" if _shard_txt else "")
+              + f"（合计 {_total} 条 = {_split}{_cmp}）")
     except Exception as _e:
         log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass

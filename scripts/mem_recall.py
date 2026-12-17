@@ -144,7 +144,11 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     records = [m for m in load_all() if m.get("id") and (m.get("layer") in layers or (include_dust and m.get("layer") == "dust"))]
     # 被取代的记忆默认跳过：观念已更新，回忆里只出现新说法；
     # 需要"翻旧账"时走 show 单条查，沿 superseded_by 链还能回溯到旧观念。
-    records = [m for m in records if not m.get("superseded_by")]
+    # LS3-264（M2）：`history=True` 是"翻旧账"开关，必须同时放过 superseded_by 与
+    # valid_to 两个维度——旧实现只放过 valid_to，于是"被取代"的旧值在 history 里
+    # 也看不到，与 M2「改口后旧值仍可追溯」的约定不符。
+    if not history:
+        records = [m for m in records if not m.get("superseded_by")]
     # v6.40.1（MQ-002）：时间有效性过滤——**默认只看"当前还算数"的事实**。
     # 与上面的 superseded_by 互补而不是重复：
     #   · superseded_by 回答"被谁取代了"（关系）
@@ -153,16 +157,23 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
     # 旧记录没有这两个字段（实测 484/484）：缺少按 created 兜底，
     # 等于"一直有效"，行为与改动前一致，不会误伤历史数据。
     # history=True 时不过滤，用于翻旧账（面板/CLI 的 --history）。
+    _now_v = now_ts()
+
+    def _still_valid(m: dict) -> bool:
+        """LS3-264（M2）：`valid_to` 已到 → 不再参与常规召回。
+
+        与 `superseded_by` 互补而非重复：前者是"何时起不算数"（时间边界），
+        后者是"被谁取代"（关系）。两者都不具备的老记录按"一直有效"处理。
+        """
+        vt = m.get("valid_to")
+        if vt is None:
+            return True
+        try:
+            return float(vt) > _now_v
+        except (TypeError, ValueError):
+            return True   # 坏值当有效，宁可多给也不静默吞掉
+
     if not history:
-        _now_v = now_ts()
-        def _still_valid(m: dict) -> bool:
-            vt = m.get("valid_to")
-            if vt is None:
-                return True
-            try:
-                return float(vt) > _now_v
-            except (TypeError, ValueError):
-                return True   # 坏值当有效，宁可多给也不静默吞掉
         records = [m for m in records if _still_valid(m)]
     # #28 冻结的记忆不参与召回（面板/CLI 解冻后立即恢复），show 仍可单条查
     records = [m for m in records if not m.get("frozen")]
@@ -211,7 +222,10 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 except Exception:
                     _m["id"] = "m_archive_noid"
                 m = _m
-            if _channel_visible(m, channel, group_id, user):
+            # LS3-264（M2）：归档记录同样受有效期约束——归档里躺着的往往是
+            # "当年对、现在错"的旧事实，恰恰是最该被过滤掉的一批。
+            # history=True（翻旧账）时照旧放行。
+            if _channel_visible(m, channel, group_id, user) and (history or _still_valid(m)):
                 archive.append(m)
         # LS-004（v5.58）：归档召回同样必须执行 agent_id 隔离。
         if agent_id:
@@ -298,7 +312,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                     return recall(query, k, layers, strengthen, include_dust, True,
                                   channel, group_id, user, target_user, asker,
                                   project=project, agent_id=agent_id,
-                                  mode=mode, _archive_pass=_archive_pass + 1)
+                                  mode=mode, _archive_pass=_archive_pass + 1,
+                                  history=history)
                 except Exception as e:
                     log_event("recall", f"冷集兜底（热集空候选）失败：{e}", level="warn")
             return []
@@ -666,7 +681,8 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
                 return recall(query, k, layers, strengthen, include_dust, True,
                               channel, group_id, user, target_user, asker,
                               project=project, agent_id=agent_id,
-                              mode=mode, _archive_pass=_archive_pass + 1)
+                              mode=mode, _archive_pass=_archive_pass + 1,
+                              history=history)
             except Exception as e:
                 log_event("recall", f"冷集自动补召失败：{e}", level="warn")
 

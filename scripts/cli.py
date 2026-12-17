@@ -1117,11 +1117,18 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
             _ra_line_v += f"（情绪压了 {ra['suppress']}%，还算清醒）"
     except Exception:
         _ra_line_v = ""
+    # v6.34（D1）：往年同一天的旧日记，交给 diary_voice 写成一段回看
+    try:
+        import growth as _g_look
+        _lookback = _g_look.lookback_notes(today)
+    except Exception as _e:
+        log_event("daily", f"回看旧日记失败（不影响例行）：{_e}", level="warn")
+        _lookback = []
     try:
         body.append(_dv.diary_voice(
             mems, arc, mood_brief(), _date_seed,
             desire_low(), (affection_state().get("stage_label") or ""),
-            _ra_line_v))
+            _ra_line_v, lookback=_lookback))
     except Exception as _e:
         # diary_voice 失败回退到极简三行，绝不整次例行崩掉
         log_event("daily", f"diary_voice 失败，退回简版：{_e}", level="warn")

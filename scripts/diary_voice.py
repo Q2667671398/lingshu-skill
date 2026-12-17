@@ -49,6 +49,82 @@ def _pick(seq, seed):
     return seq[int(seed) % len(seq)]
 
 
+_LOOK_SCAFFOLD = re.compile(
+    r"^(?:[　\s]*（理智|\d{1,2}:\d{2}\s*记$|\d{1,2}月\d{1,2}日\s*周|\d{4}-\d{2}-\d{2})")
+_LOOK_NESTED = ("那一页", "年前今天", "个月今天")
+_STOP_WORDS = {"今天", "这个", "那个", "什么", "自己", "时候", "还是", "没有", "就是",
+               "因为", "所以", "已经", "我们", "他们", "一样", "然后", "现在"}
+
+
+def _look_quote(body: str) -> str:
+    """从旧日记正文里挑一句像人话的原话，剃掉日记脚手架与套娃句。"""
+    for para in re.split(r"\n+", body or ""):
+        p = para.strip()
+        if not p or _LOOK_SCAFFOLD.match(p):
+            continue
+        if any(k in p for k in _LOOK_NESTED):
+            continue
+        for s in re.split(r"(?<=[。！？；!?;])", p):
+            s = s.strip().strip("　 ")
+            if len(s) < 10 or _LOOK_SCAFFOLD.match(s):
+                continue
+            s = s.rstrip("。；;")
+            return (s[:62] + "……") if len(s) > 62 else s
+    return ""
+
+
+def _overlap_word(old: str, today_text: str) -> str:
+    """找旧日记原话与今天内容的最长公共中文片段（最短 2 字）。"""
+    if not old or not today_text:
+        return ""
+    for n in (6, 5, 4, 3, 2):
+        for i in range(0, max(1, len(old) - n + 1)):
+            w = old[i:i + n]
+            if not all("\u4e00" <= ch <= "\u9fff" for ch in w):
+                continue
+            if w in _STOP_WORDS:
+                continue
+            if w in today_text:
+                return w
+    return ""
+
+
+def _scene_lookback(lookback, seed, today_text: str = "") -> str:
+    """往日同一天的回看段：只说一段，没有旧日记就什么都不说。"""
+    if not lookback:
+        return ""
+    old, quote = None, ""
+    for cand in lookback:
+        q = _look_quote(str(cand.get("body") or ""))
+        if q:
+            old, quote = cand, q
+            break
+    if not quote:
+        return ""
+    label = str(old.get("label") or old.get("date") or "从前")
+    gap = int(old.get("gap_days") or 0)
+    word = _overlap_word(quote, today_text)
+    if word:
+        frames = [
+            "翻到{label}那一页：「{quote}」。今天记的这些，又绕回了「{word}」——"
+            "隔了 {gap} 天再遇见它。想问自己一句：那件事当时的判断，现在还作数吗？",
+            "归档里{label}那篇还留着：「{quote}」。今天又撞上「{word}」，隔了 {gap} 天。"
+            "回头看，那件事我是不是已经换了答案？",
+            "{label}写过：「{quote}」。{gap} 天过去，今天还是绕回「{word}」。"
+            "当时那份判断，如今还站得住吗？",
+            "从{label}那页翻出这句：「{quote}」。隔了 {gap} 天，今天又碰上「{word}」——"
+            "想问问自己：那时候的结论，现在还算数吗？",
+        ]
+    else:
+        frames = [
+            "翻到{label}那一页：「{quote}」。今天记的全是别的事，跟那天的想法几乎不沾边。",
+            "{label}写过：「{quote}」。今天记的全是别的事，跟那天的想法几乎不沾边。",
+            "从{label}那页翻出这句：「{quote}」。今天记的全是别的事，跟那天的想法几乎不沾边。",
+            "{label}那一页还留着这句：「{quote}」。今天记的全是别的事，跟那天的想法几乎不沾边。",
+        ]
+    return _pick(frames, seed).format(label=label, quote=quote, word=word, gap=gap)
+
+
 def _scene_from_peak(pk: dict) -> str:
     """峰值情绪 → 场景句。有 why（当时的事）才写，没有就跳过。"""
     emo = str(pk.get("emotion") or "").strip()
@@ -210,7 +286,8 @@ def _one_liners(mems: list, exclude_texts: set) -> str:
 
 
 def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
-                low_desires: list, aff_stage: str, ra_line: str) -> str:
+                low_desires: list, aff_stage: str, ra_line: str,
+                lookback: list | None = None) -> str:
     """v6.30.0：像人写日记那样组装正文。输入全是真实素材，输出无固定小标题。
 
     结构随素材浮动：
@@ -256,6 +333,12 @@ def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
 
     if aff_stage:
         body.append(f"和你之间，{aff_stage}——不新不旧，是处出来的。")
+
+    # v6.34（D1）：往年同一天的回看——只一段，接在正文最后一段之后
+    _today_text = " ".join(str(m.get("text") or "") for m in (mems or []))
+    look_txt = _scene_lookback(lookback, date_seed, _today_text)
+    if look_txt:
+        body.append(look_txt)
 
     # v6.31.a：结尾不再用固定句式池——由当天素材自然收束。
     # 有事可写：以"今日一笔 + 时间戳"收；无事：以安静的短句收。

@@ -135,13 +135,18 @@ def adjudicate_op(new_text: str, old_text: str, *,
                   dup_exact: float = 0.90) -> dict:
     """LS3-138：判定这次写入该走哪个操作。
 
-    返回 {"op": "ADD|UPDATE|DELETE|NOOP", "sim": float, "reason": str}
+    返回 {"op": "ADD|UPDATE|DELETE|NOOP", "sim": float, "reason": str,
+          "supersede": bool}
 
     判据顺序（先强后弱）：
       1. DELETE —— 新文本含改口信号，且与旧文本语义相近（在改同一件事）
       2. NOOP   —— 相似度 >= dup_exact 且没带来新信息（旧文本不短于新文本）
       3. UPDATE —— 相似度 >= dup_merge 且新文本带来了新信息（更长 / 有新词）
       4. ADD    —— 其余
+
+    `supersede=True`（LS3-264 M2）表示"这条旧结论应当被时间性取代"：调用方拿到它
+    就该调 `_mark_superseded(old, new_id)` 同时写 `superseded_by` 与 `valid_to`，
+    而不是只改文本——「关系」和「时间边界」缺一个，召回就还是会给出过时结论。
     """
     nt = new_terms if new_terms is not None else terms(new_text)
     ot = old_terms if old_terms is not None else terms(old_text)
@@ -154,29 +159,78 @@ def adjudicate_op(new_text: str, old_text: str, *,
     old_s = str(old_text or "")
     has_cue = any(c in new_s for c in _OP_CHANGE_CUES)
     new_terms_extra = {x for x in nt if x not in ot}
+    # LS3-264：**几乎一模一样的重复句不算改口**。
+    # 旧句本来就带"改用/不再"时（"改用 MySQL 了"），再抄一遍 sim≈1.0，
+    # 若直接走 DELETE 会把同义重复判成"旧结论被取代"。重复只该走 NOOP。
+    _dup_like = sim >= 0.90 and not new_terms_extra
 
     # 判据顺序（阈值针对 bigram 分词实测校准，见函数 docstring）：
     # 1) DELETE：改口信号 + 有一定主题重合。改口往往换掉关键词，sim 天然偏低
     #    （实测 "用 MySQL" vs "不再用 MySQL 改用 PostgreSQL" 只有 0.33），
     #    所以这里门槛只要求 0.25，主要靠改口信号本身。
-    if has_cue and sim >= 0.25:
-        return {"op": "DELETE", "sim": round(sim, 3),
+    if has_cue and sim >= 0.25 and not _dup_like:
+        return {"op": "DELETE", "sim": round(sim, 3), "supersede": True,
                 "reason": "含改口信号且与旧记忆主题相关，旧结论应被取代"}
+
+    # 1b) 记录一条**已知边界**（LS3-264 实测，不改阈值）：0.25 这道门槛偏严。
+    #   5 组真实改口实测 jaccard 只有 0.111~0.250（"数据库用 MySQL" →
+    #   "不再用 MySQL 了，改成 PostgreSQL" = 0.111），一半落在门槛之下仍抓不到。
+    #   为什么会这样：改口句必然引入新词（PostgreSQL/改成/不再），并集被撑大。
+    #   为什么不顺手把门槛降到 0.12：试过「强替换词 + 共享技术锚词」这条不依赖
+    #   jaccard 的补充判据，正例能过，但反例同样命中——"把 Redis 日志级别改成 debug"
+    #   会把「Redis 端口是 6379」判成改口、直接藏起一条仍有效的记忆。
+    #   冲突/取代是本仓一以贯之的"宁可漏不可误伤"，所以这里只**记录**边界、不扩判据；
+    #   真要覆盖低重合改口，应该靠 mem_slot 这类结构化槽位，而不是继续放宽字面阈值。
+    #   （顺带：DELETE 判据本身仍然保留，只是不擅自改它已校准的阈值。）
 
     # 2) NOOP：几乎完全重复，且没带来任何新信息
     #    bigram 分词下，完全一致是 1.0，加一个字就会掉到 0.9 以下——
     #    所以 0.90 实际等价于"一字不差"。
     if sim >= 0.90 and len(new_s) <= len(old_s) and not new_terms_extra:
-        return {"op": "NOOP", "sim": round(sim, 3),
+        return {"op": "NOOP", "sim": round(sim, 3), "supersede": False,
                 "reason": "几乎完全重复且无新信息，只强化旧记忆"}
 
     # 3) UPDATE：同主题 + 带来新信息（补充后缀实测 sim≈0.77）
     if sim >= 0.70 and (len(new_s) > len(old_s) or new_terms_extra):
-        return {"op": "UPDATE", "sim": round(sim, 3),
+        return {"op": "UPDATE", "sim": round(sim, 3), "supersede": False,
                 "reason": "与旧记忆同主题但补充了新信息，应更新旧记录"}
 
     # 4) ADD：全新内容
-    return {"op": "ADD", "sim": round(sim, 3), "reason": "相似度不足，作为新记忆写入"}
+    return {"op": "ADD", "sim": round(sim, 3), "supersede": False,
+            "reason": "相似度不足，作为新记忆写入"}
+
+
+def _mark_superseded(old: dict, new_id: str, now: int | None = None) -> dict:
+    """LS3-264（M2）：把一条旧记忆标记为"已被新结论取代"——**关系 + 时间一起写**。
+
+    为什么必须是一个函数而不是各处各写一行：库里表达"过时"有两个字段族，
+    它们是互补的、不是重复的（v6.40.1 起的双时态）：
+
+      · `superseded_by` = **被谁取代**（关系；mem_slot / dream / 人工裁决都在用）
+      · `valid_to`      = **从什么时候起不算数**（时间边界；召回过滤与唤醒值折扣读它）
+
+    只有 `superseded_by` 时，"翻旧账"（`recall(history=True)`、`show`、按时间段检索）
+    拿不到时间边界，`activation` 也看不出"这条已经过期"；只有 `valid_to` 时，
+    又无法沿链回溯"换成谁了"。所以两者必须在**同一个写入点**落地，避免两套口径打架。
+
+    兼容性：`superseded_by` 的既有语义与消费方（mem_recall 过滤、dream 回溯、
+    diagnose 死链检查、persona 的改口统计）全部保持不变——本函数只**追加** `valid_to`
+    与 `valid_from`，不删不改任何既有字段。老记录没有 `valid_from`/`valid_to`，
+    这里按 `created` 补齐（"从记下来那天起成立"），行为与改动前一致。
+    """
+    if not isinstance(old, dict):
+        return old
+    _now = int(now if now is not None else now_ts())
+    old["superseded_by"] = str(new_id or "")
+    old["valid_to"] = _now
+    # 双时态的起点：只有老记录缺这个字段（新记录 make_record 一定写）。
+    if old.get("valid_from") is None:
+        try:
+            old["valid_from"] = int(_num(old.get("created"), _now))
+        except Exception:
+            old["valid_from"] = _now
+    old["updated"] = _now
+    return old
 
 
 def is_second_order(m: dict) -> bool:
@@ -421,7 +475,9 @@ def set_memory_review(mid: str, status: str) -> dict:
             for oid in target.get("conflicts") or []:
                 old = next((m for m in records if m.get("id") == oid), None)
                 if old is not None:
-                    old["superseded_by"] = mid
+                    # LS3-264（M2）：人工转正同样是"新结论取代旧结论"，
+                    # 双时态必须和 superseded_by 一起落地（否则历史查询/唤醒值看不到失效时间）
+                    _mark_superseded(old, mid)
                     old["conflict_flag"] = False
                     old["conflicts"] = [x for x in old.get("conflicts", []) if x != mid]
                     if not old.get("conflicts"):
@@ -473,7 +529,9 @@ def resolve_conflict_pair(winner_id: str, loser_id: str) -> dict:
             raise ValueError(f"找不到胜出记忆：{winner_id}")
         if not l:
             raise ValueError(f"找不到被取代记忆：{loser_id}")
-        l["superseded_by"] = winner_id
+        # LS3-264（M2）：人工裁决与自动取代走同一个写入点——关系（被谁取代）
+        # 与时间边界（何时起不算数）必须一起写，否则两条口径会漂移。
+        _mark_superseded(l, winner_id)
         l["conflict_flag"] = False
         if "conflicts" in l:
             l["conflicts"] = [x for x in l.get("conflicts", []) if x != winner_id]
@@ -2147,6 +2205,9 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
         rec_id_pending = rec["id"]  # rec 尚未 append，先留 id 给旧记忆反标冲突
         superseded = []
         conflicts = []  # AI 来源的矛盾对：双标记待裁决，不立即取代
+        # LS3-264（M2）：改口判定需要"新文本带改口信号"才可能成立，先在循环外
+        # 算一次——否则每条写入都要给库里每条同类旧记录跑一遍 adjudicate_op。
+        _new_has_rule_cue = any(c in str(text) for c in _OP_CHANGE_CUES)
         for old in records:
             if (old is rec or old.get("kind") != kind
                     or old.get("layer") in ("dust", ARCHIVE_LAYER)
@@ -2191,8 +2252,8 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
                 old["superseded_by"] = rec["id"]
                 # MQ-002 联动：被取代时**同时写无效时间**——
                 # superseded_by 说"被谁取代"，valid_to 说"何时起不算数"，两者互补
-                old["valid_to"] = now_ts()
-                old["updated"] = now_ts()
+                # LS3-264（M2）：统一走 _mark_superseded，保证 valid_from 也补齐
+                _mark_superseded(old, rec["id"])
                 rec.setdefault("links", [])
                 if old["id"] not in rec["links"]:
                     rec["links"].append(old["id"])
@@ -2211,8 +2272,43 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
                     old["conflict_flag"] = True
                     conflicts.append(old["id"])
                     continue
-                old["superseded_by"] = rec["id"]
-                old["updated"] = now_ts()
+                # LS3-264（M2）：取代必须同时写 valid_to —— 旧实现这里只打了
+                # superseded_by（召回靠它跳过），但 `history=True`/`activation`/按时段
+                # 检索都拿不到"何时起不算数"，双时态只落了一半。
+                _mark_superseded(old, rec["id"])
+                rec.setdefault("links", [])
+                if old["id"] not in rec["links"]:
+                    rec["links"].append(old["id"])
+                superseded.append(old["id"])
+                continue
+            # v6.40.2 同槽位 + v6.41 双时态之后仍有一类改口抓不到：
+            # **带改口信号、但字面重合很低**（"用 MySQL" → "不再用 MySQL 改用 PostgreSQL"
+            # 实测 jaccard≈0.33，落在 0.55 下限之下）。这正是 adjudicate_op 的 DELETE
+            # 判据（改口词 + 主题重合 ≥0.25）。以前它只是"算出来没人用"的死函数，
+            # LS3-264（M2）把它接进写入链路：DELETE 判定 = 旧结论该被时间性取代。
+            _op = None
+            if _new_has_rule_cue:
+                try:
+                    _op = adjudicate_op(text, old_text, new_terms=new_terms,
+                                        old_terms=old_terms)
+                except Exception as _e_op:
+                    log_event("memory", f"写入裁决跳过：{_e_op}", level="warn")
+                    _op = None
+            if _op and _op.get("op") == "DELETE":
+                # 双保险：置顶的旧记忆与用户亲手记下的改口证据不许被自动判死
+                # （pinned = 用户明确要留；correction = 改口的第一手证据）。
+                if old.get("pinned") or old.get("correction"):
+                    continue
+                if source != "user":
+                    # AI 说法仍不静默裁决：进待审（与上面两个分支同一策略）
+                    old.setdefault("conflicts", [])
+                    if rec_id_pending not in old["conflicts"]:
+                        old["conflicts"].append(rec_id_pending)
+                    old["conflict_flag"] = True
+                    conflicts.append(old["id"])
+                    continue
+                old["op_change"] = True          # 留痕：这次是"改口判定"而不是"字面相似"
+                _mark_superseded(old, rec["id"])
                 rec.setdefault("links", [])
                 if old["id"] not in rec["links"]:
                     rec["links"].append(old["id"])
@@ -4007,7 +4103,21 @@ def work_flush(why: str = "会话结束前决定留下", skip_done: bool = False
         except Exception as _e:
             log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass
-    return {"saved": saved, "dropped": dropped}
+    # LS3-264（M1）：**会话收尾触发事实抽取**。work flush 的语义就是"会话结束前
+    # 决定留下什么"，这里的暂存条目正是这一轮值得留的东西——旧实现只在 capture
+    # 里调抽取器，收尾这条路一次都不跑，抽取器等于死代码。
+    # 默认只在配了模型端点时真跑（enabled 缺省 auto），没配零开销；显著性闸+幂等
+    # 在 extract_facts_for 内部，寒暄/重复文本不会产生网络调用或重复入库。
+    _fx = {"skipped": "no-work"}
+    _texts = [str(s.get("text") or "") for s in saved if str(s.get("text") or "").strip()]
+    if _texts:
+        try:
+            _fx = extract_facts_for("\n\n".join(_texts), session="work-flush",
+                                    purpose="session-close")
+        except Exception as _e_fx:  # noqa: BLE001
+            log_event("memory", f"收尾事实抽取失败：{_e_fx}", level="warn")
+            _fx = {"ok": False, "reason": str(_e_fx)}
+    return {"saved": saved, "dropped": dropped, "extract": _fx}
 
 
 # ---------------------------------------------------------------- 话题栈（拟人闲聊）
@@ -4019,6 +4129,157 @@ def work_flush(why: str = "会话结束前决定留下", skip_done: bool = False
 
 VERBATIM_DIR = HOME / "verbatim"
 CAPTURE_MIN_LEN = 4
+
+
+# ---------------------------------------------------------------- 事实抽取触发点（LS3-264 M1）
+# 为什么需要统一入口：抽取器（mem_extract）本身没问题，问题在**触发面**——
+# 旧实现只在 capture() 里调一次，而 capture 是"原文搬运"（手动、低频）。
+# 于是「会话收尾」「摘要」这些真正该产出"重点"的时刻，抽取器一次都不跑，成了死代码。
+# 这里把触发、幂等、落库三件事收口成一个函数，任何收尾型通路调一行即可。
+
+_FACT_EXTRACT_STATE = "fact-extract-state.json"
+_FX_KEEP_HASHES = 40        # 每个会话保留多少条已抽取指纹（够覆盖一个长会话）
+_FX_KEEP_SESSIONS = 20      # 保留多少个会话的状态（旧的自然淘汰）
+
+
+def _fx_state_path():
+    return HOME / _FACT_EXTRACT_STATE
+
+
+def _fx_hash(text: str) -> str:
+    """抽取幂等指纹：归一（小写/压空白）后取 sha1。
+
+    为什么归一：同一段对话在不同通路里可能带不同空白/大小写，
+    不归一就会出现"封存一次抽一遍、收尾再抽一遍"的重复入库。
+    """
+    _norm = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    return hashlib.sha1(_norm.encode("utf-8")).hexdigest()[:16]
+
+
+def _fx_state_load() -> dict:
+    """读抽取幂等状态。缺文件/坏文件一律返回空结构，绝不抛。"""
+    st = {"version": 1, "sessions": {}}
+    try:
+        p = _fx_state_path()
+        if p.exists():
+            got = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(got, dict) and isinstance(got.get("sessions"), dict):
+                st = {"version": 1, "sessions": got["sessions"]}
+    except Exception:
+        pass
+    return st
+
+
+def _fx_state_trim(st: dict) -> dict:
+    """裁剪状态：每会话留最近 N 条指纹、整体留最近 N 个会话（状态文件不能无限长）。"""
+    sessions = st.get("sessions") or {}
+    for sid, slot in list(sessions.items()):
+        if not isinstance(slot, dict):
+            sessions.pop(sid, None)
+            continue
+        for key in ("src", "facts"):
+            rows = slot.get(key)
+            if isinstance(rows, list):
+                slot[key] = rows[-_FX_KEEP_HASHES:]
+        slot["src"] = slot.get("src") or []
+        slot["facts"] = slot.get("facts") or []
+    if len(sessions) > _FX_KEEP_SESSIONS:
+        ordered = sorted(sessions.items(),
+                         key=lambda kv: _num((kv[1] or {}).get("ts"), 0), reverse=True)
+        st["sessions"] = dict(ordered[:_FX_KEEP_SESSIONS])
+    return st
+
+
+def extract_facts_for(text: str, *, session: str = "default",
+                      purpose: str = "session-close",
+                      force: bool = False) -> dict:
+    """LS3-264（M1）：**统一的事实抽取触发点**——显著性闸 + LLM 抽取 + 幂等去重 + 落库。
+
+    调用约定的三件事（刻意拆开，方便单独关掉）：
+      1. 通路开关：`mem_extract.purpose_enabled(purpose)`（capture 默认关、收尾默认开）；
+      2. 显著性闸：在 `mem_extract.extract_facts` 内部（寒暄/确认声/单轮提问 → 直接 []）；
+      3. 幂等：同一 `session` 下同一段文本（归一后 sha1）只抽一次；抽出的每条事实
+         也按指纹去重（同一句结论不会被重复入库）。`force=True` 绕过 1、3 用于手动重抽。
+
+    `purpose` 取值约定：
+      · "capture"     —— capture() 封存原文时
+      · "session-close" —— work_flush()/会话收尾
+      · "session-summary" —— 会话摘要落盘时（M3 通路就位后直接调本函数即可）
+
+    返回 {"ok","purpose","skipped","reason","facts","saved","chars","skip_kind"}；
+    任何异常都不外抛——抽取是增值，绝不能拦住封存/收尾本身。
+    """
+    src = str(text or "")
+    out = {"ok": True, "purpose": str(purpose), "skipped": None, "reason": "",
+           "facts": 0, "saved": [], "chars": len(src.strip()), "skip_kind": ""}
+    try:
+        import mem_extract as _mx
+    except Exception as e:  # noqa: BLE001
+        out.update(ok=False, reason=f"抽取模块不可用：{e}")
+        return out
+    if not force and not _mx.purpose_enabled(purpose):
+        out.update(skipped="disabled",
+                   reason="抽取未启用（fact_extract.enabled 或该通路开关关闭）")
+        return out
+    if not src.strip():
+        out.update(skipped="empty", reason="空文本")
+        return out
+    _sid = str(session or "default").strip()[:64] or "default"
+    _h = _fx_hash(src)
+    try:
+        with _locked(_fx_state_path()):
+            st = _fx_state_load()
+            slot = st["sessions"].get(_sid)
+            if not isinstance(slot, dict):
+                slot = {"src": [], "facts": [], "ts": 0, "calls": 0, "skipped": 0}
+                st["sessions"][_sid] = slot
+            if not force and _h in (slot.get("src") or []):
+                out.update(skipped="dedupe",
+                           reason="同一会话的这段文本已经抽过（幂等去重）")
+                return out
+            facts = _mx.extract_facts(src)
+            slot["ts"] = int(now_ts())
+            slot["calls"] = int(_num(slot.get("calls"), 0)) + 1
+            src_rows = list(slot.get("src") or [])
+            if _h not in src_rows:
+                src_rows.append(_h)
+            slot["src"] = src_rows[-_FX_KEEP_HASHES:]
+            # 抽不出事实：记 skip 理由（kind=显著性/模型空），供 CLI/面板解释"为什么没记"
+            if not facts:
+                _sk = _mx.skip_reason() or {}
+                slot["skipped"] = int(_num(slot.get("skipped"), 0)) + 1
+                atomic_json(_fx_state_path(), _fx_state_trim(st))
+                out.update(skipped="no-facts", skip_kind=str(_sk.get("kind") or ""),
+                           reason=str(_sk.get("reason") or "没有抽到值得记的事实"))
+                return out
+            out["facts"] = len(facts)
+            fact_rows = list(slot.get("facts") or [])
+            saved = []
+            for f in _mx.facts_to_memories(facts):
+                _fh = _fx_hash(f["text"])
+                if _fh in fact_rows:
+                    continue          # 同一句结论抽过就不再入库（跨通路/跨次去重）
+                try:
+                    _rec, _how = remember(f["text"], kind="insight",
+                                          tags=list(f.get("tags") or ["抽取"]),
+                                          source="ai")
+                except Exception as _e2:  # noqa: BLE001
+                    log_event("memory", f"抽取结果入库失败：{_e2}", level="warn")
+                    continue
+                if _how == "created":
+                    saved.append(_rec)
+                fact_rows.append(_fh)
+            slot["facts"] = fact_rows[-_FX_KEEP_HASHES:]
+            atomic_json(_fx_state_path(), _fx_state_trim(st))
+            out["saved"] = saved
+            return out
+    except Exception as e:  # noqa: BLE001
+        out.update(ok=False, reason=f"抽取触发失败（已跳过）：{e}")
+        try:
+            log_event("memory", f"事实抽取触发失败：{e}", level="warn")
+        except Exception:
+            pass
+        return out
 
 
 # 说话人前缀（v3.72）：即记即存写进来的是插件的 `user：` / `assistant：`（小写英文），
@@ -4437,23 +4698,16 @@ def capture(payload: str, tag: str = "", kind: str = "episode",
                     log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                     pass
             save_all(records)
-    # LS3-137（v6.25.1）：LLM 辅助增量事实抽取（opt-in，默认关闭）。
-    # 关闭时 extract_facts 直接返回 []，这里等价于什么都不做。
-    try:
-        import mem_extract as _mx137
-        if _mx137.is_enabled():
-            _facts = _mx137.extract_facts(payload)
-            for _f in _mx137.facts_to_memories(_facts):
-                try:
-                    _r2, _how2 = remember(_f["text"], kind="insight",
-                                          tags=_f.get("tags") or [])
-                    if _how2 == "created":
-                        saved.append(_r2)
-                except Exception as _e2:
-                    log_event("memory", f"抽取结果入库失败：{_e2}", level="warn")
-    except Exception as _e137:
-        log_event("memory", f"事实抽取跳过：{_e137}", level="warn")
-    return {"saved": saved, "skipped": skipped, "archive": archive, "chars": len(payload)}
+    # LS3-137 / LS3-264（M1）：LLM 辅助增量事实抽取。
+    # 触发点从"这里手写一段"收口到 extract_facts_for()——它内部有显著性闸
+    # （寒暄/确认声/单轮提问直接跳过）、通路开关（capture 热路径默认不触发）与
+    # 幂等去重（同一段文本不重复抽）。关闭时它只做一次本地闸判断，等价于什么都不做。
+    _fx = extract_facts_for(payload, session=f"capture:{tag or 'default'}",
+                            purpose="capture")
+    if _fx.get("saved"):
+        saved.extend(_fx["saved"])
+    return {"saved": saved, "skipped": skipped, "archive": archive,
+            "chars": len(payload), "extract": _fx}
 
 
 def verbatim_source(mem_id: str) -> dict:
