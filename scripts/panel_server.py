@@ -263,6 +263,21 @@ def overview(light: bool = False) -> dict:
             "persona": _safe("persona", lambda: {
                 "traits": (brain.load_persona().get("traits") or {}),
                 "identity": (brain.load_persona().get("identity") or {}),
+                # v6.41.22（LS3-249）：**light 的 persona 太瘦，导致面板「自我设定」永远空白**。
+                # 根因链：前端所有概览请求都走 light=1（首屏 / 30s 轮询 / SSE），
+                # 而 `_applyLightUpdate` 用 Object.assign 把 S.ov.persona **整体替换**成
+                # 这里返回的子集 → p.likes / p.dislikes / p.drives / p.evolved / p.state
+                # 全变 undefined → 「喜欢/讨厌/好奇/理智」恒空，
+                # 而注入里却有内容（persona_brief 读的是完整 persona）。
+                # 用户反馈"人格自我设定怎么不会变、怎么都是空的"就是这个。
+                # 补上后前端不必再为这几个字段另拉完整 overview。
+                # 体积：likes/dislikes 是短词表，drives/traits 是几个数字，
+                # evolved 各桶最多几条短句，state 是标量——合计几百字节。
+                "likes": (brain.load_persona().get("likes") or []),
+                "dislikes": (brain.load_persona().get("dislikes") or []),
+                "drives": (brain.load_persona().get("drives") or {}),
+                "evolved": (brain.load_persona().get("evolved") or {}),
+                "state": (brain.load_persona().get("state") or {}),
             }, {}),
             # v6.28.3 修：light 模式补 desires（六欲）。缺了它，特质雷达图在 30s
             # 轮询下只剩「好奇心/理智/亲和度」三维——用户看到的"怎么就3个"就是这个。
@@ -2584,8 +2599,20 @@ def _api_persona_self_model(self, path, data):
         self._json({"ok": True, "added": True, "self_model": brain.self_model_get()})
         return
     if act == "remove":
-        if not text:
-            self._json({"ok": False, "error": "缺少 text"}, 400)
+        # v6.41.22（LS3-249 / 报告 B，🔴）：**支持按索引删除**。
+        # 问题：light 概览为了控制体积，`_self_model_brief` 把每条截到 120 字；
+        # 而这里按 text **全文精确匹配**删除 → 面板在摘要态点 ✕ 必然 404
+        #（实测可见首 3 条里 8 条 >120 字：strengths 3/3、limitations 2/3、
+        # uncertainties 3/3，也就是说一半以上的条目根本删不掉）。
+        # 修：前端可改传 `index`（该桶内的 0-based 下标），后端按下标删；
+        # 仍保留 text 全文匹配以兼容旧调用/CLI。
+        _idx = data.get("index")
+        try:
+            _idx = int(_idx) if _idx is not None and str(_idx).strip() != "" else None
+        except (TypeError, ValueError):
+            _idx = None
+        if not text and _idx is None:
+            self._json({"ok": False, "error": "缺少 text 或 index"}, 400)
             return
         # LS-088（v5.67）：在锁内重读、修改、保存——与新增或编辑并发时不会丢失更新
         with brain._locked(brain.HOME / "persona.json"):
@@ -2596,9 +2623,16 @@ def _api_persona_self_model(self, path, data):
                 self._json({"ok": False, "error": f"未知桶：{kind}"}, 400)
                 return
             before = len(bucket)
-            sm[kind] = [x for x in bucket
-                        if str(x.get("text") if isinstance(x, dict) else x, "").strip() != text]
-            if len(sm[kind]) == before:
+            _removed = False
+            if _idx is not None and 0 <= _idx < before:
+                # 按索引删（面板摘要态用这条；比全文匹配可靠）
+                del bucket[_idx]
+                _removed = True
+            else:
+                sm[kind] = [x for x in bucket
+                            if str(x.get("text") if isinstance(x, dict) else x, "").strip() != text]
+                _removed = len(sm[kind]) < before
+            if not _removed:
                 self._json({"ok": False, "error": "没找到要删的条目"}, 404)
                 return
             brain.save_persona(p)
@@ -2641,6 +2675,18 @@ def _api_persona_edit(self, path, data):
             background=_as_list("background"),
             why=data.get("why") or "面板编辑",
         )
+        # v6.41.22（LS3-249）：**面板提交的 likes/dislikes 是"合并后的最终列表"**，
+        # 所以还要把演化桶里已被用户删掉的条目清出去——否则删了下次又冒出来
+        # （用户反馈「改了不变」的第二个成因）。
+        # 只在 replaceEvolvedLikes=true 时做（脚本/CLI 直调不传这个标志，行为不变）。
+        if data.get("replaceEvolvedLikes"):
+            try:
+                p = brain.reconcile_learned_buckets(
+                    likes=_as_list("likes") or [],
+                    dislikes=_as_list("dislikes") or [])
+            except Exception as _e:  # noqa: BLE001
+                brain.log_event("panel", f"清洗演化桶失败（不影响本次保存）：{_e}",
+                                level="warn")
     except ValueError as exc:
         self._json({"error": str(exc)}, 400)
         return

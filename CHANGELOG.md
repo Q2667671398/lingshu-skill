@@ -1,5 +1,59 @@
 # 更新日志
 
+## v6.41.22（2026-12-17）
+
+### 人格「自我设定」为什么永远空白——三层根因
+
+用户报：「人格自我设定怎么不会变、怎么都是空的」。查到**三层**，一层比一层深。
+
+#### 第一层：面板只读了 `p.likes`，而数据在 `evolved.learned_likes`
+
+`persona.json` 的 9 个列表字段（style/values/likes/dislikes/relationship/
+background/locked/notes）全是空数组，真实内容在 `evolved.learned_likes`（3 条）。
+后端 `persona_brief()` 是合并读的，前端只读顶层 → 面板空白、注入有内容。
+
+#### 第二层：light 概览的 persona 太瘦（已补）
+
+前端**所有**概览请求都走 `light=1`，而 light 的 `persona` 只有 `{traits, identity}`。
+已补 `likes / dislikes / drives / evolved / state`（合计几百字节）。
+
+#### 第三层（真正的根因）：`Object.assign` 浅合并把 persona 整块抹掉
+
+`_applyLightUpdate` 用 `Object.assign(S.ov, lightData)` —— lightData.persona
+**直接覆盖** S.ov.persona。于是每 30 秒轮询 / 每帧 SSE 都把 full 的 persona
+换成那个瘦子集，**11 个字段集体变 undefined**：likes / dislikes / values /
+drives / state / evolved / history / self_model / notes / style / relationship。
+
+> 所以「补字段」本身不够——**补上之后又被下一次轮询抹掉**。
+> 实测：pf-likes 清空、历史 85→0、evolved.habits 1→0、喜好 chips 3→0。
+
+**修**：persona 单独深一层，只覆盖 light 真正带来的键。
+
+#### 顺带修的三处「改了不变」
+
+1. **删掉学习到的喜好后又冒出来**：面板的 likes 是 `p.likes + evolved.learned_likes`
+   合并显示的，但保存只写顶层、不清 `learned_*`。新增
+   `persona.reconcile_learned_buckets()`——以最终列表为准**只删不增**地清洗演化桶。
+   实测：learned_likes 2 条 → 用户删 1 条保存 → 剩 1 条，不再复现。
+2. **traits 丢 why/evidence**：保存时 `traits[k] = Number(v)` 把
+   `{value, why, evidence}` 结构整个丢掉，注入里「依据」消失。现在只替换 value。
+3. **自我认知四桶删不掉**（🔴）：light 摘要把每条截到 120 字，后端按**全文精确匹配**
+   删除 → 一半以上条目必 404（实测 strengths 3/3、uncertainties 3/3 都超长）。
+   改为**按索引删**（`index` 参数，保留 text 全文匹配以兼容 CLI）。
+
+#### 顺带修：XSS 守卫不再靠行号
+
+`SAFE_LINES` 按 `file:line` 登记，一改代码就漂移（这次 237→239 又报警一次）。
+把匹配不到的 `"eff/sup"` 键换成真实片段 `"实际理智"`，走 `SAFE_SNIPPETS` 内容指纹。
+
+#### 新增文档
+
+`docs/面板数据口径核查-2026-12-17.md`——面板 vs CLI 权威口径的全量核查（209 行），
+含 15 项问题分级（4 项 🔴/🟠 已在本次修复，其余列出待办）。
+
+**验证**：160/161 通过；面板构建一致；索引删除实测 9→8；
+reconcile 实测删掉的不再复现。
+
 ## v6.41.21（2026-12-17）
 
 ### 日志治理：把「预期噪声」降级，让真问题浮出来

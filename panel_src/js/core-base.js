@@ -344,11 +344,13 @@ function renderSelfModel(sm){
     const more = total > items.length
       ? `<div class="sub" style="opacity:.55;margin-top:2px">还有 ${total - items.length} 条，CLI 里看：persona self-model</div>`
       : "";
-    const rows = items.length ? items.map(it => {
+    // v6.41.22（报告 B，🔴）：**带索引删除**。摘要态 text 被截到 120 字，
+    // 后端按全文匹配必然 404（实测一半以上条目删不掉）。改用桶内 0-based 下标。
+    const rows = items.length ? items.map((it, _i) => {
       const text = typeof it === "object" ? (it.text || "") : String(it);
       return `<div class="row" style="gap:6px;align-items:flex-start;margin-bottom:4px">
         <span style="flex:1">${esc(text)}</span>
-        <button class="iconbtn" data-sm-del="${esc(text)}" data-sm-kind="${kind}" title="删除这条">✕</button>
+        <button class="iconbtn" data-sm-del="${esc(text)}" data-sm-idx="${_i}" data-sm-kind="${kind}" title="删除这条">✕</button>
       </div>`;
     }).join("") : `<div class="sub" style="opacity:.6">（空）</div>`;
     return `<div style="margin-bottom:8px"><b class="sub">${esc(label)}（${total}）</b>${rows}${more}</div>`;
@@ -1376,11 +1378,27 @@ $("add-save").addEventListener("click", async () => {
 
 $("btn-persona").addEventListener("click", async () => {
   const traits = {};
+  // v6.41.22（LS3-249）：**保留特质原有的 why / evidence**。
+  // 原来写 `traits[k] = Number(v)` —— 纯数字，把 traits.k 原本的
+  // `{value, why, evidence}` 结构整个丢掉，于是注入里「特质」的依据消失
+  // （值还在，但"为什么是这个值"没了）。现在只替换 value，其余字段沿用。
+  const _oldTraits = (S.ov && S.ov.persona && S.ov.persona.traits) || {};
   let badLines = 0;
   $("pf-traits").value.split("\n").forEach(line => {
     // 允许小数与百分号（好奇：85.5 / 好奇:85%），解析不了的行明确告知而不是静默丢
     const m = line.match(/^\s*([^:：]+)[:：]\s*([\d.]+)\s*%?\s*$/);
-    if (m) traits[m[1].trim()] = Math.max(0, Math.min(100, Number(m[2])));
+    if (m) {
+      const k = m[1].trim();
+      const nv = Math.max(0, Math.min(100, Number(m[2])));
+      const prev = _oldTraits[k];
+      // 旧值是 dict（{value, why, evidence, ...}）→ 保留元数据只换 value；
+      // 旧值是纯数字/不存在 → 直接写数字（后端两种形态都认）
+      if (prev && typeof prev === "object" && !Array.isArray(prev)) {
+        traits[k] = Object.assign({}, prev, { value: nv });
+      } else {
+        traits[k] = nv;
+      }
+    }
     else if (line.trim()) badLines++;
   });
   const drives = {};
@@ -1418,6 +1436,12 @@ $("btn-persona").addEventListener("click", async () => {
       drives,
       likes: $("pf-likes").value.split(/[,，]/).map(x => x.trim()).filter(Boolean),
       dislikes: $("pf-dislikes").value.split(/[,，]/).map(x => x.trim()).filter(Boolean),
+      // v6.41.22（LS3-249）：**同时清掉演化桶里的旧条目**。
+      // 面板的「喜欢」是把 p.likes 和 evolved.learned_likes 合并显示的；
+      // 如果保存时只写顶层 p.likes，用户删掉一个"长出来的"喜好后，
+      // learned_likes 里那条还在 → 下次渲染又冒出来 = 用户说的「改了不变」。
+      // 这里把合并后的最终列表整体交给后端，由后端清洗 learned_*。
+      replaceEvolvedLikes: true,
       why: "面板改写人格",
     })});
     toast("人格已更新，改动记入历史" + (badLines ? `（${badLines} 行特质格式不对被忽略）` : ""));
@@ -1457,9 +1481,13 @@ document.addEventListener("click", async (e) => {
   const del = e.target.closest("[data-sm-del]");
   if (!del) return;
   const kind = del.dataset.smKind, text = del.dataset.smDel;
+  const idx = del.dataset.smIdx;
   if (!await confirmDialog(`删除这条自我认知？\n【${kind}】${text}`)) return;
   try {
-    const r = await post("/api/persona/self-model", {action: "remove", kind, text});
+    // 优先用索引（摘要态 text 不完整，全文匹配会 404）；index 缺失时仍回退 text
+    const body = {action: "remove", kind, text};
+    if (idx !== undefined && idx !== "") body.index = Number(idx);
+    const r = await post("/api/persona/self-model", body);
     if (r.error) throw new Error(r.error);
     toast("已删除");
     renderSelfModel(r.self_model);
@@ -3028,6 +3056,23 @@ function _applyLightUpdate(lightData){
                    "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]
     .some(id => document.activeElement === $(id));
   if (editing) return;
+  // v6.41.22（LS3-249 / 面板核查报告 A，🔴 最高）：**persona 要深合并，不能整块替换**。
+  //
+  // 原来的 `Object.assign(S.ov, lightData)` 是**浅合并**：lightData.persona 直接
+  // 覆盖 S.ov.persona。而 light 的 persona 只带 traits+identity（轻量轮询不能背
+  // 全量 signature），于是每 30 秒轮询 / 每帧 SSE 都把 full 的 persona 整块换掉，
+  // **11 个字段集体变 undefined**：likes / dislikes / values / drives / state /
+  // evolved / history / self_model / notes / style / relationship。
+  //
+  // 这就是用户报的「人格自我设定怎么不会变、怎么都是空的」的**真正根因**：
+  // 不是面板读错了字段（那只是第一层），而是**拿到之后又被轮询抹掉**。
+  // 实测：pf-likes 被清空、历史 85→0、evolved.habits 1→0、概览喜好 chips 3→0。
+  //
+  // 修法：persona 单独深一层——只覆盖 light 真正带来的键，其余沿用已有值。
+  const _prev = (S.ov && S.ov.persona) || {};
+  const _inc = (lightData && lightData.persona) || {};
+  lightData = Object.assign({}, lightData);
+  lightData.persona = Object.assign({}, _prev, _inc);
   Object.assign(S.ov, lightData);
   renderOverview();
 }

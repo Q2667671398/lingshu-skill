@@ -68,7 +68,9 @@ function renderOverview(){
       vEl.style.display = v ? "" : "none";
     }
   } catch (e) {}
-  const p = ov.persona || {}, st = ov.stats || {}, ident = p.identity || {};
+  // LS3-249：light 轮询的 persona 只有 traits/identity 两个键，其余字段靠 personaMerged 缓存补，
+  // 否则「自我设定 / 长出来的部分 / 此刻状态」在 30 秒轮询后整片变空。
+  const p = personaMerged(ov.persona || {}), st = ov.stats || {}, ident = p.identity || {};
   $("p-name").textContent = ident["名字"] || "还没有名字";
   $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");
   const mood = ov.mood || {};
@@ -403,21 +405,106 @@ function renderOverview(){
     $("onboard-banner").classList.add("hidden");
   }
 }
+// ---- LS3-249：人格编辑器的数据口径 -------------------------------------------
+// 面板看到的结构必须能和注入对得上（权威口径 = scripts/persona.py 的 persona_brief）。
+// 实测两个不一致的来源：
+//   ① /api/overview?light=1 的 persona 只有 {traits, identity}（panel_server.py 的 light
+//      分支）。首屏、30s 轮询、SSE 推送**全走 light** → p.drives / p.evolved / p.likes /
+//      p.state 恒为 undefined，于是「自我设定」的好奇/理智/喜欢/讨厌、「长出来的部分」
+//      「此刻状态」在轮询后整片变空，用户以为"设定不会变、都是空的"；
+//   ② persona.json 顶层 likes/dislikes 是空数组，真正的内容在 evolved.learned_*（注入里
+//      那句"我喜欢：把话说清楚…"就是从这儿拼的）。
+// 处理：缓存最近一份「完整 persona」，light 只刷新 identity/traits，其余字段沿用缓存；
+// 缓存缺时按需拉一次完整 overview——但不放进 30s 轮询，避免每 30 秒扫全库。
+let _pfFullCache = null;   // 最近一份完整 persona（含 drives/evolved/likes/state/history）
+let _pfFullTs = 0;         // 缓存时间（ms）
+let _pfTryTs = 0;          // 上次尝试拉全量的时间（ms）：失败也别每次渲染都打一枪
+let _pfFetching = false;   // 拉取中标记，防并发重复
+let _pfNeedFull = false;   // 保存人格后置 true：下次渲染必须拿权威值，不吃旧缓存
+
+// light 分支的 persona 只有 traits / identity；完整 persona 一定带 drives 或 evolved。
+function _pfIsStub(p){
+  if (!p || typeof p !== "object") return true;
+  return !("drives" in p) && !("evolved" in p) && !("likes" in p)
+      && !("dislikes" in p) && !("state" in p);
+}
+
+async function _pfFetchFull(){
+  if (_pfFetching) return;
+  _pfFetching = true;
+  _pfTryTs = Date.now();
+  try { await refreshOverviewOnce(true); }
+  catch (e) { console.warn("拉取完整人格失败:", e); }
+  finally { _pfFetching = false; }
+}
+
+// 合并：light 的 persona 是完整 persona 的"子集 + 较新值"（identity/traits 可能刚改过），
+// 缺的字段从缓存补；identity/traits 一律以当前（最新）为准。
+function personaMerged(p){
+  p = (p && typeof p === "object") ? p : {};
+  if (!_pfIsStub(p)) {
+    // 完整 persona：刷新缓存（含保存后后端回写的权威值）
+    _pfFullCache = p; _pfFullTs = Date.now(); _pfNeedFull = false;
+    return p;
+  }
+  // 没缓存 / 刚保存过要权威值 → 按需拉一次完整 overview
+  if (!_pfFullCache || _pfNeedFull) {
+    if (!_pfFetching && (_pfNeedFull || (Date.now() - _pfTryTs) > 30000)) void _pfFetchFull();
+  }
+  return _pfFullCache ? Object.assign({}, _pfFullCache, p) : p;
+}
+
 function renderPersonaEditor(p){
   // 正在编辑任一 pf-* 字段时不重绘：30s 轮询把用户改到一半的值刷回旧数据
   // （focus 守卫是双保险——轮询侧已跳过，手动触发 renderOverview 也要防）
   if (["pf-name","pf-role","pf-callme","pf-traits","pf-likes","pf-dislikes","pf-cur","pf-reason"]
       .some(id => document.activeElement === $(id))) return;
+  p = personaMerged(p);
   const ident = p.identity || {};
   const dr = p.drives || {};
-  $("pf-name").value = ident["名字"] || "";
-  $("pf-role").value = ident["身份"] || "";
-  $("pf-callme").value = ident["称呼你"] || "";
-  $("pf-traits").value = Object.entries(p.traits || {}).map(([k, v]) => `${k}:${tval(v)}`).join("\n");
-  $("pf-likes").value = (p.likes || []).map(chipText).join(", ");
-  $("pf-dislikes").value = (p.dislikes || []).map(chipText).join(", ");
-  $("pf-cur").value = dr.curiosity ?? "";
-  $("pf-reason").value = dr.reason ?? "";
+  // identity 口径同 persona_brief（scripts/persona.py:839/845）：名字也认旧键 name，
+  // 称呼也认 称呼用户——只读 名字/称呼你 会让老数据在面板显示为空（注入里却有）。
+  $("pf-name").value = ident["名字"] || ident["name"] || "";
+  $("pf-role").value = ident["身份"] || ident["role"] || "";
+  $("pf-callme").value = ident["称呼你"] || ident["称呼用户"] || "";
+  // traits 口径同 persona_brief:863-875：按数值降序（注入取前 3 并标基线，面板要能改全部，
+  // 所以全列，但顺序与注入一致）。tval 兼容 {value,why,evidence} 与旧纯数字。
+  $("pf-traits").value = Object.entries(p.traits || {})
+    .sort((a, b) => tval(b[1]) - tval(a[1]))
+    .map(([k, v]) => `${k}:${tval(v)}`).join("\n");
+  // v6.41.22：**合并显示「学习到的」喜好**。
+  // 后端 persona_brief() 是这样拼的：p.likes + evolved.learned_likes
+  // （见 scripts/persona.py 的 `likes = p.get("likes", []) + _fmt_bucket("learned_likes")`）。
+  // 但这里只读了 p.likes —— 而实测 persona.json 的顶层 likes/dislikes 都是空数组，
+  // 真正的内容全在 evolved.learned_likes / learned_dislikes 里，
+  // 于是面板「喜欢/讨厌」永远显示为空（注入里却有内容），用户以为"设定不会变、都是空的"。
+  const _ev = p.evolved || {};
+  const _mergeBucket = (topArr, evolvedKey) => {
+    const a = Array.isArray(topArr) ? topArr : [];
+    const b = Array.isArray(_ev[evolvedKey]) ? _ev[evolvedKey] : [];
+    // 去重（同一个词可能既在顶层又在演化桶里）
+    const seen = new Set();
+    const out = [];
+    for (const x of [...a, ...b]) {
+      const t = chipText(x);
+      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+    }
+    return out.join(", ");
+  };
+  $("pf-likes").value = _mergeBucket(p.likes, "learned_likes");
+  $("pf-dislikes").value = _mergeBucket(p.dislikes, "learned_dislikes");
+  // 内驱口径同 persona_brief:850-854：drives 两值都空时，用 traits 的 好奇/理智 兜底
+  // （注入里显示的「内驱 好奇100/理智97」就是这个兜底值）。只读 dr.curiosity/reason
+  // 会在 drives 还没长出来时留空 —— 注入有、面板没有，用户就以为"填不进去"。
+  let _cur = (dr.curiosity == null || dr.curiosity === "") ? null : dr.curiosity;
+  let _rea = (dr.reason == null || dr.reason === "") ? null : dr.reason;
+  if (_cur == null && _rea == null) {
+    const _tr = p.traits || {};
+    if (_tr["好奇"] != null) _cur = tval(_tr["好奇"]);
+    if (_tr["理智"] != null) _rea = tval(_tr["理智"]);
+  }
+  $("pf-cur").value = (_cur == null) ? "" : _cur;
+  $("pf-reason").value = (_rea == null) ? "" : _rea;
   $("pf-path").textContent = "persona.json · 改动可回滚";
 }
 // 主动刷新一次 overview 并重绘（页签切换、手动刷新都用它）。
