@@ -1,5 +1,66 @@
 # 更新日志
 
+## v6.41.24（2026-12-17）
+
+### 一、自我认知四桶：**正在丢的数据，不再丢了**
+
+`persona.py` 的 `_SELF_MODEL_MAX = 20` 上限，超了就**硬删除**最老的条目。
+实测 `limitations 20/20`、`uncertainties 20/20` **已顶满**——
+更早的真实短板/困惑正在被静默丢弃。
+
+**修**：溢出**归档**而非删除，落到独立文件 `self_model_archive_<年份>.jsonl`（只追加）。
+
+为什么用独立文件而不是 `sm["_overflow"]`：
+- `persona.json` 每次会话启动整份读入做注入，把历史塞回去等于把流水账重新装进热路径
+- JSONL 只追加，crash-safe，不必整份重写
+- 按年份分片，`_SELF_MODEL_ARCHIVE_CAP=2000` 满了在同一年开 `-2`/`-3`…**有上限但永不删除**
+
+每条归档带 `bucket`（原桶）+ `evicted_ts`（挤出时间）+ `reason`。
+垃圾（空正文）丢弃但写 `log_event` 留痕；重复条目按 (桶, 剥掉"被召回N次"前缀的正文) 去重。
+
+**实测**：造 30 条短板 → 可见 20 条（L10–L29）+ 归档 10 条（L00–L09），
+反复加载不再新增归档；再登记 5 条 → 归档 15，被挤出的 L10 可取回。
+CLI `persona self-model --archive` 可查。测试 `test_ls3_254_self_model_archive.py` 20 断言全过。
+
+> **必须说明**：已经丢掉的那 20 条历史的**找不回来**（旧代码硬删、无留痕）。
+> 本次只保证**今后不再丢**。
+
+### 二、audit 裁剪改按年归档（v7 文档要求「只追加不删除」）
+
+原逻辑：`audit.jsonl` 超 5000 行**裁剪到 4000 行**，直接丢最老的 1000 条。
+**修**：超限时把最老一批**整行原样追加**到 `audit_archive_<年份>.jsonl`，主文件瘦身。
+**只有全部溢出条目都成功落归档后才动主文件**——归档失败则主文件保持原样（宁可大，不丢）。
+
+坏行**不重新序列化、整行搬运**（原逻辑会在裁剪时丢弃无法解析的行）。
+新增 `audit_read()` 跨归档合并读取，CLI `auditlog` 已改走它
+（原来只读主文件，被裁到归档的旧记录就再也看不见了）。
+
+**实测**：6000 行触发 → 主文件 4001 + 归档 2000 = **6001，零缺失**；坏行 3 条原样保留。
+
+### 三、lesson 加 outcome / conditions（v7 M4「经验要关联结果」）
+
+原来教训只有 text/confidence/evidence/tags/validate，**缺「什么条件下适用」和「结果如何」**。
+
+- `add_lesson(..., outcome=, conditions=)`，outcome 规范枚举
+  `solved/partial/failed/unknown`（默认 unknown），conditions 去重 ≤20 条
+- 输入别名兼容（`success→solved`、`failure→failed`、`mixed→partial`）
+- `search_lessons(outcome=, condition=, ...)`；历史条目读出默认 `unknown`/`[]`，
+  **不批量改历史数据文件**
+- `validate_lesson(ok)` 把结果折进 outcome（True→solved，False→failed）
+- CLI：`lessons add --outcome --conditions`、`lessons search --outcome --condition`
+
+**踩坑**：接进 CLI 时，`rows = search_lessons(...)` 后面还留着一行
+`rows = list_lessons(...)` 把结果**覆盖**了 → `--outcome failed` 照样命中。
+已删。实测 `failed` → 无命中、`solved` → 命中 1 条。
+
+### 四、归档层 737 vs 738 的口径分裂
+
+`_water_level()` 数 `archive.jsonl` 是**按行数**（含首行 `{"_schema":"archive_header"}`），
+而 `load_archive()` 会跳过 header → 面板显示 738、`stats` 显示 737，**永远差 1**。
+
+**修**：流式计数时对首行做一次 schema 判断（保持"不把全库载进内存"的性能特性）。
+实测两者现在都是 **737**。
+
 ## v6.41.23（2026-12-17）
 
 ### 一、概览「身体状态」为什么大面积空白（三层根因）

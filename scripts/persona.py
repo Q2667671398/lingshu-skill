@@ -471,6 +471,188 @@ def _sm_key(text: str) -> str:
     return t
 
 
+# —— 自认识归档（LS3-254）：溢出只搬走，绝不删除 ——
+# 为什么是独立文件而不是 sm["_overflow"]：persona.json 每次会话启动都要整份读进来
+# 做注入，把历史全塞回去等于把「流水账」重新装进热路径；归档是冷数据，
+# 放 HOME 下的 JSONL 分片（只追加，天然 crash-safe，不必整份重写）。
+# 分片按年份切：_SELF_MODEL_ARCHIVE_CAP 满了就在同一年下再开一片（-2、-3…），
+# 所以归档本身有上限，但**永不删除**任何一片。
+_SELF_MODEL_ARCHIVE_CAP = 2000      # 单个年份分片最多 2000 条
+_SM_ARCHIVE_SEEN: dict = {}         # 分片路径 -> ((mtime_ns, size), {(bucket, key)})
+_SM_ARCHIVE_RE = re.compile(r"^self_model_archive_(\d{4})(?:-(\d+))?\.jsonl$")
+
+
+def _sm_archive_shard_sort(path) -> tuple:
+    m = _SM_ARCHIVE_RE.match(Path(path).name)
+    if not m:
+        return (9999, 0)
+    return (int(m.group(1)), int(m.group(2) or 1))
+
+
+def _sm_archive_shards(year: int) -> list:
+    """某年份的全部分片，按序号升序。没有就返回该年第一片的路径。"""
+    base = Path(HOME)
+    items = []
+    try:
+        for p in base.glob(f"self_model_archive_{int(year)}*.jsonl"):
+            m = _SM_ARCHIVE_RE.match(p.name)
+            if m and int(m.group(1)) == int(year):
+                items.append((int(m.group(2) or 1), p))
+    except OSError:
+        items = []
+    items.sort()
+    if not items:
+        return [base / f"self_model_archive_{int(year)}.jsonl"]
+    return [p for _, p in items]
+
+
+def _sm_archive_count(path: Path) -> int:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return sum(1 for ln in f if ln.strip())
+    except OSError:
+        return 0
+
+
+def _sm_archive_seen(path: Path) -> set:
+    """分片里已归档的 {(bucket, 去重键)}。按 (mtime, size) 缓存，热路径不重复读盘。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return set()
+    sig = (st.st_mtime_ns, st.st_size)
+    key = str(path)
+    cached = _SM_ARCHIVE_SEEN.get(key)
+    if cached and cached[0] == sig:
+        return cached[1]
+    seen = set()
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                if not ln.strip():
+                    continue
+                try:
+                    d = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(d, dict):
+                    seen.add((str(d.get("bucket") or ""),
+                              _sm_key(d.get("text") or "")))
+    except OSError:
+        pass
+    _SM_ARCHIVE_SEEN[key] = (sig, seen)
+    return seen
+
+
+def _sm_archive_push(bucket: str, text: str, reason: str,
+                     orig_ts: float = 0) -> bool:
+    """把一条被挤出可见桶的自认识写进归档（只追加，永不删除）。
+
+    返回 True = 真写进去了；False = 空条目 / 已在归档里 / 只读模式 / 写失败。
+    重复推入直接跳过：同一 (桶, 正文) 早已归档，再写一份只会让归档堆垃圾
+    （加载时截断会被反复触发，这条去重是防重复归档的关键）。
+    """
+    if READONLY:
+        return False
+    txt = str(text or "").strip()
+    if not txt:
+        return False
+    ts = now_ts()
+    year = datetime.fromtimestamp(ts).year
+    shards = _sm_archive_shards(year)
+    key = (str(bucket), _sm_key(txt))
+    for p in shards:
+        if key in _sm_archive_seen(p):
+            return False
+    last = shards[-1]
+    try:
+        if _sm_archive_count(last) >= _SELF_MODEL_ARCHIVE_CAP:
+            n = _sm_archive_shard_sort(last)[1] + 1
+            last = Path(HOME) / f"self_model_archive_{year}-{n}.jsonl"
+        row = {"bucket": str(bucket), "text": txt,
+               "evicted_ts": ts, "reason": str(reason or "over_cap")}
+        if orig_ts:
+            row["orig_ts"] = int(orig_ts)
+        with _locked(last):
+            with open(last, "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        _SM_ARCHIVE_SEEN.pop(str(last), None)   # 缓存失效，下次重读
+        return True
+    except (OSError, ValueError, TypeError) as exc:
+        log_event("persona", f"self_model 归档写入失败：{exc}", level="warn")
+        return False
+
+
+def _sm_trim_to_cap(bucket: str, items: list, oldest_at_end: bool,
+                    reason: str) -> list:
+    """把超出 _SELF_MODEL_MAX 的最老条目搬进归档，返回剩下的可见条目。
+
+    oldest_at_end=False：老→新（字符串桶，最老的在头部）
+    oldest_at_end=True ：新→老（autobiography 按 ts 倒序，最老的在尾部）
+    空条目/无正文条目直接丢弃，但 reason 里写明（垃圾不该占归档）。
+    """
+    items = list(items or [])
+    over = len(items) - _SELF_MODEL_MAX
+    if over <= 0:
+        return items
+    if oldest_at_end:
+        moved, kept = items[-over:], items[:-over]
+    else:
+        moved, kept = items[:over], items[over:]
+    for it in moved:
+        if isinstance(it, dict):
+            txt = str(it.get("text") or "").strip()
+            ots = _num(it.get("ts"), 0)
+        else:
+            txt = str(it).strip()
+            ots = 0
+        if not txt:
+            log_event("persona",
+                      f"self_model.{bucket} 丢弃空条目（reason=empty_text）",
+                      level="warn")
+            continue
+        _sm_archive_push(bucket, txt, reason, ots)
+    return kept
+
+
+def self_model_archive(kind: str = None, limit: int = 0) -> list:
+    """读自认识溢出归档（LS3-254）。新→旧。
+
+    kind 可为 bucket 名（limitations/uncertainties/strengths/autobiography）
+    或单数写法（limitation/uncertainty/strength），None/空 = 全部。
+    limit>0 只回最新 N 条。每条含 bucket / text / evicted_ts / reason / _file。
+    """
+    want = str(kind or "").strip().lower()
+    if want:
+        want = _SELF_MODEL_BUCKET_MAP.get(want, want)
+    rows = []
+    try:
+        files = sorted(Path(HOME).glob("self_model_archive_*.jsonl"),
+                       key=_sm_archive_shard_sort)
+    except OSError:
+        return []
+    for p in files:
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    if not ln.strip():
+                        continue
+                    try:
+                        d = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict):
+                        continue
+                    if want and str(d.get("bucket") or "") != want:
+                        continue
+                    d["_file"] = p.name
+                    rows.append(d)
+        except OSError:
+            continue
+    rows.sort(key=lambda d: _num(d.get("evicted_ts"), 0), reverse=True)
+    return rows[:limit] if limit and limit > 0 else rows
+
+
 def _ensure_self_model(p: dict) -> bool:
     """保证 persona.self_model 四键结构完好：字符串桶为 [str]，autobiography 为 [{ts,text}]。
     返回 True = 做了修复（调用方据此决定是否落盘）。防御式：坏类型条目直接丢弃。"""
@@ -497,7 +679,9 @@ def _ensure_self_model(p: dict) -> bool:
             if clean != cur:
                 fixed = True
             if len(clean) > _SELF_MODEL_MAX:
-                clean = clean[-_SELF_MODEL_MAX:]
+                # LS3-254：加载时截断不再硬删——最老的溢出进归档，可随时取回
+                clean = _sm_trim_to_cap(b, clean, oldest_at_end=False,
+                                        reason="load_truncate")
                 fixed = True
             sm[b] = clean
     ab = sm.get("autobiography")
@@ -514,7 +698,10 @@ def _ensure_self_model(p: dict) -> bool:
             else:
                 fixed = True
         if len(clean) > _SELF_MODEL_MAX:
-            clean = sorted(clean, key=lambda e: e["ts"], reverse=True)[:_SELF_MODEL_MAX]
+            # LS3-254：按时间倒序取最新 MAX 条可见，更早的进归档（不再硬删）
+            clean = sorted(clean, key=lambda e: e["ts"], reverse=True)
+            clean = _sm_trim_to_cap("autobiography", clean, oldest_at_end=True,
+                                    reason="load_truncate")
             fixed = True
         if clean != ab:
             fixed = True
@@ -3527,7 +3714,10 @@ def self_model_add(kind: str, text: str) -> dict:
             return {"ok": False, "error": "已有同一条，不重复记"}
         b.append(text)
         if len(b) > _SELF_MODEL_MAX:
-            b.pop(0)
+            # LS3-254：挤出的是最老那条 → 进归档（带原桶名/挤出时间/原因），不删除
+            b = _sm_trim_to_cap(bucket, b, oldest_at_end=False,
+                                reason="add_overflow")
+            sm[bucket] = b
         p.setdefault("history", []).append({
             "ts": now_ts(), "field": f"self_model.{bucket}",
             "text": text, "why": "自我登记", "source": "ai"})
@@ -3584,7 +3774,9 @@ def self_model_autosink() -> dict:
                 seen.add(_lk)
                 sm["limitations"].append(t)
                 added["limitations"].append(t)
-            del sm["limitations"][:-_SELF_MODEL_MAX]
+            sm["limitations"] = _sm_trim_to_cap(
+                "limitations", sm["limitations"], oldest_at_end=False,
+                reason="autosink_overflow")
         except Exception as e:
             log_event("persona", f"self_model_autosink 纠错教训路失败：{e}", level="warn")
 
@@ -3634,7 +3826,9 @@ def self_model_autosink() -> dict:
             sm["autobiography"].append(e)
             added["autobiography"].append(e["text"])
         sm["autobiography"].sort(key=lambda e: _num(e.get("ts"), 0), reverse=True)
-        del sm["autobiography"][_SELF_MODEL_MAX:]
+        sm["autobiography"] = _sm_trim_to_cap(
+            "autobiography", sm["autobiography"], oldest_at_end=True,
+            reason="autosink_overflow")
 
         # —— 路 3：被取代的旧结论 → uncertainties（IDEA-10 实装版）——
         # 原实现要求 insight 带 confidence 0.4~0.6 字段，但实测 23 条 insight 里
@@ -3662,7 +3856,9 @@ def self_model_autosink() -> dict:
                 sm["uncertainties"].append(txt)   # 纯字符串：_ensure_self_model 只保留 str
                 added["uncertainties"].append(txt)
             if len(sm["uncertainties"]) > _SELF_MODEL_MAX:
-                del sm["uncertainties"][:-_SELF_MODEL_MAX]
+                sm["uncertainties"] = _sm_trim_to_cap(
+                    "uncertainties", sm["uncertainties"], oldest_at_end=False,
+                    reason="autosink_overflow")
         except Exception as e:
             log_event("persona", f"self_model_autosink 被取代结论路失败：{e}", level="warn")
 
@@ -3701,7 +3897,9 @@ def self_model_autosink() -> dict:
                 sm["strengths"].append(txt)       # 纯字符串：_ensure_self_model 只保留 str
                 added["strengths"].append(txt)
             if len(sm["strengths"]) > _SELF_MODEL_MAX:
-                del sm["strengths"][:-_SELF_MODEL_MAX]
+                sm["strengths"] = _sm_trim_to_cap(
+                    "strengths", sm["strengths"], oldest_at_end=False,
+                    reason="autosink_overflow")
         except Exception as e:
             log_event("persona", f"self_model_autosink 反复使用路失败：{e}", level="warn")
 
@@ -3725,7 +3923,9 @@ def self_model_autosink() -> dict:
                 sm["limitations"].append(t0)
                 added["limitations"].append(t0)
             if len(sm["limitations"]) > _SELF_MODEL_MAX:
-                del sm["limitations"][:-_SELF_MODEL_MAX]
+                sm["limitations"] = _sm_trim_to_cap(
+                    "limitations", sm["limitations"], oldest_at_end=False,
+                    reason="autosink_overflow")
         except Exception as e:
             log_event("persona", f"self_model_autosink mistake 路失败：{e}", level="warn")
 

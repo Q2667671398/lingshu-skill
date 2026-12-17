@@ -1067,33 +1067,152 @@ def _validate_config_keys(cfg: dict) -> None:
         pass
 
 
+# 审计链「只追加不删除」（v7 LS3-255）：超限**归档**而不是裁剪。
+AUDIT_FILE_NAME = "audit.jsonl"
+AUDIT_ARCHIVE_PREFIX = "audit_archive_"
+AUDIT_TRIM_THRESHOLD = 5000   # 主文件超过这个行数就触发归档
+AUDIT_KEEP = 4000             # 主文件瘦身后保留最新条数
+
+
+def audit_archive_year(line: str) -> str:
+    """按行内 ts 判断归档年份；解析不出来就归到 unknown（绝不丢行）。"""
+    try:
+        ts = json.loads(line).get("ts")
+        if isinstance(ts, (int, float)) and ts > 0:
+            return datetime.fromtimestamp(ts).strftime("%Y")
+    except Exception:
+        pass
+    return "unknown"
+
+
+def audit_archive_path(year: str) -> Path:
+    return HOME / f"{AUDIT_ARCHIVE_PREFIX}{year}.jsonl"
+
+
+def audit_archives() -> list:
+    """列出已有归档文件（年份升序，unknown 排最后）。"""
+    try:
+        ps = [p for p in HOME.glob(AUDIT_ARCHIVE_PREFIX + "*.jsonl") if p.is_file()]
+    except OSError:
+        return []
+
+    def _key(p: Path):
+        y = p.name[len(AUDIT_ARCHIVE_PREFIX):-len(".jsonl")]
+        return (1, y) if not y.isdigit() else (0, y)
+    return sorted(ps, key=_key)
+
+
+def _write_lines(path: Path, lines: list) -> None:
+    """整行原样写盘（不重新序列化）。审计搬运必须保留原始文本，坏行也不例外。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _tmp_path(path)
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        for ln in lines:
+            fh.write(ln + "\n")
+    _replace_retry(tmp, path)
+
+
+def _archive_audit_lines(lines: list) -> int:
+    """把一批原始行按年份**追加**进 audit_archive_<年>.jsonl，返回归档成功的行数。
+
+    追加而不是重写：归档文件只增不减，重复调用也不会互相覆盖。
+    某一年写失败只影响那一年，失败的年份不算数（调用方据此决定要不要动主文件）。
+    """
+    groups: dict = {}
+    for ln in lines:
+        groups.setdefault(audit_archive_year(ln), []).append(ln)
+    moved = 0
+    for year, rows in groups.items():
+        ap = audit_archive_path(year)
+        try:
+            ap.parent.mkdir(parents=True, exist_ok=True)
+            with _locked(ap):
+                with open(ap, "a", encoding="utf-8", newline="\n") as fh:
+                    for ln in rows:
+                        fh.write(ln + "\n")
+            moved += len(rows)
+        except Exception as e:
+            log_event("audit", f"审计归档写入失败({year}): {e}", level="warn")
+    return moved
+
+
+def _trim_audit(f: Path) -> int:
+    """超限时把最老的一批按年归档，主文件只留最新 AUDIT_KEEP 条；返回归档条数。
+
+    **只有全部溢出条目都成功落进归档后**才瘦身主文件——归档没写全就原样留着。
+    宁可文件大，也不许丢一条（v7 文档 §7.3「审计链只追加不删除」）。
+    """
+    try:
+        if not f.exists():
+            return 0
+        try:
+            with open(f, "r", encoding="utf-8-sig") as fh:
+                n = sum(1 for _ in fh)
+        except OSError:
+            return 0
+        if n <= AUDIT_TRIM_THRESHOLD:
+            return 0
+        with _locked(f):
+            text = f.read_text(encoding="utf-8-sig")
+            lines = [x for x in text.splitlines() if x.strip()]
+            if len(lines) <= AUDIT_TRIM_THRESHOLD:
+                return 0
+            overflow = lines[:-AUDIT_KEEP]
+            keep = lines[-AUDIT_KEEP:]
+            moved = _archive_audit_lines(overflow)
+            if moved != len(overflow):
+                log_event("audit", f"审计归档未全部成功({moved}/{len(overflow)})，"
+                                   f"主文件保持不动，避免丢条目", level="warn")
+                return 0
+            _write_lines(f, keep)
+            log_event("audit", f"审计主文件 {len(lines)} 条 → 归档 {moved} 条、保留 {len(keep)} 条")
+            return moved
+    except Exception as e:
+        log_event("audit", f"审计归档失败: {e}", level="warn")
+        return 0
+
+
+def audit_read(limit: int | None = None, include_archives: bool = True) -> list:
+    """读审计日志：归档（旧）+ 主文件（新）合并，返回按时间从旧到新的记录。
+
+    limit 给定时只返回最新的 limit 条。坏行跳过并 warn（与 read_jsonl 同风格）。
+    这样即使主文件按年归档过，`auditlog` 之类的读取面也能看到完整历史。
+    """
+    paths = list(audit_archives()) if include_archives else []
+    paths.append(HOME / AUDIT_FILE_NAME)
+    rows = []
+    for p in paths:
+        try:
+            if not p.exists():
+                continue
+            for ln in p.read_text(encoding="utf-8-sig").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rows.append(json.loads(ln))
+                except Exception as _e:
+                    log_event("audit", f"审计日志跳过坏行（{p.name}）: {_e}", level="warn")
+        except OSError as e:
+            log_event("audit", f"读取审计日志失败（{p.name}）: {e}", level="warn")
+    if limit is not None:
+        rows = rows[-max(int(limit), 1):]
+    return rows
+
+
 def audit_log(actor: str, action: str, target: str, detail: str = "") -> None:
     """审计日志（v4 #32）：敏感写/删/导出操作追加一行到 HOME/audit.jsonl。
 
     只读模式静默跳过；写失败只 warn 不抛——审计绝不当崩溃源。
-    超过 5000 条时裁剪保留最新 4000 条（与 metrics/log 同样的防膨胀思路）。
+    v7 LS3-255：超 5000 条不再裁剪丢最老的 1000 条，而是**按年归档**到
+    audit_archive_<年份>.jsonl，主文件瘦身到最新 4000 条——一条都不丢。
+    归档失败则主文件保持原样（宁可大，不许丢）。
     detail 只记简短摘要，不落记忆全文。
     """
     if READONLY:
         return
     try:
-        f = HOME / "audit.jsonl"
-        try:
-            if f.exists() and sum(1 for _ in open(f, "r", encoding="utf-8-sig")) > 5000:
-                with _locked(f):
-                    lines = [x for x in f.read_text(encoding="utf-8-sig").splitlines() if x.strip()]
-                    if len(lines) > 5000:
-                        keep = []
-                        for x in lines[-4000:]:
-                            try:
-                                keep.append(json.loads(x))
-                            except Exception as _e:
-                                log_event("core", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                                pass
-                        if keep:
-                            write_jsonl(f, keep)
-        except Exception:
-            pass  # 裁剪失败不影响本次记录
+        f = HOME / AUDIT_FILE_NAME
+        _trim_audit(f)  # 归档失败不影响本次记录（内部已吞异常并 warn）
         _append_jsonl(f, {"ts": now_ts(), "actor": actor, "action": action,
                           "target": str(target)[:200], "detail": str(detail)[:300]})
     except Exception as e:

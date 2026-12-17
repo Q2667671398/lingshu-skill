@@ -1741,7 +1741,21 @@ def _water_level(used_pct: float | None = None) -> dict:
                          ("dust", "dust.jsonl"), ("archive", "archive.jsonl")):
         fp = HOME / fname
         try:
-            counts[layer] = sum(1 for ln in fp.open(encoding="utf-8-sig", errors="replace") if ln.strip())
+            # v6.41.24：**跳过元数据行**。
+            # archive.jsonl 首行是 {"_schema": "archive_header"}（LS2-012 加的），
+            # `load_archive()` 会跳过它，但这里原是纯行数统计（为了不把全库载进内存），
+            # 于是 archive 口径比 load_archive() **恒多 1**：
+            # 面板/status 显示 738，而 stats 与 load_archive() 都是 737。
+            # 现在只对首行做一次 schema 判断，仍保持"流式不载库"的性能特性。
+            _n = 0
+            with fp.open(encoding="utf-8-sig", errors="replace") as _fh:
+                for _idx, _ln in enumerate(_fh):
+                    if not _ln.strip():
+                        continue
+                    if _idx == 0 and '"archive_header"' in _ln:
+                        continue
+                    _n += 1
+            counts[layer] = _n
         except OSError:
             counts[layer] = 0
     # 距上次做梦 / 上次交接
