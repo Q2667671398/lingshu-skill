@@ -2618,6 +2618,100 @@ def reconcile_learned_buckets(likes: list, dislikes: list) -> dict:
     return p
 
 
+
+def settle_homeostasis(min_interval_hours: float = 1.0) -> dict:
+    """**唤醒时结算稳态回归**——离线多久都照常掉。
+
+    ## 为什么需要（用户原话）
+    「12.4 天才掉 1 个整数点这种的，离线也要能掉懂我意思吗，
+      唤醒后会计算隔了多少天然后自动掉」
+
+    现状问题：`_trait_relax` 只在**写路径**（update_persona / set_persona_field /
+    edit_persona）被调用。纯读不写时（比如只是 startup 看一眼、或者只聊了几句
+    没触发人格写入），特质**永远不会结算**——离线一个月回来，数值原封不动。
+
+    `_trait_relax` 本身是按 `now - baseline.ts` 算 elapsed 的，**数学上已经支持
+    任意长的离线间隔**；缺的只是"什么时候调用它"。
+
+    ## 做法
+    读 → 按 elapsed 结算 traits/drives → 有变化才写盘 → 加锁。
+    用 config `homeostasis_settle_at` 做时间闸（默认 1 小时一次），
+    避免每次调用都写盘（`build_injection` 一次会调 24 次 load_persona）。
+
+    返回 {settled, changed, hours_since, traits, drives}。
+    """
+    try:
+        if not _homeostasis_config().get("enabled"):
+            return {"settled": False, "reason": "homeostasis_enabled=false"}
+    except Exception:
+        pass
+    now = now_ts()
+    # 时间闸：距上次结算不足 min_interval_hours 就跳过（省写盘）
+    try:
+        _cfg = load_config() or {}
+        _last = float(_cfg.get("homeostasis_settle_at") or 0)
+    except Exception:
+        _last = 0.0
+    if min_interval_hours > 0 and _last and (now - _last) < min_interval_hours * 3600:
+        return {"settled": False, "reason": "间隔未到",
+                "hours_since": round((now - _last) / 3600.0, 2)}
+
+    changed_t, changed_d = {}, {}
+    try:
+        with _locked(HOME / "persona.json"):
+            p = load_persona()
+            before_t = {k: trait_value(v) for k, v in (p.get("traits") or {}).items()}
+            before_d = dict((p.get("drives") or {}))
+            # ⚠ 顺序很重要：**先算 drives，再调 _trait_relax**。
+            # `_trait_relax` 结算完会把 `traits_baseline[*].ts` 更新到 now，
+            # 之后再算 elapsed 就是 0 小时 → drives 一格都不掉（实测踩到：
+            # 特质 95→91 结算了，drives 却纹丝不动）。
+            try:
+                _bl = p.get("traits_baseline") or {}
+                _pair = (("curiosity", "好奇"), ("reason", "理智"))
+                _dr = p.get("drives")
+                if isinstance(_dr, dict):
+                    _hrs = max(0.0, (now - float(
+                        (_bl.get("好奇") or {}).get("ts") or now)) / 3600.0)
+                    for _dk, _tk in _pair:
+                        _cur = _dr.get(_dk)
+                        _tv = _bl.get(_tk)
+                        if _cur is None or not isinstance(_tv, dict):
+                            continue
+                        _bv = trait_value(_tv)
+                        _nv, _rs = _homeostatic_step(float(_cur), _bv, _hrs)
+                        _nv = int(round(max(0.0, min(100.0, _nv))))
+                        if _nv != int(round(float(_cur))):
+                            _dr[_dk] = _nv
+                            changed_d[_dk] = _nv
+            except Exception:
+                pass
+            moved = _trait_relax(p, now)
+            if moved:
+                changed_t = {k: v[1] for k, v in moved.items() if v[0] != v[1]}
+            if changed_t or changed_d:
+                save_persona(p)
+    except Exception as _e:                       # 结算失败不能连累 startup
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        return {"settled": False, "reason": "异常：%s" % _e}
+
+    # 记结算时间（无论有没有变化，都算"看过了"，避免频繁重算）
+    try:
+        _c = load_config() or {}
+        _c["homeostasis_settle_at"] = now
+        atomic_json(HOME / "config.json", _c)
+        try:
+            _icc = globals().get("invalidate_config_cache")
+            if callable(_icc):
+                _icc()
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return {"settled": True, "changed": bool(changed_t or changed_d),
+            "hours_since": round((now - _last) / 3600.0, 2) if _last else None,
+            "traits": changed_t, "drives": changed_d}
+
 def mind_state() -> dict:
     """好奇心/理智没有出厂值。返回 None 表示还没从互动里长出来。"""
     p = load_persona()

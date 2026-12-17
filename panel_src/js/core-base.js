@@ -2125,13 +2125,50 @@ $("btn-log-clear") && $("btn-log-clear").addEventListener("click", async () => {
 });
 // v6.33.12：从 core.js 移回——base 顶层 `$("btn-log-refresh")`
 // 直接传函数引用 `loadLogs`，跨块时那一刻 views 还没加载 → ReferenceError。
+// v6.41.25（LS3-258）：日志页顶部计数摘要 + 一键切级别。
+// 调研依据：错误分组 + 计数 + 实时日志是 agent 控制台的通行做法；
+// 现在要判断"有没有事"得自己扫 300 行，有了计数一眼就知道该不该看。
+function renderLogSummary(rows){
+  const bar = $("log-summary");
+  if (!bar) return;
+  const c = {error: 0, warn: 0, info: 0};
+  (rows || []).forEach(x => {
+    const lv = String(x.level || "info").toLowerCase();
+    if (lv === "error") c.error++;
+    else if (lv === "warn" || lv === "warning") c.warn++;
+    else c.info++;
+  });
+  const total = c.error + c.warn + c.info;
+  if (!total) { bar.innerHTML = ""; return; }
+  const chip = (label, n, color, lv) =>
+    `<span class="log-chip" data-lv="${lv}" title="只看 ${label}" style="cursor:pointer;`
+    + `display:inline-block;padding:2px 8px;margin-right:6px;border-radius:10px;font-size:11px;`
+    + `background:${color}22;color:${color};border:1px solid ${color}55">${label} ${n}</span>`;
+  bar.innerHTML = `<span class="sub" style="font-size:11px">共 ${total} 条：</span>`
+    + (c.error ? chip("错误", c.error, "var(--red)", "error") : "")
+    + (c.warn ? chip("警告", c.warn, "var(--amber)", "warn") : "")
+    + (c.info ? chip("信息", c.info, "var(--muted)", "info") : "")
+    + `<span class="sub" style="font-size:11px;opacity:.6">（点一下只看该级别）</span>`;
+  bar.querySelectorAll(".log-chip").forEach(el => {
+    el.onclick = () => {
+      const sel = $("log-level");
+      if (sel) { sel.value = el.dataset.lv; }
+      loadLogs();
+    };
+  });
+}
+
 async function loadLogs(){
   const box = $("log-list"); if (!box) return;
+  // v6.41.25（LS3-258 调研结论）：**加载失败与"真的没有"必须分开显示**。
+  // 原来 catch 把报错塞进 .empty 灰字，和"没有日志"长得一样 → 用户看不出是失败。
   box.innerHTML = `<div class="sub">加载中…</div>`;
   try {
     const lvl = $("log-level").value;
     const { data: r, headers } = await api("/api/logs?limit=300&level=" + encodeURIComponent(lvl), { _withHeaders: true });
     const rows = r.logs || [];
+    // 计数摘要（日志页顶部）：错误/警告/信息各几条 + 可点击切级别
+    try { renderLogSummary(rows); } catch (_) {}
     if (!rows.length) { box.innerHTML = `<div class="empty">没有匹配的日志，一切正常。</div>`; renderLogTruncHint(null); return; }
 
     const shouldAgg = $("log-aggregate") && $("log-aggregate").checked;

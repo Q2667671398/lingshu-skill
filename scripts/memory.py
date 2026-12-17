@@ -3095,6 +3095,17 @@ def forget(memory_id: str) -> bool:
                 m["forgotten_at"] = now_ts()
                 m["detail"] = round(max(0.15, _num(m.get("detail"), 1.0) * 0.5), 2)
                 save_all(records)
+                # v6.41.25（LS3-257）：**顺手剪掉关联边**。
+                # 原来 forget 只把记忆降层，assoc.jsonl 里指向它的边原样留着：
+                #   · `memory diagnose` 的 dead_links 只看 links/conflicts/superseded_by，
+                #     查不出 assoc 的悬空边
+                #   · `fix-links` 也不清 assoc
+                #   → 边既不会自己消失，也没有工具能清，只能一直烂在那儿。
+                # 淡忘层的记忆不会再被正常召回，留着边只会让图谱越算越脏。
+                try:
+                    _cut_assoc_links(memory_id)
+                except Exception as _e:        # 剪边失败不该让 forget 失败
+                    log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 audit_log("user", "forget", memory_id, "记忆移入淡忘区")
                 return True
     return False

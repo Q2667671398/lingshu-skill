@@ -91,6 +91,26 @@ const INJECT_SOURCE = 'lingshu-cron'
 const LINGSHU_SOURCES = new Set(['lingshu', 'lingshu-cron', 'lingshu-startup', 'lingshu-im'])
 
 /** 合并用户配置与默认值 */
+// v6.41.25（LS3-256 修「设置项半空转」）：**让面板的设置真正生效**。
+// 问题：面板「自动备份间隔」「检查更新间隔」写的是 ~/.brain-memory/config.json
+// 的 snake_case 键（backup_interval_hours / auto_update_interval_hours），
+// 而本插件读的是**插件自己的配置**（cfg.backupIntervalHours，默认 6）。
+// 两套存储 → 用户在面板改了什么都不生效（实测确认）。
+// 现在：面板值优先，插件配置作兜底。读不到就按原行为（fail-open，绝不阻塞）。
+function readBrainConfigJson(brainPy) {
+  try {
+    // brain.py 在 <包根>/scripts/brain.py → 数据目录在 ~/.brain-memory
+    // 但 --home / BRAIN_MEMORY_HOME 可能改过，所以优先用环境变量
+    const envHome = process.env.BRAIN_MEMORY_HOME
+    const homeDir = envHome || join(process.env.USERPROFILE || process.env.HOME || '', '.brain-memory')
+    const cfgPath = join(homeDir, 'config.json')
+    if (!existsSync(cfgPath)) return {}
+    return JSON.parse(readFileSync(cfgPath, 'utf-8'))
+  } catch {
+    return {}
+  }
+}
+
 function mergeConfig(user) {
   const merged = { ...DEFAULTS }
   if (user && typeof user === 'object') {
@@ -973,12 +993,22 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
         // 备份：按小时（config.backup_interval_hours，默认 6），不再是"每天一次"
         // ⚠ 必须带 --yes：非交互环境下 `backup` 会打印"已取消"并 exit 0，
         // 什么都不建却算成功 —— 按小时备份会永远空转（实测踩过）。
-        { id: 'backup', hours: cfg.backupIntervalHours ?? 6, argv: ['backup', '--yes'] },
+        // v6.41.25：面板设置的数据优先（读 config.json）。读不到就用插件配置兜底。
+        { id: 'backup', hours: (() => {
+            const _bc = readBrainConfigJson(cfg.brainPy)
+            const _v = Number(_bc.backup_interval_hours)
+            return (Number.isFinite(_v) && _v > 0) ? _v : (cfg.backupIntervalHours ?? 6)
+          })(), argv: ['backup', '--yes'] },
         // APP 上下文的自动压缩（v5.34）：水位过阈值时把可折叠的整轮压成摘要并记账。
         // 只写账本；真正替换 decision.messages 由 startup 插件的 contextFold 开关控制。
         { id: 'autofold', hours: 1, argv: ['context', 'autofold', '--min-pct', '60'] },
         // 自动更新：默认关（config.auto_update=false 时 auto-update 自己会跳过）
-        { id: 'autoupdate', hours: cfg.autoUpdateIntervalHours ?? 24, argv: ['auto-update'] },
+        // v6.41.25：面板值优先（config.json），插件配置兜底
+        { id: 'autoupdate', hours: (() => {
+            const _ac = readBrainConfigJson(cfg.brainPy)
+            const _v = Number(_ac.auto_update_interval_hours)
+            return (Number.isFinite(_v) && _v > 0) ? _v : (cfg.autoUpdateIntervalHours ?? 24)
+          })(), argv: ['auto-update'] },
         { id: 'conflicts', days: 1, argv: ['detect-conflicts'] },
         { id: 'selfreview', days: cfg.selfReviewDays, argv: ['skill', 'self-review'] },
         // 第④步：每日静默 persona drift —— 扫描近 1 天记忆的情感倾向，

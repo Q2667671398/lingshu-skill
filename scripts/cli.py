@@ -578,6 +578,22 @@ def cmd_startup(query: str = "", budget: int | None = None,
     """会话开始钩子：输出注入包，用返回码表达状态。
     0 = 正常注入；10 = 只读降级注入（记忆可能不新鲜）；2 = 记忆库未初始化。
     """
+    # v6.41.25（LS3-252 补齐）：**唤醒时结算稳态回归**。
+    # 用户原话：「离线也要能掉，唤醒后会计算隔了多少天然后自动掉」。
+    # 之前 `_trait_relax` 只在写路径被调用 → 纯读不写时特质永不结算，
+    # 离线一个月回来数值原封不动。这里在 startup 入口补一次（有 1 小时时间闸，
+    # 不会每次调用都写盘）。
+    if not READONLY:
+        try:
+            _st = settle_homeostasis()
+            if _st.get("changed"):
+                log_event("persona",
+                          "唤醒结算：特质/内驱按离线时长回归 %s" % (
+                              list(_st.get("traits") or {}) + list(_st.get("drives") or {})),
+                          level="info")
+        except Exception as _e:  # noqa: BLE001
+            log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
+
     # v6.32.11（LS3-196）：先试面板快路径（省掉整个 import brain）。
     # 只在"正常可写、非 minimal"时试——只读降级与 minimal 有额外语义，走原路径最稳。
     if not minimal and not READONLY:
