@@ -88,6 +88,11 @@ def set_trait(traits: dict, name: str, value, why: str = "", evidence=None) -> N
 # 每次写入路径都已先拍 persona_snapshots.jsonl 快照，回滚走既有的 persona rollback。
 TRAIT_RELAX_HALF_LIFE = 30 * DAY   # 偏差半衰期：30 天回到基线的一半
 TRAIT_BASELINE_ADOPT = 0.15        # 默认基线沉淀比例
+# v6.41.26（用户反馈「基线不是 60 左右吗」）：**特质设定点**。
+# 基线的锚不能是「当前值」——那样基线跟着值跑，是个棘轮，永远不回落；
+# 应该是这个特质「平静时该在的位置」。出厂 60 = 中性偏上。
+# 用户要的语义：越高于 60 掉得越快，越低于 60 掉得越慢，60 附近几乎不动。
+TRAIT_SET_POINT = 60.0
 
 
 def _relax_half_life(p: dict) -> float:
@@ -165,7 +170,16 @@ def _trait_relax(p: dict, now: float | None = None) -> dict:
             continue
         item = tb.get(name)
         if not isinstance(item, dict):
-            tb[name] = {"value": cur, "ts": now}
+            # v6.41.26（用户反馈）：**基线不能等于当前值**。
+            # 原来写 `tb[name] = {"value": cur}` —— 当前值 92 就把基线设成 92，
+            # 于是"回归"永远原地踏步（基线跟着值跑，是个棘轮）。
+            # 用户原话：「基线不是 60 左右吗？数那么高掉的怎么有点慢啊」
+            # 正解：基线 = 该特质的**设定点**（出厂默认 TRAIT_SET_POINT=60），
+            # 与当前值无关。这样才谈得上"越高于基线掉得越快"。
+            tb[name] = {"value": TRAIT_SET_POINT, "ts": now}
+            item = tb[name]
+            # 基线刚建立：本次不结算（没有"上次结算时间"可比），
+            # 下一轮起按 ts 算 elapsed 正常回落。
             continue
         base = _trait_int(item.get("value"))
         if base is None:
