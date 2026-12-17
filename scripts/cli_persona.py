@@ -86,6 +86,23 @@ def _cmd_persona(args) -> int:
                 print(f"没记成：{r.get('error')}", file=sys.stderr)
                 return 1
             return 0
+        if getattr(args, "archive", False):
+            # LS3-254：溢出归档读取入口（只读，不写 persona.json）
+            rows = _persona.self_model_archive(
+                getattr(args, "kind", None), getattr(args, "archive_max", 0) or 0)
+            if not rows:
+                print("归档里还没有条目（自认识溢出时才会自动搬进去）。")
+                return 0
+            print(f"溢出归档共 {len(rows)} 条（新→旧）：")
+            for d in rows:
+                ts = int(d.get("evicted_ts") or 0)
+                ots = int(d.get("orig_ts") or 0)
+                when = fmt_time(ts) if ts else "未知时间"
+                extra = f"，原时间 {fmt_time(ots)}" if ots else ""
+                print(f"  - [{d.get('bucket', '?')}] {d.get('text', '')}")
+                print(f"      挤出 {when}{extra}，原因 {d.get('reason', '')}"
+                      f"，文件 {d.get('_file', '')}")
+            return 0
         sm = _persona.self_model_get()
         for label, key in (("擅长", "strengths"), ("短板", "limitations"), ("还没弄清", "uncertainties")):
             items = sm.get(key) or []

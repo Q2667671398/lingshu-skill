@@ -1889,6 +1889,13 @@ def _main(argv=None) -> int:
                        help="self-model：登记一条自认识（strength/limitation/uncertainty）")
     p_per.add_argument("--index", type=int, default=None,
                        help="suggest adopt/discard：候选序号（--index 3，与 tail 二选一）")
+    # LS3-254：读自认识溢出归档（溢出只搬进归档，不删除）
+    p_per.add_argument("--archive", action="store_true",
+                       help="self-model：列出溢出归档（配合 --kind / --max 过滤）")
+    p_per.add_argument("--kind", default=None,
+                       help="self-model --archive：只看某个桶（limitation/uncertainty/strength/autobiography）")
+    p_per.add_argument("--max", dest="archive_max", type=int, default=0,
+                       help="self-model --archive：只回最新 N 条（0=全部）")
     p_per.add_argument("--json", action="store_true")
     p_per.add_argument("--name", default="", help="interview：用户给你起的名字")
     p_per.add_argument("--traits", default="", help="interview：性格，如 温柔:70,好奇:85")
@@ -2040,6 +2047,15 @@ def _main(argv=None) -> int:
                        help="search：按症状签名检索（报错码/异常名，如 ERR_CONNECTION_TIMED_OUT）")
     p_les.add_argument("--category", default="",
                        help="search：按故障类别筛选（network/import/encoding/file-io/…）")
+    # v6.41.24（LS3-255 / v7 M4）：按「结果」和「适用条件」筛选。
+    # v7 文档要求"每条经验关联事件与结果，可检索、可复用"，
+    # 原来只有 text/confidence/evidence/tags，缺"这条到底解决了没"和"什么环境适用"。
+    p_les.add_argument("--outcome", default="", choices=["", "solved", "partial", "failed", "unknown"],
+                       help="search/add：结果（solved 解决了 / partial 部分 / failed 没用 / unknown 未定）")
+    p_les.add_argument("--condition", default="",
+                       help="search：按适用条件筛选（如 windows / python3.10 / npm）")
+    p_les.add_argument("--conditions", default="",
+                       help="add：适用条件，逗号分隔（如 windows,python3.10）")
     p_les.add_argument("--confidence", type=float, default=0.5, help="add：初始置信度 0-1（默认 0.5）")
     p_les.add_argument("--evidence", default="", help="add：证据记忆 id，逗号分隔")
     p_les.add_argument("--json", action="store_true")
@@ -4425,18 +4441,16 @@ def _main(argv=None) -> int:
     if args.cmd == "auditlog":
         # v4 #32：查看审计日志（HOME/audit.jsonl），只读展示，不写任何文件
         # 注意与原有 `audit`（整体自查）命令区分
-        f = HOME / "audit.jsonl"
+        # v6.41.24（LS3-255）：改走 core.audit_read()——它**跨归档合并**读取。
+        # 原来只读主文件，而那些被裁到 audit_archive_<年份>.jsonl 的旧记录
+        # 就再也看不见了（虽然文件里还在，但 CLI 查不到等于没有）。
+        # audit_read 由 core 的 __all__ 动态导出，这里可直接用。
         rows = []
+        f = HOME / "audit.jsonl"
         if f.exists():
             try:
-                lines = [x for x in f.read_text(encoding="utf-8-sig").splitlines() if x.strip()]
-                for x in lines:
-                    try:
-                        rows.append(json.loads(x))
-                    except Exception as _e:
-                        log_event("cli", f"静默异常: {_e}", level="warn")  # LS3-OBS
-                        continue
-            except OSError as e:
+                rows = audit_read() or []
+            except Exception as e:  # noqa: BLE001
                 print(f"[错误] 读取审计日志失败：{e}", file=sys.stderr)
                 return 2
         rows = rows[-max(args.limit, 1):]
@@ -4775,11 +4789,15 @@ def _main(argv=None) -> int:
                 print('用法：lessons add "教训内容" [--confidence 0.5] [--evidence m_xxx,m_yyy]', file=sys.stderr)
                 return 2
             try:
+                # v6.41.24（LS3-255）：add 支持 outcome / conditions
                 lesson = add_lesson(
                     text,
                     evidence=[e.strip() for e in args.evidence.split(",") if e.strip()],
                     confidence=args.confidence,
                     status="active",  # 人工手写的教训默认直接生效；做梦提炼的才走 pending 闸
+                    outcome=(getattr(args, "outcome", "") or None),
+                    conditions=[c.strip() for c in
+                                str(getattr(args, "conditions", "") or "").split(",") if c.strip()],
                 )
             except (ValueError, PermissionError) as exc:
                 print(f"[失败] {exc}", file=sys.stderr)
@@ -4816,12 +4834,26 @@ def _main(argv=None) -> int:
             _symptom = str(getattr(args, "symptom", "") or "").strip().lower()
             _category = str(getattr(args, "category", "") or "").strip().lower()
             _kw = " ".join(args.text).strip().lower()
-            if not (_symptom or _category or _kw):
+            # v6.41.24（LS3-255 / v7 M4）：新增 outcome / condition 过滤
+            _outcome = str(getattr(args, "outcome", "") or "").strip().lower()
+            _cond = str(getattr(args, "condition", "") or "").strip().lower()
+            if not (_symptom or _category or _kw or _outcome or _cond):
                 print("用法：lessons search --symptom ERR_CONNECTION_TIMED_OUT"
-                      "  /  --category network  /  lessons search 关键词",
+                      "  /  --category network  /  --outcome solved|failed"
+                      "  /  --condition windows  /  lessons search 关键词",
                       file=sys.stderr)
                 return 2
-            rows = list_lessons(include_retired=False)
+            # outcome / condition 交给库层统一实现（LS3-255 加的 search_lessons），
+            # 避免在 CLI 里重复一遍归一化逻辑。命中后再叠加症状/类别/关键词过滤。
+            if _outcome or _cond:
+                try:
+                    rows = search_lessons(outcome=_outcome or None,
+                                          condition=_cond or None)
+                except Exception as _e:  # noqa: BLE001
+                    print("[错误] %s" % _e, file=sys.stderr)
+                    return 1
+            else:
+                rows = list_lessons(include_retired=False)
             hits = []
             for les in rows:
                 syms = [str(x).lower() for x in (les.get("symptoms") or [])]
