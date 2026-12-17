@@ -28,6 +28,12 @@ _MODULES = (core, memory, emotion, persona, dream, cli)
 # 不进 _MODULES：它们的命名空间不该参与双向合并）。
 _EXTRA_SYNC = []
 for _name in ("mem_lesson", "mem_score", "mem_topic", "mem_dialogue",
+              # v6.41.25（LS3-257）：mem_inject / mem_recall 也 `from core import *`，
+              # 却一直不在同步表里。当前侥幸没出错——两处使用点都在函数内用
+              # `_g("HOME")` 重取（AST 核过 4 处全在重取作用域内）；
+              # 但只要将来有人写一句模块级 `HOME / ...`，就会静默读写**旧目录**。
+              # 与其等它坏，不如现在登记一行。
+              "mem_inject", "mem_recall",
               # LS3-245：cli.py 末尾 star-import 的四个 cli_* 子模块同样
               # `from core import *` 拿了一份 HOME/READONLY 的快照，之前没进同步表——
               # 测试/宿主改 core.HOME 后（core._sync_state()）它们仍指向旧目录，

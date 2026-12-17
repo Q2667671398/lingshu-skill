@@ -92,6 +92,16 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool", "hint": "强度>0.7 之后 3 个事件内同组增益减半，防越说越气"},
     {"key": "emotion_label_gate_enabled", "group": "情绪与人格", "label": "心情标签防跳变",
      "kind": "bool", "hint": "标签需 ≥2 条情绪事件支撑才切换，避免单句话横跳"},
+    # v6.41.25（LS3-252）：稳态回归——用户明确要求"设置里要有开关，默认开"
+    {"key": "homeostasis_enabled", "group": "情绪与人格", "label": "数值稳态回归",
+     "kind": "bool", "default": True,
+     "hint": "好奇/理智/内驱会以「默认值为设定点」缓慢回归：离设定点越远回落越快，"
+             "越接近越慢，到设定点就几乎不动。离线多久都按实际间隔结算（唤醒时补算）。"
+             "关掉则数值只在互动时变，不会随时间自然回落"},
+    {"key": "homeostasis_k", "group": "情绪与人格", "label": "稳态回归速度",
+     "kind": "float", "min": 0.001, "max": 0.2, "step": 0.001, "default": 0.02,
+     "hint": "每小时回归系数，默认 0.02（半衰期约 35 小时）。调大=回落更快，"
+             "调小=更迟钝。0.001 时约 12 天才掉 1 个整数点（几乎看不出变化）"},
     {"key": "desire_maslow_enabled", "group": "情绪与人格", "label": "六欲马斯洛抑制",
      "kind": "bool",
      "hint": "借鉴 Psyche：低层欲望未满足会压制高层（安全欲低 → 求知欲/成就欲被压到 30 档），"
