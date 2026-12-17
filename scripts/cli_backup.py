@@ -225,7 +225,8 @@ def _latest_valid_backup(bad_path: Path, password: str | None = None) -> Path | 
 
 
 
-def _backup_drill(zip_path: Path, password: str | None) -> bool:
+def _backup_drill(zip_path: Path, password: str | None,
+                  expect_persona: bool | None = None) -> bool:
     """v3.02 #7：备份抽样恢复演练。
 
     从备份包抽关键文件解到临时目录验证：JSON 可 parse / jsonl 行数非 0。
@@ -233,8 +234,20 @@ def _backup_drill(zip_path: Path, password: str | None) -> bool:
     jsonl 层文件缺了不算失败——刚 init 的空库还没写过记忆，属正常形态，
     但只要在包里就必须内容非空。
     任何异常按演练失败处理但不抛——演练本身绝不能让备份命令崩溃。
+
+    LS3-260（v6.41.28）：`expect_persona` 让"空库"不再假警报。
+    `restore` 到空目录时会先给现状（空 home）自动打一份安全备份——那份包
+    本来就没有 persona.json（从没 init 过），演练却按"persona.json 必在"
+    判定失败 → 打印「备份抽样演练未通过」，把一次正常的安全备份说成坏包。
+    现在默认按**当前库是否真有 persona.json** 推断这个前提；真正有 persona
+    却丢了它（真故障）仍然判失败。
     """
-    must_have = ("persona.json",)
+    if expect_persona is None:
+        try:
+            expect_persona = (HOME / "persona.json").is_file()
+        except OSError:
+            expect_persona = True
+    must_have = ("persona.json",) if expect_persona else ()
     check = list(must_have) + ["hippocampus.jsonl", "config.json"]
     # LS2-082（v5.86）：演练抽检扩展到 archive.jsonl——归档层首行 JSON 有效性
     check.append("archive.jsonl")
@@ -464,6 +477,25 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                                 if _ln.strip())
                         except OSError:
                             _counts[_name] = -1
+                # LS3-260（v6.41.28）：归档分片也要进统计。
+                # 原来 counts 只数固定 7 个主文件，把按年份裁出去的
+                # self_model_archive_*.jsonl / audit_archive_*.jsonl 漏掉了——
+                # 这些分片**本身早已随全库遍历打进包里**（文件在、数据在），
+                # 只是清单没统计 → 面板/人工核对"总记录数"偏少，误以为备份不全。
+                # 两类分片都放在 HOME 根目录（persona.py / core.py 的 glob 口径一致）。
+                try:
+                    for _pat in ("self_model_archive_*.jsonl", "audit_archive_*.jsonl"):
+                        for _af in sorted(HOME.glob(_pat)):
+                            if not _af.is_file():
+                                continue
+                            try:
+                                _counts[_af.name] = sum(
+                                    1 for _ln in _af.open(encoding="utf-8", errors="replace")
+                                    if _ln.strip())
+                            except OSError:
+                                _counts[_af.name] = -1
+                except OSError:
+                    pass
                 _ver = ""
                 try:
                     for _ln in (HOME / "VERSION").read_text(encoding="utf-8").splitlines():

@@ -114,7 +114,14 @@ def save(text: str, session_id: str = "default", home=None, meta: dict | None = 
             except OSError:
                 pass
         return {"ok": False, "reason": "新摘要写入失败（已恢复当前版本）"}
-    return {"ok": True, "path": str(paths[0]), "chars": len(text)}
+    # v6.41.28（M3）：落盘成功 → 旁路回灌一条记忆（幂等，失败不影响返回）
+    _bf = {}
+    try:
+        _bf = _backfill_memory(text, session_id, meta)
+    except Exception:
+        _bf = {}
+    return {"ok": True, "path": str(paths[0]), "chars": len(text),
+            "memory_backfill": _bf}
 def load(session_id: str = "default", home=None) -> str:
     p = _paths(session_id, home)[0]
     try:
@@ -158,3 +165,68 @@ def maybe_summarize(turns: list, *, session_id: str = "default", turns_since_las
     return {"ok": bool(saved.get("ok")), "skipped": False, "reason": d["reason"],
             "source": res["source"], "chars": res["chars"], "path": saved.get("path"),
             "warnings": res.get("warnings") or [], "text": res["text"]}
+
+
+# ---------------------------------------------------------------- M3：摘要回灌记忆
+def _backfill_memory(text: str, session_id: str, meta: dict | None) -> dict:
+    """把会话摘要旁路写进记忆库（幂等：同会话只留一条，反复收尾则更新）。
+
+    v6.41.28（LS3-262 / M3）：用户说「记忆是记住用户和 AI 最后的回答和重点」。
+    调研发现「最后的回答」只落在 sessions/summaries/<id>.md，
+    既不进召回也不进注入 —— 等于收尾结论写完就烂在磁盘里。
+
+    这里做最小可靠的一步：落盘后写一条 kind=insight 的记忆，
+    带 tags=["会话摘要"] + origin 去重键，这样：
+      · `recall` 能按语义召回「上次会话的结论」
+      · `mem_inject` 的「刚刚发生」/最近记忆段能带出来
+      · 幂等：同一会话只保留一条（收尾多次 → 更新最新结论，不堆重复）
+
+    失败绝不影响摘要落盘本身（记忆是增值，不是本体的前置条件）。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return {"ok": False, "reason": "空摘要"}
+    # 摘要可能很长：记忆正文截断到 1200 字符（全文仍在 summaries/*.md）
+    _clip = 1200
+    body = body[:_clip] + ("…" if len(body) > _clip else "")
+    origin = "session_summary:%s" % (session_id or "default")
+    try:
+        import memory
+        rows = memory.load_all()
+        hit = next((m for m in rows
+                    if isinstance(m, dict) and m.get("origin") == origin), None)
+        if hit:
+            # 更新既有那条（幂等）
+            hit["text"] = body
+            hit["index"] = body
+            hit["gist"] = body[:40]
+            hit["updated"] = memory.now_ts()
+            hit["last_access"] = memory.now_ts()
+            _tag = hit.get("tags")
+            if not isinstance(_tag, list):
+                _tag = []
+            if "会话摘要" not in _tag:
+                _tag.append("会话摘要")
+            hit["tags"] = _tag
+            memory.save_all(rows)
+            return {"ok": True, "updated": True, "id": hit.get("id")}
+        # 新增（source_ids 指向会话）
+        rec, how = memory.remember(
+            body, "insight", 0.6,
+            ["会话摘要"], [],
+            "assistant",
+        )
+        # 补 origin / source_ids 两个字段后回写（remember 不认这两个参数）
+        try:
+            r2 = memory.load_all()
+            for m in r2:
+                if isinstance(m, dict) and m.get("id") == rec.get("id"):
+                    m["origin"] = origin
+                    m["source_ids"] = [session_id or "default"]
+                    break
+            memory.save_all(r2)
+        except Exception:
+            pass
+        return {"ok": True, "updated": False, "id": rec.get("id"), "how": how}
+    except Exception as e:      # 记忆写失败不能连累摘要
+        return {"ok": False, "reason": "回灌失败：%s" % e}

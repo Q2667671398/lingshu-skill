@@ -1380,7 +1380,7 @@ def _main(argv=None) -> int:
     argv = _override_home(argv)          # 支持 --home 全局换数据目录
     argv, ro_forced = _extract_ro(argv)  # 支持 --ro / --no-write
     _resolve_readonly(ro_forced)         # 自动探测 HOME 可写性，决定只读降级
-    if argv and argv[0] in ("knowledge", "note", "skill", "ext", "growth", "evolve", "learn"):
+    if argv and argv[0] in ("knowledge", "note", "notes", "skill", "ext", "growth", "evolve", "learn"):
         # growth 组的破坏性操作（skill install/edit 等）在通道上下文（带 --user --channel）
         # 需过 owner 门控：非 owner/admin 直接拒绝，不进 growth.run。
         # 鉴权统一走 _require_privileged（勿在此处再内联 is_owner/is_admin 判定）。

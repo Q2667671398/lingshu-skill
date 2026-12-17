@@ -42,6 +42,9 @@ const PACKAGE_ROOT = join(PLUGIN_DIR, '..', '..')
 const DEFAULTS = {
   brainPy: '',            // brain.py 绝对路径；留空自动探测（与 lingshu-startup 同一套逻辑）
   python: '',             // python.exe 绝对路径；留空自动探测（spawn 不解析 PATHEXT）
+  // LS3-260：面板端口兜底值。真正优先级见 panelPortResolved()：
+  // config.json 的 panel_port（面板设置页写这里）> 本插件配置 > 8765。
+  panelPort: 8765,
   timeoutMs: 120000,      // 后台任务子进程超时（做梦/备份可能慢，2 分钟兜底）
   dreamTurns: 8,          // 每 N 轮触发 dream --auto
   extractTurns: 4,        // 每 N 轮把攒下的对话文本静默 extract（即记即存）
@@ -49,6 +52,9 @@ const DEFAULTS = {
   selfReviewDays: 3,      // 每 N 天触发 skill self-review
   // P11：备份改按小时（原来 days:1 只在当天第一次回合跑，之后十几小时裸奔）
   backupIntervalHours: 6,
+  // LS3-260：变更量驱动备份的阈值（增量 ≥ 它就补一次）。面板写 config.json 的
+  // backup_min_new_records 优先，这里只是插件配置兜底；0 = 只看时间间隔。
+  backupMinNewRecords: 50,
   // P11：自动更新检查间隔（真正的开关在 ~/.brain-memory/config.json 的 auto_update）
   autoUpdateIntervalHours: 24,
   runUsage: true,         // 每轮 turn-stopping 静默跑 usage --reply
@@ -120,6 +126,101 @@ function mergeConfig(user) {
     }
   }
   return merged
+}
+
+/**
+ * 面板的**真实端口**（LS3-260）。
+ *
+ * 问题：看门狗/托管原来只用 `cfg.panelPort || 8765`（插件配置），而面板
+ * 真实端口来自 `~/.brain-memory/config.json` 的 `panel_port`（设置页就写这里，
+ * panel_server.py 也按它 bind）。两套来源 → 用户把端口从 8765 改成别的值后，
+ * 面板在新端口起来了，看门狗却永远探 8765：探不到 → 反复重拉子进程。
+ *
+ * 现在：config.json 的 panel_port 优先（面板改了就生效），插件配置次之，最后 8765。
+ * 任何一步读失败都 fail-open 到下一个候选，绝不抛异常。
+ */
+export function panelPortResolved(pluginPort) {
+  try {
+    const cfg = readBrainConfigJson()
+    const v = Number(cfg.panel_port)
+    if (Number.isFinite(v) && v >= 1 && v <= 65535) return v
+  } catch {}
+  const p = Number(pluginPort)
+  if (Number.isFinite(p) && p >= 1 && p <= 65535) return p
+  return 8765
+}
+
+// ── backup_min_new_records 的记录数统计 + 纯判定（LS3-260）──────────────────
+// 记录数口径**与 _backup_manifest.json 的 counts 完全一致**：7 个主 jsonl +
+// 归档分片（self_model_archive_*.jsonl / audit_archive_*.jsonl）的非空行。
+// 为什么必须带上分片：归档会把行从主文件"搬"进分片，只数主文件的话，
+// "写了 100 条又归档了 100 条旧记录"的增量会算成 0，阈值永远触发不了。
+export const REC_FILES = ['hippocampus.jsonl', 'cortex.jsonl', 'dust.jsonl',
+  'archive.jsonl', 'knowledge.jsonl', 'notes.jsonl', 'emotions.jsonl']
+export const REC_COUNT_TTL_MS = 10 * 60 * 1000      // 统计有 IO 成本：10 分钟内复用，别每回合全库扫
+export const REC_MIN_NEW_RETRY_MS = 30 * 60 * 1000 // 增量触发也限流，防备份持续失败时每回合拉子进程
+let _recCountCache = { at: 0, count: 0 }
+
+function _countJsonlLines(p) {
+  try {
+    let k = 0
+    for (const ln of readFileSync(p, 'utf8').split('\n')) if (ln.trim()) k += 1
+    return k
+  } catch { return 0 }
+}
+
+/** 当前库的记录总数（带 10 分钟缓存；force=true 强制重算，备份成功后用）。 */
+export function currentRecordCount(force = false, homeOverride) {
+  const now = Date.now()
+  if (!force && _recCountCache.at && now - _recCountCache.at < REC_COUNT_TTL_MS) {
+    return _recCountCache.count
+  }
+  let total = 0
+  try {
+    const home = homeOverride || memoryHome()
+    for (const name of REC_FILES) {
+      const p = join(home, name)
+      if (existsSync(p)) total += _countJsonlLines(p)
+    }
+    try {
+      for (const f of readdirSync(home)) {
+        if (!f.endsWith('.jsonl')) continue
+        if (!f.startsWith('self_model_archive_') && !f.startsWith('audit_archive_')) continue
+        total += _countJsonlLines(join(home, f))
+      }
+    } catch {}
+  } catch {}
+  _recCountCache = { at: now, count: total }
+  return total
+}
+
+/**
+ * 纯函数（便于单测）：增量备份的三态判定，无 IO 无副作用。
+ *   'init' 基线未知（首次启用/老版本升级）→ 调用方记基线、不备份
+ *   'fire' 自基线以来增量 ≥ 阈值，且不在限流期 → 补一次备份
+ *   'wait' 还没到（未达阈值 / 阈值<=0 / 处于 30 分钟限流期）
+ */
+export function backupDecision({ cur, base, threshold, lastTryAt = 0, now = Date.now() } = {}) {
+  if (typeof base !== 'number' || !Number.isFinite(base)) return 'init'
+  if (!(Number(threshold) > 0)) return 'wait'
+  if (typeof cur !== 'number' || !Number.isFinite(cur)) return 'wait'
+  if (lastTryAt && now - Number(lastTryAt) < REC_MIN_NEW_RETRY_MS) return 'wait'
+  return (cur - base) >= Number(threshold) ? 'fire' : 'wait'
+}
+
+/**
+ * 增量阈值的来源优先级（与 backup_interval_hours 同套路，LS3-260）：
+ * config.json 的 backup_min_new_records（面板设置页写这里）> 插件配置 > 50。
+ * 0 是合法值（=只看时间间隔），所以判 `>= 0` 而不是 `> 0`。
+ */
+export function resolveBackupMinNew(pluginValue) {
+  try {
+    const cfg = readBrainConfigJson()
+    const v = Number(cfg.backup_min_new_records)
+    if (Number.isFinite(v) && v >= 0) return v
+  } catch {}
+  const p = Number(pluginValue)
+  return (Number.isFinite(p) && p >= 0) ? p : 50
 }
 
 // ---------------------------------------------------------------- 探测（照抄 lingshu-startup 已验证方案）
@@ -613,13 +714,19 @@ export function apply(ctx, config) {
   // v6.29.2（用户需求）：DSH 启动 → 面板服务后台自动拉起（不弹浏览器）；
   // DSH 退出 → 跟着退。桌面快捷方式路径不变（launcher 自己探测+开浏览器）。
   // fire-and-forget + 全路径 fail-open：面板起不来绝不影响灵枢本体与宿主。
+  // LS3-260：端口用 getter 而不是一次性取值——看门狗每 30s 读一次 `cfg.panelPort`，
+  // 于是用户在面板改了 panel_port（config.json）并重启面板后，看门狗下一轮就探新端口。
+  const panelHostCfg = {
+    python: cfg.python || '',
+    get panelPort() { return panelPortResolved(cfg.panelPort) },
+  }
   try {
-    ensurePanelService({ python: cfg.python || '', panelPort: cfg.panelPort || 8765 })
+    ensurePanelService(panelHostCfg)
       .then((r) => { try { ctx.logger?.info?.(`[lingshu-cron] 面板托管: ${r}`) } catch {} })
       .catch(() => {})
     // v6.29.3：DSH 存续期间每 30s 探活，面板死了自动重拉（免重启 DSH）；
     // 附带效果：ping 本身就是面板心跳，panel_idle_minutes 自退不会再误杀托管面板
-    startPanelWatchdog({ python: cfg.python || '', panelPort: cfg.panelPort || 8765 })
+    startPanelWatchdog(panelHostCfg)
   } catch {}
   try { process.once('exit', stopPanelService) } catch {}
   try {
@@ -666,9 +773,15 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
   const stateSaver = (() => {
     let dirty = false
     let timer = null
-    const flush = () => {
+    // LS3-260：flushNow 是**显式**落盘（备份成功后推进基线、天/小时任务打标记），
+    // 必须无条件写。原来它和 30s 节流计时器共用同一个 flush，`!dirty` 时直接 return：
+    // "本轮已经 flush 过一次 → dirty=false → 后面再 flushNow 静默不写"，
+    // 于是备份成功后的 state.backupRecords / state.hours 只留在内存里没落盘
+    // （实测复现：zip 已生成、基线仍停在旧值，重启后增量判定又从头算）。
+    // 现在节流计时器仍按 dirty 合并，显式 flushNow 一律 force。
+    const flush = (force) => {
       timer = null
-      if (!dirty) return
+      if (!dirty && !force) return
       dirty = false
       saveState(statePath(), state)
     }
@@ -680,10 +793,30 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           if (timer?.unref) timer.unref()
         }
       },
-      flushNow: flush,
+      flushNow() { flush(true) },
     }
   })()
   const markStateDirty = () => stateSaver.markDirty()
+
+  // ── backup_min_new_records：变更量驱动的补备份（LS3-260）──────────────────
+  // 判定逻辑放在模块级 backupDecision() / currentRecordCount()（纯函数/无副作用，
+  // 便于单测）；这里只把 cron 的 state 接进去：
+  //   'init' → 基线未知，记基线、不补备份；'fire' → 该补一次；'wait' → 还没到。
+  function backupMinNewDue(threshold) {
+    const cur = currentRecordCount()
+    const verdict = backupDecision({
+      cur,
+      base: state.backupRecords,
+      threshold,
+      lastTryAt: state.backupMinNewLastTry,
+    })
+    if (verdict === 'init') {
+      state.backupRecords = cur
+      try { stateSaver.flushNow() } catch {}
+      return false
+    }
+    return verdict === 'fire'
+  }
 
   // review --json 缓存（pre-step 每步都问，30s 内复用）
   let reviewCacheAt = 0
@@ -762,6 +895,12 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           if (okRun) {
             state.hours[task.id] = Date.now()
             if (state.retries) delete state.retries[task.id]
+            // LS3-260：备份成功才推进增量基线——下次的"新增记录数"从这份备份
+            // 里的记录数算起。失败不推进，下个周期仍会看到增量并重试。
+            if (task.id === 'backup') {
+              try { state.backupRecords = currentRecordCount(true) } catch {}
+              state.backupMinNewLastTry = 0
+            }
           } else {
             state.retries = state.retries || {}
             const r = state.retries[task.id] || { date: todayStr(), count: 0 }
@@ -998,7 +1137,10 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
             const _bc = readBrainConfigJson(cfg.brainPy)
             const _v = Number(_bc.backup_interval_hours)
             return (Number.isFinite(_v) && _v > 0) ? _v : (cfg.backupIntervalHours ?? 6)
-          })(), argv: ['backup', '--yes'] },
+          })(),
+          // LS3-260：增量阈值同样面板优先（config.json 的 backup_min_new_records）
+          minNew: resolveBackupMinNew(cfg.backupMinNewRecords),
+          argv: ['backup', '--yes'] },
         // APP 上下文的自动压缩（v5.34）：水位过阈值时把可折叠的整轮压成摘要并记账。
         // 只写账本；真正替换 decision.messages 由 startup 插件的 contextFold 开关控制。
         { id: 'autofold', hours: 1, argv: ['context', 'autofold', '--min-pct', '60'] },
@@ -1024,7 +1166,17 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
       for (const t of silentTasks) {
         if (t.turns && n % t.turns === 0) fire(t)
         if (t.days && dueByDays(t, state)) fire(t)
-        if (t.hours && dueByHours(t, state, t.hours)) fire(t)
+        if (t.hours) {
+          if (dueByHours(t, state, t.hours)) {
+            fire(t)
+          } else if (Number(t.minNew) > 0 && backupMinNewDue(Number(t.minNew))) {
+            // LS3-260：增量达标 → 提前补一次。先记尝试时间再 fire，
+            // 万一备份失败也不会下一回合立刻重拉（30 分钟内只尝试一次）。
+            state.backupMinNewLastTry = Date.now()
+            try { stateSaver.flushNow() } catch {}
+            fire(t)
+          }
+        }
       }
       if (cfg.runUsage) {
         // usage --reply 用"最后一条 assistant 回复"的真实文本统计记忆是否被用上；
