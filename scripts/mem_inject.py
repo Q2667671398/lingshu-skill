@@ -7,6 +7,8 @@
   - 函数体内对 memory.py 其余 22 个模块级函数/类的引用，靠**函数开头注入的局部别名**
     `name = _g("name")` 解决——调用期 getattr(memory, name)；
     **禁止 import 期 import memory**（会成环）；
+
+_BUDGET_OVER_LOGGED = False   # v6.41.21：注入超预算告警的进程内去重
   - `_PTR_ID_TOKEN` / `INJECT_DYN_MARKER` 两个不可变常量在此复制（字面量，无同步风险）；
   - memory.py 末尾 `from mem_inject import *` 回灌 build_injection，保留调用面。
 
@@ -1107,10 +1109,17 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                 pass
         if _size() > char_budget:
             try:
+                # v6.41.21：**进程内去重**。实测同一次注入会连记两条
+                #（"注入包超…" + "丢弃可丢段后仍超…"），说的其实是同一件事：
+                # 主体都在不可丢段。一条就够，重复只是噪音。
                 _lv = "info" if _p_tier == "minimal" else "warn"
-                log_event("inject",
-                          f"丢弃可丢段后仍超 char_budget（{_size()}>{char_budget}）"
-                          "——persona/water/other 属不可丢段", level=_lv)
+                global _BUDGET_OVER_LOGGED
+                if not _BUDGET_OVER_LOGGED:
+                    _BUDGET_OVER_LOGGED = True
+                    log_event("inject",
+                              f"丢弃可丢段后仍超 char_budget（{_size()}>{char_budget}）"
+                              "——persona/water/other 属不可丢段［本次进程内只记一次］",
+                              level=_lv)
             except Exception as _e:
                 log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass

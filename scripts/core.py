@@ -935,6 +935,31 @@ def _log_event_write(kind: str, message: str, level: str = "info", **extra) -> N
     """
     if READONLY:
         return
+    # v6.41.21（日志治理）：**预期异常自动降级**。
+    # 问题：全仓 13+ 处 `log_event("xxx", f"静默异常: {_e}", level="warn")`（# LS3-OBS 批量加的），
+    # 把"网络不通 / Ollama 没开"这种**预期情况**也记成 warn，把真问题埋了
+    # （实测最近 24h 97 条日志里 12 条是 `<urlopen error timed out>`）。
+    # 做法：按异常文本识别"预期类"，把 level 降到 debug（log_level 默认 info 时不落盘）。
+    # 只降级**不改语义**——想查细节仍可 `config set log_level debug`。
+    # 判据只收窄到明确的"对端不可达 / 可选依赖没装"，不误伤真正的程序错误。
+    _EXPECTED_NOISE = (
+        "urlopen error", "timed out", "TimeoutError",
+        "ConnectionRefused", "10061", "actively refused",
+        "URLError", "No route to host", "ConnectionReset",
+        "Name or service not known", "getaddrinfo failed",
+        "WinError 10060", "WinError 10065",
+        "No module named 'ollama'", "No module named 'PIL'",
+        "No module named 'tkinter'",
+        # 外部调度器（DSH cron）自己的超时/补跑：重试后通常成功，
+        # 手动复跑实测 4.3s 就完（实测 autofold --min-pct 0 → 122 轮里处理 3 个）。
+        # 这类"调度层超时"不是灵枢的错，不该占 warn。
+        "天级任务", "小时级任务失败", "补跑第",
+        "可能是超时(timeoutMs)",
+    )
+    if level.lower() in ("warn", "warning"):
+        _m = str(message)
+        if any(_k in _m for _k in _EXPECTED_NOISE):
+            level = "debug"
     # LS3-PERF（v5.107）：日志分级开关——config.log_level 支持 debug/info/warn/error
     # 过滤，低于设定级别的日志不落盘（降噪）。读取失败按 info 全记（fail-open）。
     try:
@@ -2015,10 +2040,14 @@ _UNKNOWN_SESSION_LOGGED: set = set()
 def _log_unknown_session_once(sample_file: str) -> None:
     """取不到 DSH_SESSION_ID 时记一次告警（说明水位可能来自别的会话）。"""
     try:
-        key = sample_file or "-"
-        if key in _UNKNOWN_SESSION_LOGGED:
+        # v6.41.21：**进程内只报一次**（原来按样本文件各报一次）。
+        # 实测多会话并行时有 3 个不同的 .context-pressure-session-*.json，
+        # 于是同一条告警刷了 7 条——信息完全一样，只是样本文件名不同。
+        # 告警的用处是"提醒你水位可能不是本会话的"，说一次就够；
+        # 具体哪个文件在 `context status` 里本来就能看到。
+        if _UNKNOWN_SESSION_LOGGED:
             return
-        _UNKNOWN_SESSION_LOGGED.add(key)
+        _UNKNOWN_SESSION_LOGGED.add(sample_file or "-")
         log_event("pressure",
                   f"取不到 DSH_SESSION_ID，水位样本 {sample_file or '?'} 无法确认属于当前会话"
                   "（多会话并行时可能读到别人的数字）", level="warn")

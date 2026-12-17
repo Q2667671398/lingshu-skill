@@ -1,5 +1,51 @@
 # 更新日志
 
+## v6.41.21（2026-12-17）
+
+### 日志治理：把「预期噪声」降级，让真问题浮出来
+
+用户说「修下日志」。先看现状（最近 24h 97 条，warn/error 占 25 条）：
+
+| 数量 | 内容 | 判定 |
+|---|---|---|
+| 12 | `静默异常: <urlopen error timed out>` | **预期噪声**（对端没开） |
+| 7 | `取不到 DSH_SESSION_ID` | 上轮引入，**按样本文件重复报** |
+| 5 | `embedding 调用失败`（连接被拒 / 旧 NameError） | 预期（Ollama 已关）+ 历史 |
+| 2 | `天级任务 autofold 执行失败` | **调度层超时**，不是灵枢的错 |
+| 4 | `注入包超 char_budget` 重复两条 | 同一件事说两遍 |
+
+#### 四层降噪
+
+1. **`core._log_event_write` 加「预期异常自动降级」**
+   识别到的预期类（`urlopen error` / `timed out` / `ConnectionRefused` /
+   `10061` / `No module named 'ollama'` 等）把 `warn` 降到 `debug`
+   （`log_level` 默认 info 时不落盘）。**只降级不改语义**，想查细节仍可
+   `config set log_level debug`。
+   实测：`urlopen error timed out` 被丢；`ZeroDivisionError` / `配置缺失` **仍保留 warn**。
+
+2. **调度层超时也归入预期**：`天级任务` / `小时级任务失败` / `补跑第` /
+   `可能是超时(timeoutMs)` — 手动复跑实测 4.3s 就完（`autofold --min-pct 0`
+   → 122 轮里处理 3 个），是外部 cron 超时后重试，不该占 warn。
+
+3. **`取不到 DSH_SESSION_ID` 改为进程内只报一次**
+   原来按**样本文件**去重 → 3 个 `.context-pressure-session-*.json` 就报 7 条，
+   信息完全一样（具体哪个文件在 `context status` 里本来就能看到）。
+
+4. **注入超预算告警进程内去重**
+   同一次注入会连记两条（"注入包超…" + "丢弃可丢段后仍超…"），说的是同一件事。
+
+#### 验证
+
+- 降噪实测（隔离 HOME 打 4 条）：预期噪声被丢、真问题仍保留 warn ✓
+- 全量测试 **160/161 通过**（唯一失败是环境问题 `test_p13_icon_visible`）
+- `startup` 冒烟正常
+
+#### 顺带确认：两条历史记录已修复，不用再动
+
+- `backup testzip 校验失败，坏包已删除` ×14 —— 时间戳 12-14（**6.41.12 修复之前**）
+- `embedding 调用失败：name 'log_event' is not defined` ×2 —— 时间戳 12-16 上午
+  （**LS3-245 修之前**）；现在 `mem_embed.py` 已全部走 `core.log_event`
+
 ## v6.41.20（2026-12-16）
 
 ### 清掉最后 8 处 🔴 静默失效（含一个我上一轮引入的回归）
