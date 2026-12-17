@@ -1999,6 +1999,12 @@ def _main(argv=None) -> int:
     p_logs.add_argument("--all", action="store_true", help="不过滤级别，全部显示")
     p_logs.add_argument("--ack", action="store_true",
                         help="确认历史噪声：doctor 的 log-anomalies 只统计此刻之后的日志")
+    # v6.41.23：**真的把历史噪声从文件里清掉**（--ack 只是让 doctor 不看，
+    # 面板「日志」页仍会一直显示它们，用户容易误以为"问题没修"）。
+    # 典型场景：某类告警已修复，但修复前刷了几十条还留在盘上。
+    p_logs.add_argument("--purge-pattern", default="",
+                        help="清除 msg 匹配该子串（不区分大小写）的历史日志行，"
+                             "清前自动备份到垃圾桶")
 
     p_cfg = sub.add_parser("config", help="查看 / 修改配置")
     p_cfg.add_argument("action", nargs="?", default="show",
@@ -4359,6 +4365,44 @@ def _main(argv=None) -> int:
         return 0
 
     if args.cmd == "logs":
+        if getattr(args, "purge_pattern", ""):
+            # v6.41.23：按子串清掉历史日志行（清前备份）
+            _pat = str(args.purge_pattern).strip().lower()
+            if not _pat:
+                print("用法：logs --purge-pattern \"<子串>\"", file=sys.stderr)
+                return 2
+            _lf = LOG_FILE
+            if not _lf.exists():
+                print("没有日志文件，无需清理。")
+                return 0
+            _lines = _lf.read_text(encoding="utf-8-sig").splitlines()
+            _keep, _drop = [], 0
+            for _ln in _lines:
+                if _pat in _ln.lower():
+                    _drop += 1
+                elif _ln.strip():
+                    _keep.append(_ln)
+            if not _drop:
+                print("没有匹配「%s」的日志行。" % _pat)
+                return 0
+            # 本仓没有 ROOT 变量；垃圾桶固定在这个位置（用户规则：只移不删）
+            _bak = Path(r"E:\<USER>\文档\程序\垃圾桶")
+            try:
+                _bak.mkdir(parents=True, exist_ok=True)
+                _stamp = __import__("time").strftime("%Y%m%d-%H%M%S")
+                (_bak / ("%s__lingshu.log.bak" % _stamp)).write_text(
+                    "\n".join(_lines) + "\n", encoding="utf-8")
+                print("原日志已备份到 垃圾桶/%s__lingshu.log.bak" % _stamp)
+            except Exception as _e:  # noqa: BLE001
+                print("[警告] 备份失败（继续清理）：%s" % _e, file=sys.stderr)
+            try:
+                _lf.write_text("\n".join(_keep) + ("\n" if _keep else ""),
+                               encoding="utf-8")
+            except Exception as _e:  # noqa: BLE001
+                print("[失败] 写回日志失败：%s" % _e, file=sys.stderr)
+                return 1
+            print("已清除 %d 行匹配「%s」的日志，保留 %d 行。" % (_drop, _pat, len(_keep)))
+            return 0
         if getattr(args, "ack", False):
             import time as _t
             with _locked(HOME / "config.json"):

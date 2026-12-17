@@ -486,7 +486,7 @@
 .mt12{margin-top:12px}
 .mla{margin-left:auto}
 </style>
-<script>window.__LS_BUILD__ = "12-17 11:07";</script>
+<script>window.__LS_BUILD__ = "12-17 11:40";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -4157,15 +4157,32 @@ $("btn-persona").addEventListener("click", async () => {
   } catch (e) { console.error("保存人格:", e); toast(e.message, true); }
 });
 
-$("st-energy").addEventListener("input", () => $("st-energy-v").textContent = $("st-energy").value);
-$("st-closeness").addEventListener("input", () => $("st-closeness-v").textContent = $("st-closeness").value);
+$("st-energy").addEventListener("input", () => {
+  $("st-energy-v").textContent = $("st-energy").value;
+  // v6.41.23（LS3-251 遗留）：用户真动过滑块才认为"这项成形了"
+  $("st-energy").dataset.touched = "1";
+});
+$("st-closeness").addEventListener("input", () => {
+  $("st-closeness-v").textContent = $("st-closeness").value;
+  $("st-closeness").dataset.touched = "1";
+});
 $("btn-state").addEventListener("click", async () => {
   try {
-    await api("/api/persona/state", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      mood: $("st-mood").value, mood_note: $("st-note").value,
-      energy: Number($("st-energy").value), closeness: Number($("st-closeness").value)
-    })});
+    // v6.41.23（LS3-251 遗留 bug）：**不要无条件提交 energy/closeness**。
+    // 这两项在 persona.json 里是 null，语义是「未成形」（跟 drives 一样）。
+    // 但滑块必须有个初始位置，HTML 里是 value="70"/"50" —— 原来保存时
+    // `Number($("st-energy").value)` 无条件提交，于是用户**只想存一句心情**，
+    // 点「保存状态」就把假的 70/50 永久写进 persona.json，
+    // 从此"未成形"变成"70"，再也回不去。
+    // 现在：只有用户真的拖动过（dataset.touched）才提交，否则传 null 保持未成形。
+    const body = {mood: $("st-mood").value, mood_note: $("st-note").value};
+    const eEl = $("st-energy"), cEl = $("st-closeness");
+    if (eEl.dataset.touched === "1") body.energy = Number(eEl.value);
+    if (cEl.dataset.touched === "1") body.closeness = Number(cEl.value);
+    await api("/api/persona/state", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     toast("状态已保存");
+    // 存完清掉 touched，避免下次又当成"用户改过"
+    delete eEl.dataset.touched; delete cEl.dataset.touched;
     load();
   } catch (e) { console.error("保存状态:", e); toast(e.message, true); }
 });
@@ -8061,6 +8078,7 @@ function renderOverview(){
   renderPersonaEditor(p);
 
   renderState(p);
+  markStateFormedness(p);
   renderEvolved(p);
   renderSelfModel(ov.self_model);
   renderHistory(p);
@@ -8099,8 +8117,14 @@ let _pfFetching = false;   // 拉取中标记，防并发重复
 let _pfNeedFull = false;   // 保存人格后置 true：下次渲染必须拿权威值，不吃旧缓存
 
 // light 分支的 persona 只有 traits / identity；完整 persona 一定带 drives 或 evolved。
+// LS3-251：上面这句**已经不成立了**——LS3-249 把 drives/evolved/likes/dislikes/state
+// 都补进了 light 的 persona，于是"带 drives 或 evolved"恒为 true，这份 7 键子集会被
+// 当成完整人格写进缓存，history / values / notes / style / relationship / self_model
+// 全变 undefined（「演化历史」整卡空白），而且"发现是 stub 才去拉全量"的自愈路径
+// 也永远不会触发。后端现在显式带 `_light: true` 标记，按标记判，不再靠猜键名。
 function _pfIsStub(p){
   if (!p || typeof p !== "object") return true;
+  if (p._light === true) return true;              // 后端显式声明的瘦身版
   return !("drives" in p) && !("evolved" in p) && !("likes" in p)
       && !("dislikes" in p) && !("state" in p);
 }
@@ -8182,6 +8206,39 @@ function renderPersonaEditor(p){
   $("pf-cur").value = (_cur == null) ? "" : _cur;
   $("pf-reason").value = (_rea == null) ? "" : _rea;
   $("pf-path").textContent = "persona.json · 改动可回滚";
+}
+
+// ── LS3-251：精力和亲密度「未成形」要照实说，别拿 HTML 的占位值冒充 ──────────
+// persona.json 的 state.energy / state.closeness 默认是 null，而**全仓没有任何地方
+// 自动生成它们**（实测：只有 persona.py 建档时写 None、emotion.py 的 _state_regress
+// 在非 None 时向基线回归；做梦/成长/情绪都不写这两项）。所以它们和 drives 一样属于
+// "没长出来就是 None"的设计，而不是"忘了补默认值"。
+//
+// 但 core-base.js 的 renderState 用 `st.energy ?? 70` / `st.closeness ?? 50`，把 null
+// 显示成 70/50——HTML 里那两个 value= 只是占位。更糟的是点「保存状态」时滑块当前值
+// 会被整包提交，于是用户只想存一句心情，就把 70/50 这两个假数字永久写进 persona.json。
+//
+// 这里只做显示层纠正（标签写「未成形」并给说明），不改值、不改保存逻辑：
+// renderState 与保存都住在 core-base.js，那是另一条改动线，不在本次改动范围内。
+function markStateFormedness(p){
+  const st = (p && p.state) || {};
+  [["st-energy", "st-energy-v", "energy", "精力"],
+   ["st-closeness", "st-closeness-v", "closeness", "亲密度"]].forEach(([id, vid, key, name]) => {
+    const el = $(id), lab = $(vid);
+    if (!el || !lab) return;
+    const raw = st[key];
+    const unformed = (raw === null || raw === undefined || raw === "");
+    if (unformed) {
+      lab.textContent = "未成形";
+      el.title = `${name}还没长出来（persona.json 里 state.${key} 是 null）：`
+        + `灵枢不会凭空编一个数字——要么它自己从经历里长出来，要么你在这里定一个再保存。`;
+      lab.title = el.title;
+    } else {
+      lab.textContent = String(el.value);
+      el.title = `当前${name} ${raw}／100（persona.json 的 state.${key}）`;
+      lab.title = el.title;
+    }
+  });
 }
 // 主动刷新一次 overview 并重绘（页签切换、手动刷新都用它）。
 // 与 30 秒轮询共用同一段逻辑；editing 时不动，避免把正在输入的表单拽走。
