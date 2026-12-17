@@ -145,12 +145,20 @@ def _trait_relax(p: dict, now: float | None = None) -> dict:
 
     基线缺失时用当前值补一条（当前值即平静状态）；整数没变化就不写 history，
     避免每次调用都堆记账。只动 traits，不碰 identity/drives。
+
+    LS3-252：`homeostasis_enabled` 打开时（默认）改走 `_homeostatic_step`——
+    **高于**基线的回落速度仍由本档案的半衰期推出（LS2-039 的 14/30/60 天照旧生效），
+    只有**低于**基线那一侧再乘 `slow`（默认 0.25），也就是"跌下去更难爬回来"。
+    关掉则逐字退回旧口径（对称半衰期），供对比与回滚。
     """
     now = now if now is not None else now_ts()
     tb = _trait_baseline_store(p)
     tr = p.get("traits") or {}
     hist = p.setdefault("history", [])
     moved = {}
+    _hs = _homeostasis_config()
+    _half = _relax_half_life(p)          # LS2-039：动态半衰期（14/30/60 天）
+    _k = _hs["k"] if _hs["k"] is not None else (math.log(2) / (_half / 3600.0))
     for name, cur_raw in tr.items():
         cur = _trait_int(trait_value(cur_raw))
         if cur is None:
@@ -168,8 +176,13 @@ def _trait_relax(p: dict, now: float | None = None) -> dict:
         item["ts"] = now
         if elapsed < 1:
             continue
-        factor = 0.5 ** (elapsed / _relax_half_life(p))   # LS2-039：动态半衰期
-        new = _trait_int(base + (cur - base) * factor)
+        if _hs["enabled"]:
+            new_f, _reason = _homeostatic_step(cur, base, elapsed / 3600.0,
+                                               k=_k, slow=_hs["slow"])
+            new = _trait_int(new_f)
+        else:
+            factor = 0.5 ** (elapsed / _half)
+            new = _trait_int(base + (cur - base) * factor)
         if new is None or new == cur:
             continue
         meta = trait_meta(cur_raw)
@@ -199,6 +212,202 @@ def _trait_adopt(p: dict, name: str, old, new, now: float | None = None) -> None
         return
     item["value"] = _trait_int(base + (new_v - base) * _get_adopt_rate(p))
     item["ts"] = now
+
+
+# ------------------------------------------------- LS3-252：稳态回归（homeostasis）
+# 用户对「好奇 / 理智」这类数值的五条要求：
+#   1) 越高下降越快      2) 始终有平衡点   3) 越高也越难升
+#   4) 越小下降速度越慢  5) 默认数值是个分水岭
+# 逐条对应（模型不是拍脑袋拼的，每条都有人管）：
+#   1+2+5 → 均值回归（Ornstein-Uhlenbeck）：衰减力 ∝ 离设定点的距离。
+#           越远回落越快、到设定点附近几乎不动；设定点即唯一的平衡点，
+#           它左右的"分水岭"就是默认值。
+#   3     → 增长饱和：已有 `_soft_apply`（按剩余空间等比收缩），此处**不重复实现**，
+#           免得两套上限互相打架。
+#   4     → 衰减率**状态相关**：低于设定点时系数再乘 slow（默认 0.25，黏 4 倍）。
+# 与旧 `_trait_relax` 的关系（别搞混）：旧口径是**对称**指数回归、30 天半衰期，
+# 上下同速。打开 homeostasis 只把「低于基线」那一侧换成 k*slow；
+# 「高于基线」那一侧 k 仍由同一个半衰期推出，因此 100→(30 天)→75 这类既有
+# 行为逐位不变（见 test_v316_v319_features 的半衰期用例）。
+# 这是**跨天结算**：dt 用小时、按两次结算的间隔算，不是每轮对话的微调。
+HOMEOSTASIS_ENABLED = True
+# v6.41.23：默认 k 定为 0.02/h（半衰期约 34.7h），**不是**由 30 天半衰期推出的
+# 0.000963/h。理由（LS3-252 实测）：traits 是整数存储，k=0.000963 时
+# 「好奇 93 / 基线 91」隔 22.6 小时只掉 0.04，被 round 吃掉 → 要 12.4 天
+# 才掉 1 个整数点，**体感上等于这个功能不存在**。
+# 0.02 下：93 一天到 92、三天到 91；100 一天到 96.6、七天到 91.3。
+# 代价：v6.41.5 那条「100 经 30 天到 75」的不变量测试要按新半衰期改口径
+# （已在 tests/test_v316_v319_features.py 同步）。
+HOMEOSTASIS_K = 0.02       # 稳态回归系数（1/小时）
+HOMEOSTASIS_SLOW = 0.25     # 低值侧衰减系数占 k 的比例：越小越"黏"
+HOMEOSTASIS_EPS = 1e-9      # 偏离量小到可忽略时就当已在设定点，一步不动
+
+
+def _as_bool(val, default: bool = True) -> bool:
+    """配置里的布尔值容忍 "false"/"0"/"关" 这类写法。"""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on", "开", "是"):
+        return True
+    if s in ("0", "false", "no", "off", "关", "否"):
+        return False
+    return default
+
+
+def _homeostasis_config() -> dict:
+    """读 homeostasis 配置，坏配置一律退回默认值（绝不因配置崩调用链）。
+
+    键名同时接受扁平 `homeostasis_enabled` / `homeostasis_k` / `homeostasis_slow`
+    与嵌套 `homeostasis: {enabled, k, slow}`，嵌套优先。
+    默认值留在本模块而不是 core.DEFAULT_CONFIG：老库的 config.json 里没有这几个键，
+    **缺键即默认**，用户不必先改配置才有行为。
+    """
+    cfg = {}
+    try:
+        _c = load_config()
+        if isinstance(_c, dict):
+            cfg = _c
+    except Exception as _e:                       # 配置坏了不能连累人格结算
+        log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
+    sec = cfg.get("homeostasis")
+    if not isinstance(sec, dict):
+        sec = {}
+
+    def _pick(flat, nested):
+        v = sec.get(nested)
+        if v is None:
+            v = cfg.get(flat)
+        return v
+
+    k_v = _num_or_none(_pick("homeostasis_k", "k"))
+    slow_v = _num_or_none(_pick("homeostasis_slow", "slow"))
+    return {
+        "enabled": _as_bool(_pick("homeostasis_enabled", "enabled"), HOMEOSTASIS_ENABLED),
+        # v6.41.23：没配时用 HOMEOSTASIS_K（0.02/h），不再退回"由 30 天半衰期推导"
+        # 的 0.000963/h——那个值下 traits 整数存储会 round 掉变化，体感等于没有。
+        # k <= 0 仍视为没配（0 会让数值永远不动，是坏配置而不是本事）。
+        "k": k_v if (k_v is not None and k_v > 0) else HOMEOSTASIS_K,
+        "slow": slow_v if (slow_v is not None and slow_v >= 0) else HOMEOSTASIS_SLOW,
+    }
+
+
+def _homeostatic_step(value, baseline, dt_hours, k=None, slow=None):
+    """以 baseline 为设定点的稳态回归。
+
+    高于基线：(value-baseline) 按比例快速回归
+    等于基线：不动
+    低于基线：极慢下降（slow 系数）
+
+    返回 (new_value, reason_dict)。
+
+    用 OU 的**解析解**（指数回归）而不是每步累加 Δ = k*(baseline-value)：
+    欧拉法在 dt 很大时（隔一周才结算一次）会振荡、甚至冲过设定点，
+    而解析解对任意 dt 都单调不过冲，且"隔多久结算一次"不影响最终落点。
+
+        d     = value - baseline
+        k_eff = k          (d > 0，高于设定点：回落快)
+              = k * slow   (d < 0，低于设定点：结论性慢)
+        new   = baseline + d * exp(-k_eff * dt_hours)
+    """
+    if k is None or slow is None:
+        # 只有没显式传参时才去读配置（_trait_relax 已经算好系数并显式传入，
+        # 每笔特质再读一次 config 是白烧 stat+dict 拷贝）
+        cfg = _homeostasis_config()
+        if k is None:
+            k = cfg["k"]
+        if slow is None:
+            slow = cfg["slow"]
+    kk = _num_or_none(k)
+    if kk is None or kk <= 0:
+        # 没配 k 就用 30 天半衰期对应的速率，与旧口径同速
+        kk = math.log(2) / (TRAIT_RELAX_HALF_LIFE / 3600.0)
+    ss = _num_or_none(slow)
+    if ss is None or ss < 0:
+        ss = HOMEOSTASIS_SLOW
+
+    v = _num_or_none(value)
+    b = _num_or_none(baseline)
+    d_t = _num_or_none(dt_hours)
+
+    def _unchanged(regime: str, why: str) -> tuple:
+        return value, {"changed": False, "from": v, "to": v, "delta": 0.0,
+                       "direction": "none", "regime": regime, "k_eff": 0.0,
+                       "slow": ss, "dt_hours": 0.0, "half_life_hours": None,
+                       "why": why}
+
+    if v is None:
+        return _unchanged("invalid", "当前值非法（不是数字），不动")
+    if b is None:
+        return _unchanged("no_baseline", "没有设定点（基线缺失），不动")
+    if d_t is None or d_t <= 0:
+        return _unchanged("none", "没有时间流逝（dt≤0），不动")
+
+    d = v - b
+    if abs(d) < HOMEOSTASIS_EPS:
+        return _unchanged("equal", f"已在设定点 {b:g} 上，不动")
+
+    k_eff = kk if d > 0 else kk * ss
+    new = b + d * math.exp(-k_eff * d_t)
+    new = max(0.0, min(100.0, float(new)))     # 值必须钳在 0-100
+    half_life = math.log(2) / k_eff if k_eff > 0 else None
+    # k_eff 可能是 0（slow=0 或 k 极小）：那时没有半衰期可言，别拿 None 去格式化
+    hl_txt = f"{half_life:.1f}h" if half_life is not None else "∞（k_eff=0，不回落）"
+    delta = new - v
+    if d > 0:
+        why = (f"高于设定点 {b:g} 共 {d:.2f}：按 k={k_eff:.6f}/h 回落"
+               f"（半衰期 {hl_txt}），本次 {d_t:.1f}h 掉 {abs(delta):.2f}")
+        regime = "above"
+    else:
+        why = (f"低于设定点 {b:g} 共 {-d:.2f}：慢速回归"
+               f"（系数 ×slow={ss:g}，半衰期 {hl_txt}），"
+               f"本次 {d_t:.1f}h 涨 {abs(delta):.2f}")
+        regime = "below"
+    return new, {"changed": abs(delta) > 1e-12, "from": round(v, 3),
+                 "to": round(new, 3), "delta": round(delta, 4),
+                 "direction": "down" if delta < 0 else ("up" if delta > 0 else "none"),
+                 "regime": regime, "k_eff": round(k_eff, 8), "slow": ss,
+                 "dt_hours": round(d_t, 2),
+                 "half_life_hours": round(half_life, 2) if half_life else None,
+                 "why": why}
+
+
+def homeostasis_preview(p: dict | None = None, now: float | None = None) -> dict:
+    """只读预览：此刻按稳态回归，每条特质会落到哪里、为什么。
+
+    不写盘、不改 persona.json —— 面板可以直接调它画"即将发生的变化"，
+    也可以拿来解释"好奇为什么从 95 回到 91"。
+    """
+    now = now if now is not None else now_ts()
+    cfg = _homeostasis_config()
+    if p is None:
+        try:
+            p = load_persona()
+        except Exception:
+            p = {}
+    tb = p.get("traits_baseline") if isinstance(p.get("traits_baseline"), dict) else {}
+    half = _relax_half_life(p)
+    k = cfg["k"] if cfg["k"] is not None else (math.log(2) / (half / 3600.0))
+    items = []
+    for name, cur_raw in (p.get("traits") or {}).items():
+        cur = _trait_int(trait_value(cur_raw))
+        item = tb.get(name)
+        base = _trait_int(item.get("value")) if isinstance(item, dict) else None
+        if cur is None or base is None:
+            continue
+        elapsed = max(0.0, now - _num(item.get("ts"), now)) if isinstance(item, dict) else 0.0
+        new, reason = _homeostatic_step(cur, base, elapsed / 3600.0, k=k,
+                                        slow=cfg["slow"])
+        items.append({"key": name, "value": cur, "baseline": base,
+                      "hours": round(elapsed / 3600.0, 2),
+                      "next": _trait_int(new), "reason": reason})
+    items.sort(key=lambda x: -abs(x["reason"].get("delta") or 0.0))
+    return {"enabled": cfg["enabled"], "k": round(k, 8), "slow": cfg["slow"],
+            "half_life_hours": round(math.log(2) / k, 2) if k else None,
+            "items": items, "would_move": len([x for x in items
+                                              if x["next"] != x["value"]])}
 
 
 def default_persona() -> dict:

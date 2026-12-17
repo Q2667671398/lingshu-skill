@@ -1449,15 +1449,32 @@ $("btn-persona").addEventListener("click", async () => {
   } catch (e) { console.error("保存人格:", e); toast(e.message, true); }
 });
 
-$("st-energy").addEventListener("input", () => $("st-energy-v").textContent = $("st-energy").value);
-$("st-closeness").addEventListener("input", () => $("st-closeness-v").textContent = $("st-closeness").value);
+$("st-energy").addEventListener("input", () => {
+  $("st-energy-v").textContent = $("st-energy").value;
+  // v6.41.23（LS3-251 遗留）：用户真动过滑块才认为"这项成形了"
+  $("st-energy").dataset.touched = "1";
+});
+$("st-closeness").addEventListener("input", () => {
+  $("st-closeness-v").textContent = $("st-closeness").value;
+  $("st-closeness").dataset.touched = "1";
+});
 $("btn-state").addEventListener("click", async () => {
   try {
-    await api("/api/persona/state", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      mood: $("st-mood").value, mood_note: $("st-note").value,
-      energy: Number($("st-energy").value), closeness: Number($("st-closeness").value)
-    })});
+    // v6.41.23（LS3-251 遗留 bug）：**不要无条件提交 energy/closeness**。
+    // 这两项在 persona.json 里是 null，语义是「未成形」（跟 drives 一样）。
+    // 但滑块必须有个初始位置，HTML 里是 value="70"/"50" —— 原来保存时
+    // `Number($("st-energy").value)` 无条件提交，于是用户**只想存一句心情**，
+    // 点「保存状态」就把假的 70/50 永久写进 persona.json，
+    // 从此"未成形"变成"70"，再也回不去。
+    // 现在：只有用户真的拖动过（dataset.touched）才提交，否则传 null 保持未成形。
+    const body = {mood: $("st-mood").value, mood_note: $("st-note").value};
+    const eEl = $("st-energy"), cEl = $("st-closeness");
+    if (eEl.dataset.touched === "1") body.energy = Number(eEl.value);
+    if (cEl.dataset.touched === "1") body.closeness = Number(cEl.value);
+    await api("/api/persona/state", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     toast("状态已保存");
+    // 存完清掉 touched，避免下次又当成"用户改过"
+    delete eEl.dataset.touched; delete cEl.dataset.touched;
     load();
   } catch (e) { console.error("保存状态:", e); toast(e.message, true); }
 });

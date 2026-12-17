@@ -231,6 +231,38 @@ def _dream_diff(before: str, after: str, limit: int = 400) -> list:
     return out
 
 
+def _light_dreams() -> list:
+    """LS3-251：light 概览只带「最近一次梦」——面板只用 dreams[0] 的前 5 行。
+
+    全量 overview 会扫 12 份梦（每份截 3000 字，约 4.6 KB）；这里只取最新一份、
+    正文再截 1200 字，够「上次做梦」那张卡显示，不把 30s 轮询喂胖。
+    """
+    ddir = brain.HOME / "dreams"
+    if not ddir.exists():
+        return []
+    try:
+        f = sorted(ddir.glob("*.md"), reverse=True)[0]
+    except (IndexError, OSError):
+        return []
+    try:
+        return [{"name": f.name,
+                 "mtime": brain.fmt_time(int(f.stat().st_mtime)),
+                 "content": f.read_text(encoding="utf-8")[:1200]}]
+    except (OSError, ValueError):
+        return []
+
+
+def _light_recent_memories(limit: int = 8) -> list:
+    """LS3-251：light 概览带「最近写下的事」的前 N 条（面板只要 7 条）。
+
+    成本实测：1358 条 load_all+archive 约 24 ms、nlargest 与 8 条 memory_view 可忽略。
+    只发前 8 条而不是全量 80 条（128 KB），首屏/轮询体积可控。
+    """
+    import heapq
+    records = brain.load_all() + brain.load_archive()
+    return [memory_view(m) for m in heapq.nlargest(limit, records, key=_created_key)]
+
+
 def overview(light: bool = False) -> dict:
     # 逐条 try/except 降级：单条坏记忆/坏文件不能让整个 overview 500（面板全页挂掉）
     def _safe(label: str, fn, default):
@@ -278,6 +310,15 @@ def overview(light: bool = False) -> dict:
                 "drives": (brain.load_persona().get("drives") or {}),
                 "evolved": (brain.load_persona().get("evolved") or {}),
                 "state": (brain.load_persona().get("state") or {}),
+                # LS3-251：显式标记"这是瘦身版 persona"。
+                # 前端 core.js 的 _pfIsStub 原来靠"有没有 drives/evolved/likes…"来猜，
+                # 而 LS3-249 把这些键补进 light 之后，这个猜测**恒为 false** →
+                # 前端把这份 7 键子集当成完整人格缓存起来，于是 history / values /
+                # notes / style / relationship / self_model 全变 undefined，
+                # 「演化历史」整卡空白、概览喜好 chips 少一截，并且再也不会自愈
+                # （自愈靠的就是"发现是 stub 才去拉一次全量"）。
+                # 给个标记比继续猜键名可靠：前端见到它就照 stub 处理，缺的字段去拉全量。
+                "_light": True,
             }, {}),
             # v6.28.3 修：light 模式补 desires（六欲）。缺了它，特质雷达图在 30s
             # 轮询下只剩「好奇心/理智/亲和度」三维——用户看到的"怎么就3个"就是这个。
@@ -314,6 +355,48 @@ def overview(light: bool = False) -> dict:
             # 实测这个库 15 条情绪全是正面（只成功时记），环模左半边永远空，
             # 不提示就像"我真的很开心"，其实是采样偏差造成的假象。
             "emotion_coverage": _safe("emotion_coverage", _emotion_coverage_brief, {}),
+
+            # ── LS3-251：概览页「身体状态 / 情绪轨迹 / 上次做梦 / 最近写下的事 /
+            # 会话模式判定」整片显示"今天还没写 / 尚未做过 / 还没有情绪记录 /
+            # 还没有做过梦 / 记忆还是空的"的真正根因。
+            #
+            # 这些字段原来**只在全量 overview 里**（见下面 return 的那一段），而首屏
+            # （core-base.js:755 `api("/api/overview?light=1")`）、30s 轮询、SSE 推送
+            # **全都走 light=1**。`_applyLightUpdate` 是浅合并 Object.assign，light 没带的
+            # 键在 S.ov 上就是 undefined —— 首屏从头到尾一次全量都没拉过，于是这些位置
+            # 永远停在占位文案。这已经是同一个坑的第三次（v6.40.1 onboarding、
+            # v6.41.5 self_model、v6.41.15 emotion_coverage），这次按"面板真正读哪些键"
+            # 一次性补齐，不再逐个漏。
+            #
+            # 体积实测：light 8.9 KB → 约 27 KB，全量仍是 205 KB（省 87%）。
+            # 大头是 memories(9.9 KB) 与 emotion_timeline(4.0 KB)，都按面板用量截断。
+            "daily_state": _safe("daily_state", lambda: brain._daily_state(), {}),
+            "last_self_review": load_config_last_review(),
+            "mode_detail": _safe("mode_detail", lambda: brain.resolve_mode_detail(""), {}),
+            "model_tier": _safe("model_tier", brain.model_tier, ""),
+            "source": {"script_dir": str(Path(__file__).resolve().parent),
+                       "version": _repo_version()},
+            "rationality": _safe("rationality", brain.rationality, {}),
+            "review_counts": _safe("review_counts", brain.review_counts, {}),
+            "persona_drift": _safe("persona_drift", lambda: brain.persona_drift(7), []),
+            "writers": _safe("writers", brain.lock_writers, []),
+            "emotion_alerts": _safe("emotion_alerts", lambda: brain.emotion_checks_recent(10), []),
+            "emotion_arc": _safe("emotion_arc", lambda: brain.emotion_arc(7), []),
+            "emotion_timeline": _safe("emotion_timeline",
+                                      lambda: getattr(brain, "emotion_timeline", lambda: [])(), []),
+            "layer_counts": {"hippo": st.get("hippo", 0), "cortex": st.get("cortex", 0),
+                             "dust": st.get("dust", 0), "archive": st.get("archive", 0)},
+            "dreams": _safe("dreams", _light_dreams, []),
+            "memories": _safe("memories", _light_recent_memories, []),
+            # 收尾：把 core.js 还会读、但体积同样很小的最后几项也带上，
+            # 让 light 对 core.js 的 ov.* 引用做到"零缺口"（不再靠键名逐个补）。
+            "emotion_cfg": _safe("emotion_cfg", brain.emotion_cfg, {}),
+            "emotion_groups": _safe("emotion_groups", lambda: brain.EMOTION_GROUPS, {}),
+            "desire_defs": _safe("desire_defs", lambda: brain.DESIRES, {}),
+            "pending": _safe("pending", brain.load_dream_pending, []),
+            "dream_draft": _safe("dream_draft", brain.load_dream_draft, None),
+            "dream_verify": _safe("dream_verify", brain.load_verify_sample, None),
+            "doctor_history": _safe("doctor_history", _doctor_history, []),
         }
 
     records = brain.load_all() + brain.load_archive()
