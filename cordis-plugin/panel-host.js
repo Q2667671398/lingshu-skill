@@ -19,6 +19,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
+import net from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { existsSync, writeFileSync } from 'node:fs'
@@ -91,7 +92,10 @@ function findPython(cfgPython) {
 export async function ensurePanelService(cfg = {}) {
   try {
     const port = Number(cfg.panelPort) || PANEL_PORT_DEFAULT
-    if (await pingPanel(port)) return 'attached'
+    if (await pingPanel(port)) {
+      await startPanelBeacon(port)   // 面板在跑：把真实端口告诉浏览器（LS3-263）
+      return 'attached'
+    }
     const python = findPython(cfg.python)
     if (!python) {
       // v6.31.1：托不起面板时写诊断，侧栏据此给出可操作的排查提示，
@@ -122,7 +126,10 @@ export async function ensurePanelService(cfg = {}) {
     // 就绪探测：最多等 6s（冷启动 import 链约 1-2s）
     for (let i = 0; i < 12; i += 1) {
       await new Promise((r) => setTimeout(r, 500))
-      if (await pingPanel(port)) return 'started'
+      if (await pingPanel(port)) {
+        await startPanelBeacon(port)   // 刚拉起来：同步挂信标（LS3-263）
+        return 'started'
+      }
       if (!managedChild || managedChild.exitCode !== null) {
         diag('panel-start-failed', {
           hint: 'python 已找到但面板服务未能常驻——常见原因：8765 端口被占、数据目录不可写、Python 版本过低。',
@@ -147,10 +154,14 @@ export function startPanelWatchdog(cfg = {}) {
     watchdogTimer = setInterval(async () => {
       try {
         if (lastUnavailableAt && Date.now() - lastUnavailableAt < 600000) return // 退避中
-        if (!(await pingPanel(Number(cfg.panelPort) || PANEL_PORT_DEFAULT))) {
+        const port = Number(cfg.panelPort) || PANEL_PORT_DEFAULT
+        if (!(await pingPanel(port))) {
+          stopPanelBeacon()   // 面板没了：别再让信标把人导向死端口（LS3-263）
           const r = await ensurePanelService(cfg)
           if (r === 'unavailable') lastUnavailableAt = Date.now()
           else lastUnavailableAt = 0
+        } else {
+          await startPanelBeacon(port)   // 每轮重解析：用户在面板改了 panel_port 也能跟上
         }
       } catch { /* 看门狗一轮失败不影响下一轮 */ }
     }, intervalMs)
@@ -164,9 +175,150 @@ export function stopPanelService() {
     if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null }
   } catch { /* 退出路径不抛 */ }
   try {
+    stopPanelBeacon()
+  } catch { /* 退出路径不抛 */ }
+  try {
     if (managedChild && managedChild.exitCode === null) {
       managedChild.kill()
     }
   } catch { /* 退出路径不抛 */ }
   managedChild = null
+}
+
+// ───────────────────────────────────────────────────────────── 端口信标
+// LS3-263（v6.41.29）：为什么需要这个信标
+//
+// DSH 侧栏的面板 iframe 由 **client.js（浏览器侧）** 渲染。浏览器侧读不到
+// ~/.brain-memory/config.json —— 没有 fs，且客户端插件拿不到宿主插件配置
+// （dsh-client-modules 明确 "The package accepts no plugin config of its own"）。
+// 于是用户在面板设置页把 panel_port 从 8765 改成别的值后，侧栏 iframe 永远
+// 指 8765 → 面板打不开（本轮修的就是这个）。
+//
+// 这里（Node 宿主侧，能读 config.json、也知道自己用哪个端口起的面板）在
+// **8765 这个稳定地址**上挂一个极小的信标：
+//   · GET /api/ping → 直接回报**真实端口**（带 CORS，浏览器 fetch 能读）；
+//   · 其它路径      → 302 跳到真实端口的同一路径（这样即使页面 CSP 挡掉
+//                     connect-src 让 fetch 读不到 JSON，img 探针与 iframe
+//                     也能靠重定向正常打开面板）。
+// 约束：只在面板真在跑、且 8765 空着的时候才挂；8765 被别的程序占用就静默
+// 放弃（绝不抢端口，也绝不影响面板本身）。任何异常 fail-open。
+const BEACON_PORT = PANEL_PORT_DEFAULT
+let beaconServer = null
+let beaconTargetPort = 0
+let beaconPending = false
+
+/**
+ * 8765 是否已有人在听。
+ *
+ * 为什么**必须**先探测再 listen：Windows 上 Node 的 listen 会带 SO_REUSEADDR，
+ * 已占用端口上的二次 bind **不会报 EADDRINUSE**，而是"成功"并把流量抢过来。
+ * 实测踩到过：真实面板正跑在 8765（/api/ping 回 pid 26552），信标照样 bind
+ * 成功 → 面板自己的 ping 会被信标顶掉。所以这里先 TCP connect 探一下，
+ * 有人就放弃（宁可不挂信标，也绝不碰用户正在跑的面板）。
+ * 探不动（防火墙丢 SYN 一直挂着）按"占用"处理——同样宁可不挂。
+ */
+function _portInUse(port, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (v) => { if (!done) { done = true; resolve(v) } }
+    let sock = null
+    const timer = setTimeout(() => { try { sock && sock.destroy() } catch {} ; finish(true) }, timeoutMs)
+    try {
+      sock = net.connect({ port, host: '127.0.0.1' })
+    } catch {
+      clearTimeout(timer)
+      finish(true)
+      return
+    }
+    sock.once('connect', () => { clearTimeout(timer); try { sock.destroy() } catch {} ; finish(true) })
+    sock.once('error', () => { clearTimeout(timer); finish(false) })
+  })
+}
+
+function _beaconHandler(req, res) {
+  try {
+    const target = Number(beaconTargetPort) || PANEL_PORT_DEFAULT
+    const rawUrl = req.url || '/'
+    const pathOnly = rawUrl.split('?')[0]
+    if (pathOnly === '/api/ping') {
+      // 只回显本机来源的 CORS（与 panel_server._cors_origin 同口径）：
+      // 恶意域名拿不到响应体，也就问不出端口。
+      const body = JSON.stringify({
+        ok: true, app: 'lingshu-panel', port: target, pid: process.pid, beacon: true,
+      })
+      const headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Length': Buffer.byteLength(body),
+      }
+      try {
+        const o = new URL(String(req.headers.origin || ''))
+        if (['127.0.0.1', 'localhost', '::1', '[::1]'].includes(o.hostname)) {
+          headers['Access-Control-Allow-Origin'] = String(req.headers.origin)
+          headers['Vary'] = 'Origin'
+        }
+      } catch { /* 没有 Origin / 非法 Origin：不给 CORS 头 */ }
+      res.writeHead(200, headers)
+      res.end(body)
+      return
+    }
+    res.writeHead(302, {
+      Location: `http://127.0.0.1:${target}${rawUrl.startsWith('/') ? rawUrl : '/' + rawUrl}`,
+      'Cache-Control': 'no-store',
+    })
+    res.end()
+  } catch {
+    try { res.destroy() } catch { /* 信标自身出错不抛 */ }
+  }
+}
+
+/**
+ * 起（或复用）信标，把浏览器指到 `port` 这个真实端口。
+ * 面板自己就在 8765 时不需要信标（等价于旧行为）；8765 被别人占着也不挂。
+ * @param {number} port 面板真实端口
+ * @param {number} [beaconPort] 信标监听端口（默认 8765；仅测试/特殊部署需要改）
+ * @returns {Promise<boolean>} 是否挂上（或已在跑）
+ */
+export async function startPanelBeacon(port, beaconPort = BEACON_PORT) {
+  try {
+    const target = Number(port) || PANEL_PORT_DEFAULT
+    const listenPort = Number(beaconPort) || BEACON_PORT
+    if (!Number.isFinite(target) || target < 1 || target > 65535) return false
+    if (target === listenPort) { stopPanelBeacon(); return false }   // 不需要转发
+    if (beaconServer) { beaconTargetPort = target; return true }      // 已在跑：只改目标
+    if (beaconPending) return false                                   // 上一次还在探测
+    beaconPending = true
+    try {
+      if (await _portInUse(listenPort)) return false   // 有人占着：绝不抢（见 _portInUse 注释）
+      return await new Promise((resolve) => {
+        const srv = http.createServer(_beaconHandler)
+        let settled = false
+        const finish = (v) => { if (!settled) { settled = true; resolve(v) } }
+        srv.once('error', () => { try { srv.close() } catch {} ; finish(false) })
+        srv.once('listening', () => {
+          beaconServer = srv
+          beaconTargetPort = target
+          if (srv.unref) srv.unref()   // 不阻止宿主退出
+          finish(true)
+        })
+        try {
+          srv.listen(listenPort, '127.0.0.1')
+        } catch {
+          try { srv.close() } catch {}
+          finish(false)
+        }
+      })
+    } finally {
+      beaconPending = false
+    }
+  } catch { return false }
+}
+
+/** 关掉信标（宿主退出/面板已回到 8765 时）。 */
+export function stopPanelBeacon() {
+  try {
+    if (beaconServer) { beaconServer.close() }
+  } catch { /* 退出路径不抛 */ }
+  beaconServer = null
+  beaconTargetPort = 0
 }

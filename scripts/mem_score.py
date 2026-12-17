@@ -15,8 +15,9 @@ from core import *  # noqa: F401,F403  （now_ts/HOUR/DAY/DEFAULT_STABILITY 等�
 
 __all__ = [
     "terms", "jaccard", "build_idf", "relevance",
-    "_num", "heuristic_importance", "_imp_key_safe",
+    "_num", "heuristic_importance", "_imp_key_safe", "salience_cap",
     "retention", "activation", "ACTIVATION_FORGET_THRESHOLD", "activation_forget",
+    "validity_expired", "VALIDITY_EXPIRED_FACTOR",
     "_KIND_STABILITY_FACTOR", "_cosine_sim",
 ]
 
@@ -192,6 +193,35 @@ def _num(v, default: float = 0.0) -> float:
     return f
 
 
+# ---------------------------------------------------------------- 显著性降权（LS3-264 M1）
+# 没有 LLM 时的兜底：即使不开事实抽取，也不能让"好的/收到/谢谢"和"我叫 Alice"
+# 一个权重躺进库里。判据复用 mem_extract.salience_check（单一事实源，避免两套词表漂移），
+# 拿不到就返回 None（不降权）——降权是增值，不能因为兄弟模块改动而让写入路径报错。
+_SALIENCE_CAP = {
+    "greeting": 0.15,      # 只有寒暄
+    "ack": 0.15,           # 只有确认声
+    "low_info": 0.30,      # 有效信息过低
+    "question_only": 0.30,  # 单轮只有提问
+}
+
+
+def salience_cap(text: str) -> float | None:
+    """这段文本的"重要性上限"（寒暄/确认声 → 0.15 等）；不是低价值文本返回 None。
+
+    单独导出是为了让调用方（面板/CLI/测试）能解释"为什么这条只有 0.15"。
+    """
+    try:
+        import mem_extract
+        sal = mem_extract.salience_check(text)
+    except Exception:
+        return None
+    if not isinstance(sal, dict) or sal.get("salient"):
+        return None
+    # 空文本不降权：空串本来就走 kind 基线（"unknown_kind" → 0.5），
+    # 强行压到 0.15 会让 make_record 对空文本的行为发生无关变化。
+    return _SALIENCE_CAP.get(str(sal.get("kind") or ""))
+
+
 def heuristic_importance(text: str, kind: str, entities=None,
                          correction: bool = False, emotional: float = 0.0) -> float:
     """#42 多维重要性打分：写入时就回答"这条记忆有多重要"。
@@ -221,6 +251,17 @@ def heuristic_importance(text: str, kind: str, entities=None,
     # correction 维度：被纠正过的说法是失败闭环第一手证据，起步就该高
     if correction:
         base = max(base, 0.75)
+    # 显著性降权（LS3-264 M1）：寒暄/确认声/单轮提问 → 压上限，无 LLM 时的兜底。
+    # 两条豁免：
+    #   1) correction —— 用户亲手改口的话哪怕只有三个字（"不对，是 B"）也必须保高
+    #      权重，否则改口证据会被自己降权抹掉；
+    #   2) 命中 hot 词（"记住/重要/答应…"）—— 那是**用户明确要求记住**，
+    #      语义上已经否认了"这是寒暄"，不能被词面长度规则盖掉。
+    _hot_hit = any(w in text for w in hot)
+    if not correction and not _hot_hit:
+        _cap = salience_cap(text)
+        if _cap is not None:
+            base = min(base, _cap)
     return max(0.05, min(1.0, round(base, 2)))
 
 
@@ -250,6 +291,34 @@ def retention(m: dict, now: int | None = None) -> float:
 _KIND_STABILITY_FACTOR = {"mistake": 1.5, "relationship": 1.5, "identity": 2.0, "preference": 1.2}
 
 
+def validity_expired(m: dict, now: int | None = None) -> bool:
+    """LS3-264（M2）：这条记忆的「有效期」是否已经过去（`valid_to` 已到）。
+
+    双时态里两件事必须分开（v6.40.1 起 make_record 就写了这两个字段）：
+      · `valid_to` 为 None/缺失 = 仍然算数（老数据 484/484 都是这样，行为不变）
+      · `valid_to <= now`      = 失效：**记得住，但不算数了**
+    坏值（字符串/NaN）一律当"未失效"——宁可多给也不静默判死一条记忆。
+    """
+    if not isinstance(m, dict):
+        return False
+    vt = m.get("valid_to")
+    if vt is None:
+        return False
+    try:
+        v = float(vt)
+    except (TypeError, ValueError):
+        return False
+    if math.isnan(v) or math.isinf(v):
+        return False
+    return v <= _num(now, now_ts())
+
+
+# 失效记忆的唤醒值折扣（LS3-264 M2）：被取代/过了有效期的旧事实**不删除**，
+# 但要显著更难被想起——保留可追溯（`history=True`/`show` 仍能翻到旧值），
+# 又不让它在常规召回里和现行事实同权竞争。
+VALIDITY_EXPIRED_FACTOR = 0.25
+
+
 def activation(m: dict, now: int | None = None) -> float:
     """#43 唤醒值（ACT-R activation + Memory Bear 遗忘引擎）：一条记忆"此刻有多容易被想起"。
 
@@ -257,6 +326,7 @@ def activation(m: dict, now: int | None = None) -> float:
       - importance：写入时打分的多维重要性（#42）
       - R：retention() 的指数衰减（stability 越大衰减越慢）
       - recency_bonus：最近 3 天内被召回过给小额加成（用进废退）
+      - 有效期折扣（LS3-264 M2）：`valid_to` 已过 → ×0.25（不删除，保留可追溯）
     取值 0~1，做梦/归档按它排序决定"谁先被压缩淡忘"，recall 命中则自然回升
     （last_access 更新 → R 回升）。纯计算不改库，只读调用零风险。
     """
@@ -266,7 +336,12 @@ def activation(m: dict, now: int | None = None) -> float:
     # 用进废退：3 天内想起过一次给 +0.08，封顶一次（连续想起靠 R 本身维持）
     idle = now - _num(m.get("last_access"), _num(m.get("created"), now))
     recency = 0.08 if idle <= 3 * DAY else 0.0
-    return round(max(0.0, min(1.0, imp * R + recency)), 4)
+    val = imp * R + recency
+    # M2：时效已过的记忆降权（而非删除）——"我记得，但它已经不算数了"这件事本身
+    # 有价值（可追溯/可解释），所以只在唤醒值上打折，绝不清库。
+    if validity_expired(m, now):
+        val *= VALIDITY_EXPIRED_FACTOR
+    return round(max(0.0, min(1.0, val)), 4)
 
 
 # 唤醒值软处理阈值：做梦时 activation 低于此值的记忆降层/切断关联。

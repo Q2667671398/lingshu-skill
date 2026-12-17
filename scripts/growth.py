@@ -1119,6 +1119,126 @@ def note_stats() -> dict:
     }
 
 
+# ---------------------------------------------------------------- 回看（同月同日）
+def _parse_day(text) -> time.struct_time | None:
+    try:
+        return time.strptime(str(text or "").strip()[:10], "%Y-%m-%d")
+    except Exception:
+        return None
+
+
+def lookback_notes(today: str | None = None, limit: int = 3) -> list:
+    """找出"往年同一天"的旧日记（只读，不改任何数据）。
+
+    排序优先级：去年今天（年差>=1 且同月）> 上个月今天 > 更早的同月同日。
+    每条返回 {nid, date, title, body, mood, gap_days, label}。
+    """
+    base = _parse_day(today or _today())
+    if base is None:
+        return []
+    now_ts_ = time.mktime(base)
+    picked = []
+    for r in load_notes():
+        if str(r.get("type")) != "journal":
+            continue
+        d = _parse_day(r.get("date"))
+        if d is None or d.tm_mday != base.tm_mday:
+            continue
+        gap = int((now_ts_ - time.mktime(d)) // 86400)
+        if gap <= 0:                      # 今天的、或日期在未来的，都不算"回看"
+            continue
+        yd = base.tm_year - d.tm_year
+        if yd >= 1 and d.tm_mon == base.tm_mon:
+            rank, label = 0, "去年今天" if yd == 1 else f"{yd} 年前今天"
+        elif yd == 0 and (base.tm_mon - d.tm_mon) == 1:
+            rank, label = 1, "上个月今天"
+        else:
+            rank, label = 2, str(r.get("date") or "")
+        picked.append((rank, gap, {
+            "nid": r.get("id"), "date": r.get("date"),
+            "title": r.get("title") or "", "body": r.get("body") or "",
+            "mood": r.get("mood") or "", "gap_days": gap, "label": label,
+        }))
+    picked.sort(key=lambda x: (x[0], x[1]))
+    return [x[2] for x in picked[:max(1, int(limit or 1))]]
+
+
+# ---------------------------------------------------------------- 笔记 → 记忆提升
+_PROMOTE_KINDS = (
+    ("mistake", ("踩坑", "翻车", "教训", "失误")),
+    ("preference", ("我喜欢", "别用", "优先选")),
+    ("habit", ("每次都", "例行", "照旧")),
+)
+
+
+def promote_note(nid: str, dry_run: bool = False) -> dict:
+    """把一条笔记提升成长期记忆（幂等：已提升过就跳过）。"""
+    rec = next((r for r in load_notes() if r.get("id") == nid), None)
+    if not rec:
+        return {"ok": False, "error": f"没有这条笔记：{nid}"}
+    tag = f"note:{nid}"
+    kind = ""
+    body = str(rec.get("body") or "")
+    text = (str(rec.get("title") or "") + "\n" + body).strip()
+    for k, keys in _PROMOTE_KINDS:
+        if any(w in text for w in keys):
+            kind = k
+            break
+    if not kind:
+        kind = "episode" if str(rec.get("type") or "") in ("journal", "log") else "insight"
+    if dry_run:
+        return {"ok": True, "dry_run": True, "nid": nid, "kind": kind}
+    try:
+        import memory as _mem
+        for m in _mem.load_all():
+            if tag in (m.get("tags") or []):
+                return {"ok": True, "skipped": True, "nid": nid, "kind": kind}
+    except Exception:
+        pass
+    tags = ["笔记提升", tag]
+    for t in (rec.get("tags") or []):
+        if t not in tags:
+            tags.append(t)
+    try:
+        import memory as _mem
+        mem_id = _mem.remember(text or body or nid, kind, 0.6, tags, [], "user")
+    except Exception as e:                                  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}", "nid": nid}
+        _rec = mem_id[0] if isinstance(mem_id, (tuple, list)) and mem_id else mem_id
+    return {"ok": True, "skipped": False, "nid": nid, "kind": kind,
+            "memory_id": (_rec.get("id") if isinstance(_rec, dict) else str(_rec or ""))}
+
+
+# ---------------------------------------------------------------- 知识复盘到期
+def knowledge_review_due(days: int | None = None, limit: int = 50) -> list:
+    """列出久未复盘的知识（只读）：超过 N 天没动过的条目。"""
+    if days is None:
+        try:
+            days = int(brain.load_config().get("knowledge_review_days", 90) or 90)
+        except Exception:
+            days = 90
+    days = max(1, int(days))
+    span = days * 86400
+    now = brain.now_ts()
+    out = []
+    for r in load_knowledge():
+        if str(r.get("status") or "") == "discarded":
+            continue
+        last = (r.get("reviewed_at") or r.get("last_verified")
+                or r.get("updated") or r.get("created") or 0)
+        try:
+            last = float(last or 0)
+        except Exception:
+            last = 0.0
+        over = now - last
+        if over > span:
+            out.append({"id": r.get("id"), "title": r.get("title") or "",
+                        "days_over": int((over - span) // 86400),
+                        "status": r.get("status") or ""})
+    out.sort(key=lambda x: -x["days_over"])
+    return out[:max(1, int(limit or 1))]
+
+
 def digest(days: int = 7) -> str:
     """给 AI 的成长素材包：最近发生了什么、学到什么、写了什么。"""
     now = brain.now_ts()
@@ -1577,6 +1697,10 @@ def _run(argv=None) -> int:
     a.add_argument("id")
     a.add_argument("--note", default="", help="验证方式/来源备注（如：官方文档/实测/引用来源）")
     a.add_argument("--level", choices=EVIDENCE_LEVELS, default=None, help="显式指定等级（默认自动+1）")
+    a = ks.add_parser("review-due", help="列出久未复盘的知识（只读，不改任何条目）")
+    a.add_argument("--days", type=int, default=None,
+                   help="超过多少天没动过就算到期（缺省取 config knowledge_review_days，默认 90）")
+    a.add_argument("--json", action="store_true")
 
     # ---- 笔记
     p = sub.add_parser("note", help="笔记与日志", aliases=["notes"])
@@ -1608,6 +1732,9 @@ def _run(argv=None) -> int:
     a.add_argument("--json", action="store_true", help="输出 JSON（含合并后正文）")
     a = ns.add_parser("digest", help="生成成长素材包")
     a.add_argument("--days", type=int, default=7)
+    a = ns.add_parser("promote", help="把一条笔记提升成长期记忆（幂等：已提升过自动跳过）")
+    a.add_argument("id")
+    a.add_argument("--dry-run", action="store_true", help="只看会判成哪类，不写记忆")
 
     # ---- 技能
     p = sub.add_parser("skill", help="技能自编辑与安装")
@@ -1776,6 +1903,18 @@ def _run(argv=None) -> int:
             print(f"已验证：{rec['id']}  证据等级 {rec['evidence_level']}（已验证 {rec['verified_count']} 次）")
             print(f"  [{rec['topic']}] {rec['title']}")
             return 0
+        if args.act == "review-due":
+            rows = knowledge_review_due(args.days, 50)
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return 0
+            if not rows:
+                print("没有到期待复盘的知识。")
+                return 0
+            print(f"{len(rows)} 条知识该复盘了（只列不改）\n")
+            for r in rows:
+                print(f"{r['id']}  超期 {r['days_over']} 天  [{r['status'] or '-'}] {r['title']}")
+            return 0
         if args.act == "list":
             rows = list_knowledge(args.topic, args.limit)
             if args.json:
@@ -1934,6 +2073,19 @@ def _run(argv=None) -> int:
             return 0
         if args.act == "digest":
             print(digest(args.days))
+            return 0
+        if args.act == "promote":
+            res = promote_note(args.id, dry_run=args.dry_run)
+            if not res.get("ok"):
+                print(res.get("error") or "提升失败。", file=sys.stderr)
+                return 1
+            if res.get("dry_run"):
+                print(f"（预览，未写记忆）{res['nid']} 会提升成 {res['kind']}")
+                return 0
+            if res.get("skipped"):
+                print(f"已提升过，跳过：{res['nid']}（tag note:{res['nid']}）")
+                return 0
+            print(f"已提升成 {res['kind']}：{res['nid']} → 记忆 {res['memory_id']}")
             return 0
 
     # ---------------- skill
