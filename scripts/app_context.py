@@ -1193,7 +1193,15 @@ def autofold(min_pct: float = 60.0, max_turns: int = 3, dry_run: bool = False) -
     path = res.get("path")
     if not path:
         if res.get("ambiguous"):
-            return {"ok": False, "reason": "会话未知", "session_resolution": res}
+            # v6.41.31：**「会话未知」是跳过，不是失败**。
+            # cron 由 DSH 后台 spawn，环境里没有 DSH_SESSION_ID；多会话并行时
+            # resolve_session 会如实判 ambiguous（不拿别人的数字冒充）。
+            # 原来这里返回 ok=False → cron 记 error + 进补跑循环，每小时刷一条。
+            # 但"这一刻分不清是哪个会话"是环境限制、不是任务出错：
+            # 该跳过等下次，不该淹没真错误，也不该白跑子进程。
+            return {"ok": True, "skipped": "session_unknown",
+                    "reason": "会话未知（取不到 DSH_SESSION_ID 且多会话并行，本次跳过）",
+                    "session_resolution": res}
         return {"ok": False, "reason": "找不到会话文件"}
     path = Path(path)
     d = analyze(path)
@@ -1236,6 +1244,8 @@ def render_autofold(r: dict) -> list[str]:
     if r.get("skipped") == "water_low":
         return [f"水位 {r.get('pct')}% < 阈值 {r.get('min_pct')}% —— 不折叠"
                 f"（可折叠轮 {r.get('eligible')} 个待命）"]
+    if r.get("skipped") == "session_unknown":
+        return [f"跳过：{r.get('reason')}"]
     if r.get("skipped") == "no_eligible_turns":
         return [f"水位 {r.get('pct')}% 已过阈值，但没有可折叠的轮（保留区/未结束）"]
     lines = [f"水位 {r.get('pct')}%，可折叠 {r.get('eligible')} 轮；本次处理 {len(r.get('created') or [])} 个："]
