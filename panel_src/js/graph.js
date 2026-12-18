@@ -24,7 +24,12 @@ function nodeColor(n, P){
     const hue = GRAPH.communityHue.get(n.community);
     if (hue != null) return `hsl(${hue},58%,62%)`;
   }
-  const imp = n.importance == null ? 0.5 : n.importance;
+  // v6.41.33：改用**实际重要度**（原始重要度 × 强度折扣，后端算好带过来）。
+  // 用户反馈："重要记忆会降记忆强度，降到一定程度就把重要程度改低点，不然联想老是红色。"
+  // 实测有 26 条强度只有 0.07~0.35 的仍按 importance>=0.8 画成红色。
+  // 没有该字段时退回 importance（老接口/旧缓存仍能显示）。
+  const imp = n.effective_importance != null ? n.effective_importance
+            : (n.importance == null ? 0.5 : n.importance);
   if (imp >= 0.8) return "rgb(" + P.high + ")";
   if (imp >= 0.6) return "rgb(" + P.mid + ")";
   if (imp >= 0.35) return "rgb(" + P.low + ")";

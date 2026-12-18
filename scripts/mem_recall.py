@@ -970,6 +970,20 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
 
 
 
+def _eff_imp(m: dict) -> float:
+    """图谱用的"实际重要度" = 原始重要度 × 强度折扣（v6.41.33）。
+
+    用户反馈：强度掉了就该把重要程度也改低——不然联想图谱全是红色
+    （`imp >= 0.8` 判高，而实测有 26 条强度 0.07~0.35 的仍挂着 0.8+）。
+    算法见 `mem_score.effective_importance`。
+    """
+    try:
+        import mem_score as _ms
+        return _ms.effective_importance(m)
+    except Exception:
+        return float(m.get("importance") or 0.5)
+
+
 def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 max_degree: int | None = None, hide_isolated: bool = False) -> dict:
     # 依赖转发（v6.32.8 拆分）：调用期解析，函数体未改动。
@@ -1573,6 +1587,10 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                    "kind": m.get("kind", ""), "layer": m.get("layer", "hippo"),
                    "pinned": bool(m.get("pinned")),   # v6.31.6：图谱「★永久」筛选依赖此字段
                    "importance": _num(m.get("importance"), 0.5),
+                   # v6.41.33：图谱上色改读"实际重要度"（原始重要度 × 强度折扣）。
+                   # 用户反馈："重要记忆会降记忆强度，降到一定程度就把重要程度改低点，
+                   # 不然联想老是红色"。实测 26 条强度 0.07~0.35 的仍按 0.8+ 画成红色。
+                   "effective_importance": _eff_imp(m),
                    "emotion": m.get("emotion", ""),
                    "recency": round(retention(m), 2),
                    # 时间轴视图与双时态都用它：这条记忆"什么时候存在的"
