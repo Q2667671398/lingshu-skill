@@ -36,6 +36,10 @@ import core  # noqa: E402
 # bump_lesson_hit（定义在 mem_lesson）——此前只在函数体内裸调用，NameError 被
 # except 吞成 warn，线上日志刷了 1886 次（ACT-R 频次加权从未生效）。
 from mem_score import actr_base_level  # noqa: E402
+# v6.41.33：长期降级要用强度/判据函数，按既有风格逐个导入（不整模块 import，避免命名冲突）
+from mem_score import (should_demote_layer as _should_demote_layer,  # noqa: E402
+                       retention as _retention,  # noqa: E402
+                       DEMOTE_MIN_IDLE_DAYS as _DEMOTE_MIN_IDLE_DAYS)  # noqa: E402
 from mem_lesson import bump_lesson_hit  # noqa: E402
 # 进程内记忆缓存（2026-11-30）：避免单轮会话内重复读盘与重算哈希。
 _load_cache = None
@@ -726,6 +730,58 @@ def review_counts() -> dict:
     return {"memories": len(rep["memories"]), "knowledge": len(rep["knowledge"]),
             "lessons": len(rep.get("lessons", [])),
             "persona": len(rep["persona"])}
+
+
+# ---------------------------------------------------------------- 长期降级（v6.41.33）
+def demote_aged_layers(limit: int = 200, dry_run: bool = False) -> dict:
+    """把「强度已经很低、又闲置够久」的长期记忆退回短期（cortex → hippo）。
+
+    用户反馈：「记忆老是标的长期，记忆强度都变了说明这个事情不重要了，就不需要标长期了。」
+
+    为什么退到 hippo 而不是直接 dust：
+      · 沉默太久只说明"最近用不上"，不说明"错了/没用了"——直接忘掉太粗暴；
+      · 退回短期让它重新参与竞争：再被用到就重新沉淀，用不到就自然被 dream 遗忘。
+
+    为什么要写盘而不是只在读的时候算：
+      · layer 是**持久标签**，用户在列表/注入里看到的就是它；只改读数等于没改；
+      · 每条都写 `layer_demoted_at`/`layer_demoted_reason` 留痕，可用 revive 反悔。
+
+    保护：pinned/frozen/verbatim/identity/correction/待审 一律不动（与既有口径一致）。
+    """
+    if READONLY:
+        raise PermissionError("记忆库当前只读，无法降级。")
+    now = now_ts()
+    picked = []
+    with _locked(HOME / "hippocampus.jsonl"):
+        records = load_all()
+        for m in records:
+            if not isinstance(m, dict):
+                continue
+            try:
+                if not _should_demote_layer(m, now):
+                    continue
+            except Exception:
+                continue
+            picked.append(m)
+            if len(picked) >= max(1, int(limit)):
+                break
+        if not picked:
+            return {"ok": True, "demoted": 0, "ids": [], "dry_run": bool(dry_run)}
+        ids = [str(m.get("id")) for m in picked]
+        if not dry_run:
+            for m in picked:
+                _ret = _retention(m, now)
+                m["layer"] = "hippo"
+                m["layer_demoted_at"] = now
+                m["layer_demoted_from"] = "cortex"
+                m["layer_demoted_reason"] = (
+                    "强度已降到 %.3f、闲置超过 %d 天——不再算长期沉淀，退回短期重新竞争"
+                    % (_ret, _DEMOTE_MIN_IDLE_DAYS))
+                m["updated"] = now
+            save_all(records)
+            audit_log("system", "demote_layer", ",".join(ids[:5]),
+                      "长期记忆退回短期：%d 条（强度过低且长期未访问）" % len(ids))
+    return {"ok": True, "demoted": len(ids), "ids": ids, "dry_run": bool(dry_run)}
 
 
 def bulk_memory_action(ids: list, action: str, value=None) -> dict:

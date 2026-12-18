@@ -185,6 +185,27 @@ def _cmd_memory(args) -> int:
         return 0
     # LS3-170（v6.28.1）：置顶 = 永久记忆。
     # 底层 pinned 早已受保护（不归档/不丢弃/不合并/不计可回收），这里补 CLI 出口。
+    if mem_cmd == "demote":
+        import memory as _mem_dm
+        try:
+            r = _mem_dm.demote_aged_layers(limit=int(getattr(args, "limit", 200)),
+                                          dry_run=bool(getattr(args, "dry_run", False)))
+        except (PermissionError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not r.get("demoted"):
+            print("没有需要降级的长期记忆（强度都还够，或都还在保护名单里）。")
+            return 0
+        verb = "会降" if getattr(args, "dry_run", False) else "已降"
+        print(f"{verb} {r['demoted']} 条：长期（cortex）→ 短期（hippo）")
+        for _id in r.get("ids") or []:
+            print(f"  {_id}")
+        print("\n  · 降级不等于遗忘：它只是重新回到短期竞争，再被用到就会重新沉淀")
+        print("  · 每条都留痕 layer_demoted_at/reason，可用 `memory show <id>` 查看")
+        if getattr(args, "dry_run", False):
+            print("  · 这是 dry-run，没写盘；去掉 --dry-run 才真降")
+        return 0
+
     if mem_cmd in ("pin", "unpin"):
         import memory as _mem_pin
         try:

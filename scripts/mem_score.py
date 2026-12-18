@@ -319,6 +319,74 @@ def validity_expired(m: dict, now: int | None = None) -> bool:
 VALIDITY_EXPIRED_FACTOR = 0.25
 
 
+# ---------------------------------------------------------------- 有效重要度（v6.41.33）
+# 用户反馈：「重要记忆会降记忆强度，降到一定程度就把重要程度改低点，不然联想老是红色；
+#            记忆老是标的长期，强度都变了说明不重要了，就不需要标长期。」
+#
+# 实测：cortex 里 26 条「强度 < 0.35 但 importance >= 0.8」→ 图谱全红。
+# 根因：retention 按艾宾浩斯掉，importance 只在 repeat>=3 时每召回降 0.02，
+#      两者彻底脱钩；layer="cortex" 又是单向门（只升不降）。
+#
+# 这里给"当前该有多重视"一个**纯函数**读数，不改存量数据：
+#   eff = imp * (FLOOR + (1-FLOOR) * retention)
+# 新鲜/常访问（ret=1）→ eff=imp，不惩罚；
+# 久未访问（ret→0）→ eff≈imp*FLOOR，重要度跟着强度一起回落，但保住相对高低。
+IMP_FLOOR = 0.35
+
+
+def effective_importance(m: dict, now: int | None = None) -> float:
+    """当前的实际重要度 = 原始重要度 × 强度折扣（0-FLOOR..1）。
+
+    为什么用乘法而不是 min(imp, ret)：乘法保住**相对高低**（0.9 的仍高于 0.5 的），
+    min() 会把一批记忆压成同一个值，反而丢掉"哪条更重要"的信息。
+    """
+    if not isinstance(m, dict):
+        return 0.0
+    imp = _num(m.get("importance"), 0.5)
+    try:
+        ret = retention(m, now)
+    except Exception:
+        ret = 1.0
+    ret = max(0.0, min(1.0, ret))
+    return round(max(0.0, min(1.0, imp * (IMP_FLOOR + (1.0 - IMP_FLOOR) * ret))), 4)
+
+
+RETENTION_DEMOTE = 0.12      # 强度低于此值才考虑降层（很低了：约等于"想不起来"）
+# 闲置门槛：实测这个库很活跃（cortex 闲置最多只有 23 天），90 天门槛**永远不触发**，
+# 等于这条规则不存在。用户的原意是"强度掉了就说明不重要"，所以**强度是主判据**，
+# 闲置天数只用于挡住"刚记下就恰好强度低"的误伤。
+# 实测这些记忆 **stability 只有 2 天左右**，闲置 5~8 天强度就掉到 0.07~0.09
+# （见 demo 数据），所以 7 天已经足够"考虑过一段日子"；门槛再高反而永远不触发。
+DEMOTE_MIN_IDLE_DAYS = 7
+
+
+def should_demote_layer(m: dict, now: int | None = None) -> bool:
+    """长期（cortex）记忆是否该退回短期（hippo）。
+
+    三条同时满足才降（宁可漏不可误伤）：
+      ① 当前在 cortex；② 强度 < RETENTION_DEMOTE；③ 已 idle > DEMOTE_MIN_IDLE_DAYS
+    保护名单一律不动：pinned / frozen / verbatim / identity / correction / 待审。
+    """
+    if not isinstance(m, dict):
+        return False
+    if str(m.get("layer") or "") != "cortex":
+        return False
+    for k in ("pinned", "frozen", "verbatim"):
+        if m.get(k):
+            return False
+    if str(m.get("kind") or "") in ("identity", "correction"):
+        return False
+    if str(m.get("review") or "") == "pending":
+        return False
+    now = int(now if now is not None else now_ts())
+    try:
+        if retention(m, now) >= RETENTION_DEMOTE:
+            return False
+    except Exception:
+        return False
+    last = _num(m.get("last_access"), _num(m.get("created"), now))
+    return (now - last) >= DEMOTE_MIN_IDLE_DAYS * DAY
+
 def activation(m: dict, now: int | None = None) -> float:
     """#43 唤醒值（ACT-R activation + Memory Bear 遗忘引擎）：一条记忆"此刻有多容易被想起"。
 

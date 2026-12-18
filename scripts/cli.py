@@ -593,6 +593,29 @@ def cmd_startup(query: str = "", budget: int | None = None,
                           level="info")
         except Exception as _e:  # noqa: BLE001
             log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        # v6.41.33：**唤醒时也把「强度已很低」的长期记忆退回短期**。
+        # 用户原话：「记忆老是标的长期，记忆强度都变了说明这个事情不重要了，
+        # 就不需要标长期了」——原来 layer 只升不降，长期变成永久标签。
+        # 放 startup 入口：跟 settle_homeostasis 一样是"自然时间流逝"的结算点，
+        # 不需要每回合跑（有 1 小时时间闸）。
+        try:
+            # 时间闸：1 小时内不重复扫全库（和 settle_homeostasis 同一套思路）
+            _cfg = load_config() or {}
+            _last = float(_cfg.get("layer_demote_at") or 0)
+            if now_ts() - _last >= 3600:
+                _dm = demote_aged_layers()
+                _cfg["layer_demote_at"] = now_ts()
+                try:
+                    atomic_json(HOME / "config.json", _cfg)
+                    invalidate_config_cache()
+                except Exception:
+                    pass
+                if _dm.get("demoted"):
+                    log_event("memory",
+                              "唤醒降级：%d 条长期记忆强度过低 → 退回短期" % _dm["demoted"],
+                              level="info")
+        except Exception as _e:  # noqa: BLE001
+            log_event("memory", f"降级跳过: {_e}", level="warn")
 
     # v6.32.11（LS3-196）：先试面板快路径（省掉整个 import brain）。
     # 只在"正常可写、非 minimal"时试——只读降级与 minimal 有额外语义，走原路径最稳。
@@ -2271,6 +2294,11 @@ def _main(argv=None) -> int:
     p_mem_unfreeze.add_argument("id", help="记忆 id（如 m_xxx）")
     # LS3-170（v6.28.1）：置顶 = 永久记忆。pinned 记忆不随时间衰减、不被归档、
     # 不被淡忘、不被合并、不被回收。适合约定、重大决定、用户明确要求长记的事。
+    # v6.41.33：长期记忆降级（强度掉了就退回短期，不再永久标"长期"）
+    p_mem_demote = mem_sub.add_parser(
+        "demote", help="把强度已很低且长期未访问的「长期」记忆退回短期（cortex→hippo）")
+    p_mem_demote.add_argument("--limit", type=int, default=200, help="本次最多降几条（默认 200）")
+    p_mem_demote.add_argument("--dry-run", action="store_true", help="只报会降哪些，不写盘")
     p_mem_pin = mem_sub.add_parser(
         "pin", help="置顶为永久记忆：不衰减/不归档/不淡忘/不合并/不回收（约定、重大决定用）")
     p_mem_pin.add_argument("id", help="记忆 id（如 m_xxx）")
