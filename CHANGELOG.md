@@ -1,5 +1,55 @@
 # 更新日志
 
+## v6.41.30（2026-12-18）
+
+### 置顶记忆两态：可以被新证据推翻（用户决策）
+
+**用户拍板**：置顶记忆**能被新证据推翻/降级**。
+
+**原问题**（v7 评估 §1.3）：`pinned` 被多道防线**硬锁永久**——
+`forget` 拒、`set_memory_review(discard)` 拒、`dream forget` 拒、归档拒。
+后果：**一条错误或过时的记忆被钉死后，新证据永远进不来**，
+它还会长期占用注入预算并反复影响人格（"置顶是双刃剑"）。
+
+**设计——两态，默认宽松、显式收紧**
+
+| `pinned_mode` | 含义 | 行为 |
+|---|---|---|
+| **`review`**（新默认） | 置顶但**可被新证据推翻** | 被取代时自动降级：`pinned=False` + 留痕 `pinned_downgraded_at/by` |
+| `permanent` | 真"永久"（旧语义） | 新证据不得取代、不可 discard/淡忘/归档/合并，只有 `memory unpin` 能解 |
+
+**向后兼容**：老记录没有 `pinned_mode` 字段 → 按 `review` 处理（这正是用户要的新语义）。
+想要旧的"钉死"就显式 `memory pin <id> --permanent`。
+
+**改动**
+- `memory.py` 新增 `pinned_mode_of()` / `is_pin_locked()` / `_downgrade_pin()`
+- `_mark_superseded()` 里接上降级：**review 模式被取代时自动取消 pinned 并留痕**
+  （permanent 不动，仍由调用方拒绝）
+- 两处硬拒改成按模式：`set_memory_review(discard)` 与 `forget()` ——
+  **只有 permanent 才拒**，review 允许并降级留痕
+- `bulk_memory_action(pin)` 支持 `value="permanent"/"review"`
+- CLI：`memory pin <id> [--permanent]`；输出文案区分两种形态
+- **注入新增 `pinned` 段**（补齐 v7 §1.3 的缺口）：`mem_inject` 从来没碰过 `pinned`，
+  置顶记忆混在 recent/related 里，**账单看不出它占多少预算**。
+  现在永久置顶单独成段（软块 10% 上限，超了能丢），段名进账单 `order`。
+  只收 **permanent**（review 本来就会被普通召回带进来，单列会重复占预算）
+
+**实测（端到端，隔离 HOME）**
+```
+[①] pin(review): pinned=True mode=review
+  改口后 旧记录: pinned=False  superseded_by=True  valid_to=有值
+  降级留痕: downgraded_at=True by=m_...
+[②] pin(permanent): 改口后 pinned=True（仍）superseded_by=False（仍空）✓
+[③] review 置顶 forget()=True；permanent 置顶 forget() 正确拒绝 ✓
+[④] 注入含「置顶的约定」段；账单 pinned 段 52 字符可见 ✓
+```
+
+**顺带修一个测试**：`test_context_stats` 硬编码了 11 段顺序，加段后失败 →
+`SECTION_NAMES` 加 `pinned`。全量 **165/166**（唯一失败仍是 `test_p13_icon_visible` 环境问题）。
+
+**踩的坑**：第一版 `_used_pin` 只在 `if _pins:` 里赋值，
+pins 为空时会 NameError；已改成在判断前赋值。
+
 ## v6.41.29（2026-12-17）
 
 > 本版把待办清单里的**小项 2 个 + 中项 5 个**一次做完（M1/M2/D1/D2/D3 + restore 口径 + 内嵌端口）。

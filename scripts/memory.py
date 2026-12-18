@@ -200,6 +200,47 @@ def adjudicate_op(new_text: str, old_text: str, *,
             "reason": "相似度不足，作为新记忆写入"}
 
 
+# ---------------------------------------------------------------- 置顶两态（v6.41.30）
+# 用户决策：置顶记忆**能被新证据推翻/降级**（见 v7 评估报告 §1.3 的产品决策）。
+PINNED_MODE_REVIEW = "review"        # 置顶，但可被新证据取代（默认）
+PINNED_MODE_PERMANENT = "permanent"  # 真永久：只有用户显式 unpin 能解
+PINNED_MODES = (PINNED_MODE_REVIEW, PINNED_MODE_PERMANENT)
+PINNED_DEFAULT_MODE = PINNED_MODE_REVIEW
+
+
+def pinned_mode_of(rec: dict) -> str:
+    """读一条记忆的置顶模式。老记录没有 `pinned_mode` → 按 `review`（可被推翻）。
+
+    为什么默认是 review 而不是 permanent：用户明确要求"能被新证据推翻"。
+    旧语义的"钉死"仍然可用，但要显式 `memory pin <id> --permanent`。
+    """
+    if not isinstance(rec, dict):
+        return PINNED_DEFAULT_MODE
+    m = str(rec.get("pinned_mode") or "").strip().lower()
+    return m if m in PINNED_MODES else PINNED_DEFAULT_MODE
+
+
+def is_pin_locked(rec: dict) -> bool:
+    """这条置顶是否"锁死"（真永久）。review 模式不算锁死。"""
+    return bool(rec.get("pinned")) and pinned_mode_of(rec) == PINNED_MODE_PERMANENT
+
+
+def _downgrade_pin(old: dict, new_id: str, now: int) -> bool:
+    """新证据取代了置顶记忆 → 降级（取消 pinned 并留痕）。返回是否降过。
+
+    **只在 review 模式下生效**；permanent 一律不动（返回 False），
+    由调用方按原逻辑拒绝或留冲突待审。
+    """
+    if not isinstance(old, dict) or not old.get("pinned"):
+        return False
+    if pinned_mode_of(old) == PINNED_MODE_PERMANENT:
+        return False
+    old["pinned"] = False
+    old["pinned_downgraded_at"] = int(now)
+    old["pinned_downgraded_by"] = str(new_id or "")
+    old["pinned_downgrade_reason"] = "被新证据取代（原为可复核置顶）"
+    return True
+
 def _mark_superseded(old: dict, new_id: str, now: int | None = None) -> dict:
     """LS3-264（M2）：把一条旧记忆标记为"已被新结论取代"——**关系 + 时间一起写**。
 
@@ -223,6 +264,12 @@ def _mark_superseded(old: dict, new_id: str, now: int | None = None) -> dict:
     _now = int(now if now is not None else now_ts())
     old["superseded_by"] = str(new_id or "")
     old["valid_to"] = _now
+    # v6.41.30：置顶两态——review 模式的置顶**允许被新证据推翻**（降级留痕）；
+    # permanent 模式保持旧语义（不动 pin，由调用方拒绝或转冲突待审）。
+    try:
+        _downgrade_pin(old, new_id, _now)
+    except Exception:
+        pass
     # 双时态的起点：只有老记录缺这个字段（新记录 make_record 一定写）。
     if old.get("valid_from") is None:
         try:
@@ -488,9 +535,14 @@ def set_memory_review(mid: str, status: str) -> dict:
             target.pop("conflicts", None)
             target["conflict_flag"] = False
         elif status == "discard":
-            # pinned 不许 discard：与 apply_dream 的 forget 同一道防线
+            # v6.41.30：置顶两态——**只有 permanent 才拒 discard**。
+            # review 模式的置顶"能被新证据推翻"（用户决策），所以允许 discard 并降级留痕。
             if target.get("pinned"):
-                raise ValueError("这条记忆是用户置顶的，不能 discard，请直接 confirm 或手动处理")
+                if is_pin_locked(target):
+                    raise ValueError(
+                        "这条记忆是永久置顶（--permanent）的，不能 discard。"
+                        "如确需处理，先 `memory unpin` 取消置顶。")
+                _downgrade_pin(target, "discard", now_ts())
             target["layer"] = "dust"
             target["forgotten_at"] = now_ts()
             target["review"] = "discarded"
@@ -741,8 +793,13 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
                 m["importance"] = round(max(0.0, min(1.0, imp_val / 10 if imp_val > 1 else imp_val)), 3)
             elif action == "pin":
                 m["pinned"] = True
+                # v6.41.30：置顶两态——value 可指定 "permanent"（真永久、新证据不可推翻）
+                # 或 "review"（默认：可被新证据推翻，被取代时自动降级并留痕）。
+                _mode = str(value or "").strip().lower()
+                m["pinned_mode"] = _mode if _mode in PINNED_MODES else PINNED_DEFAULT_MODE
             elif action == "unpin":
                 m["pinned"] = False
+                m.pop("pinned_mode", None)
             elif action == "freeze":
                 # #28 冻结 = 保留但不主动出现：召回/注入/做梦都不碰，show 仍可查
                 m["frozen"] = True
@@ -3183,10 +3240,14 @@ def forget(memory_id: str) -> bool:
         records = load_all()
         for m in records:
             if m.get("id") == memory_id and m.get("layer") != "dust":
-                if m.get("pinned"):
+                if m.get("pinned") and is_pin_locked(m):
+                    # v6.41.30：只有 permanent 置顶才拒 forgotten；
+                    # review 模式可被推翻 → 允许并降级留痕。
                     raise ValueError(
-                        "这条记忆是用户置顶的，不能移入淡忘区。"
+                        "这条记忆是永久置顶（--permanent）的，不能移入淡忘区。"
                         "如确需淡忘，先取消置顶（或手动处理）。")
+                if m.get("pinned"):
+                    _downgrade_pin(m, "forget", now_ts())
                 m["layer"] = "dust"
                 m["forgotten_at"] = now_ts()
                 m["detail"] = round(max(0.15, _num(m.get("detail"), 1.0) * 0.5), 2)
