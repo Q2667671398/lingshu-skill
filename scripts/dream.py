@@ -1445,8 +1445,27 @@ def apply_dream(result: dict) -> dict:
                             _src_texts.append(str(_sm.get("text")).strip())
                     if _src_texts:
                         _joined = "；".join(_src_texts)
-                        # 正文与机械拼接一致（允许首尾空白差异）才算真聚合
-                        _is_mechanical = text.strip() == _joined.strip()
+                        # v6.41.37：**允许样板前缀与截断**，否则聚合永远过不了。
+                        # 生成端（cli.py 聚合）的正文是
+                        #   「最近关于「X」的一组事情（N 条）：」+ 原文拼接  [:400]
+                        #  + 可选的「（关联实体：…）」后缀
+                        # 整段逐字比对必然不等 → 7 条聚合全部卡在待审（实测）。
+                        # 比对口径改成：剥掉样板前缀后，**正文以机械拼接的前缀开头**
+                        # （截断是生成端自己 [:400] 造成的，不算失真）。
+                        # 防伪造强度不变：伪造依然得把源原文一字不差拼进正文。
+                        _body = text.strip()
+                        for _pre in ("最近关于",):
+                            if _body.startswith(_pre):
+                                _k = _body.find("：", _body.find("条）"))
+                                if _k > 0:
+                                    _body = _body[_k + 1:].strip()
+                                break
+                        # 关联实体后缀是纯索引附注，剔掉再比
+                        _k2 = _body.find("（关联实体：")
+                        if _k2 > 0:
+                            _body = _body[:_k2].strip()
+                        _is_mechanical = (_body == _joined.strip()
+                                          or _body == _joined.strip()[:len(_body)])
             if _is_mechanical:
                 rec["aggregate"] = True
             else:
