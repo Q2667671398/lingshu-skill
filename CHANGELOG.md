@@ -1,5 +1,54 @@
 # 更新日志
 
+## v6.41.36（2026-12-18）
+
+### ① 记忆强度衰减阶梯：cortex → hippo → dust → archive
+
+**用户原话**：「记忆强度变成 0 的就归档，然后长期的强度变成 0 的话就变成短期，
+再减少就变成淡忘，再减少就变成归档，懂我意思吗？」
+
+**上一版只做了 cortex→hippo 一段**，现在补全为整条阶梯。
+
+- `mem_score`：新增 `LADDER_RETENTION = 0.03`（"强度≈0"的阈值——`exp(-Δt/S)` 是
+  渐近趋零、永远不等于 0）、`LAYER_LADDER`、`ladder_next()`
+- `should_demote_layer` 从「只认 cortex」泛化为**全链判定**（非终点层 + 强度<thr + 闲置≥7天）
+- `demote_aged_layers` 改为**每次只降一级**（不再写死 `hippo`），
+  建议理由写明 `from→to`，返回值带 `moves`
+- CLI 输出按真实层级汇总（`会降 76 条（dust→archive×76）`）
+
+**踩到的数据丢失 bug（已修）**：
+`save_all()` 明确跳过 `ARCHIVE_LAYER`（防止整库覆写清空归档）——
+所以把 layer 设成 `archive` 后 `save_all` 会**直接丢掉这条记录**：热层删了、归档没写。
+改走 `_append_archive()` 专用通道，并遵循它的顺序**先写 archive、再从热层删**。
+
+**真实库已执行**：76 条 `dust→archive`；层级现为
+hippo 474 / cortex 145 / dust 124 / archive 902。
+
+**隔离库端到端**：cortex→hippo ✓、hippo→dust ✓、dust→archive ✓、
+再跑一次 archive 不再被选中 ✓、pinned/identity/pending/新鲜 都不动 ✓ → ALL PASS。
+
+### ② 联想图谱层分类补齐 + 归档默认隐藏（可手动打开）
+
+**用户原话**：「联想层数分类有问题，修一下，然后多了有点卡，归档的隐藏掉，
+然后可以手动打开，懂我意思吗？」
+
+**分类问题的根因**：`assoc_graph` 里 `records = [... if layer != "dust"]`
+——**永远排除 dust**，而前端下拉却有「淡忘」这一档 → 选了必然空白。
+同时 `archive` 也进不来（`load_all` 不含它），下拉里也没这一档。
+
+**修法**：
+- `assoc_graph(..., include_dust=False, include_archive=False)`；接口透传 `include_dust`/`include_archive`
+- 前端下拉补 `<option value="archive">归档</option>`
+- 加**「显示归档」勾选框**（默认关）——归档 900+ 条，全量入图会明显变卡；
+  勾上才拉（`&include_archive=1`）
+- 选「淡忘」/「归档」时**重新拉一次数据**（`loadGraph`），否则筛出来是空的
+
+实测：默认 301 节点（cortex 133 / hippo 167）；
+`include_dust=1` → 加 28 条 dust；`include_archive=1` → 加 162 条 archive。
+
+### 验证
+全量测试 **165/166**（唯一失败仍是 `test_p13_icon_visible` 环境问题）。
+
 ## v6.41.34（2026-12-18）
 
 > 本版修用户报的 4 个问题：关联明细 / 面板下滑到设置 / 笔记像日记 / 日志仍报错。

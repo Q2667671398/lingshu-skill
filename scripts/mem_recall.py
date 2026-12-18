@@ -985,7 +985,12 @@ def _eff_imp(m: dict) -> float:
 
 
 def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
-                max_degree: int | None = None, hide_isolated: bool = False) -> dict:
+                max_degree: int | None = None, hide_isolated: bool = False,
+                include_dust: bool = False, include_archive: bool = False) -> dict:
+    # v6.41.36（用户反馈「联想的层数分类有问题」）：原来 `records` 里**永远排除 dust**，
+    # 而前端下拉却有「淡忘」这一档 → 选了必然空白（分类对不上）。
+    # 现在按需纳入；另外 archive 一直进不来（load_all 不含它），现在可显式打开
+    # （默认关：归档 900+ 条，进来会明显变卡）。
     # 依赖转发（v6.32.8 拆分）：调用期解析，函数体未改动。
     DAY = _dep("DAY")
     DEFAULT_STABILITY = _dep("DEFAULT_STABILITY")
@@ -1058,7 +1063,16 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
     ratio = GRAPH_GENERIC_RATIO if generic_ratio is None else float(generic_ratio)
     maxdeg = GRAPH_MAX_DEGREE if max_degree is None else int(max_degree)
 
-    records = [m for m in load_all() if m.get("layer") != "dust"]
+    records = load_all()
+    if not include_dust:
+        records = [m for m in records if m.get("layer") != "dust"]
+    if include_archive:
+        # v6.41.36：归档层显式开关（默认关 —— 实测 900+ 条，进图会很卡）
+        try:
+            records = records + [m for m in load_archive()
+                                if isinstance(m, dict) and m.get("id")]
+        except Exception as _e:  # noqa: BLE001
+            log_event("graph", f"读归档层失败（忽略）：{_e}", level="warn")
     records.sort(key=lambda m: (_num(m.get("importance"), 0.5),
                                 float(retention(m))), reverse=True)
     nodes = records[:limit]

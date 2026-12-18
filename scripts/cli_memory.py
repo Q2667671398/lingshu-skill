@@ -197,11 +197,16 @@ def _cmd_memory(args) -> int:
             print("没有需要降级的长期记忆（强度都还够，或都还在保护名单里）。")
             return 0
         verb = "会降" if getattr(args, "dry_run", False) else "已降"
-        print(f"{verb} {r['demoted']} 条：长期（cortex）→ 短期（hippo）")
+        # v6.41.35：阶梯化后不再是固定的"长期→短期"，按实际变化汇总
+        from collections import Counter as _Counter
+        _moves = _Counter(r.get("moves") or [])
+        _desc = "、".join(f"{k}×{v}" for k, v in _moves.items()) or "逐级下台阶"
+        print(f"{verb} {r['demoted']} 条（{_desc}）")
         for _id in r.get("ids") or []:
             print(f"  {_id}")
-        print("\n  · 降级不等于遗忘：它只是重新回到短期竞争，再被用到就会重新沉淀")
-        print("  · 每条都留痕 layer_demoted_at/reason，可用 `memory show <id>` 查看")
+        print("\n  · 阶梯：长期(cortex) → 短期(hippo) → 淡忘(dust) → 归档(archive)")
+        print("  · 每次只降一级：再被用到就会重新沉淀，用不到就继续往下")
+        print("  · 每条留痕 layer_demoted_at/from/reason，可用 `memory show <id>` 查看")
         if getattr(args, "dry_run", False):
             print("  · 这是 dry-run，没写盘；去掉 --dry-run 才真降")
         return 0

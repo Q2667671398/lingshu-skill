@@ -1846,6 +1846,9 @@ class Handler(BaseHTTPRequestHandler):
                 generic_ratio=_num("generic_ratio", None),
                 max_degree=_num("max_degree", None),
                 hide_isolated=_flag("hide_isolated", True),
+                # v6.41.36：层分类补齐（淡忘可选）+ 归档默认隐藏、手动打开
+                include_dust=_flag("include_dust", False),
+                include_archive=_flag("include_archive", False),
             ))
             return
         if path == "/api/diagnostics":

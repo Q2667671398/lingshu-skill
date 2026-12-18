@@ -37,7 +37,8 @@ import core  # noqa: E402
 # except 吞成 warn，线上日志刷了 1886 次（ACT-R 频次加权从未生效）。
 from mem_score import actr_base_level  # noqa: E402
 # v6.41.33：长期降级要用强度/判据函数，按既有风格逐个导入（不整模块 import，避免命名冲突）
-from mem_score import (should_demote_layer as _should_demote_layer,  # noqa: E402
+from mem_score import (ladder_next as _ladder_next_of,  # noqa: E402
+                       should_demote_layer as _should_demote_layer,  # noqa: E402
                        retention as _retention,  # noqa: E402
                        DEMOTE_MIN_IDLE_DAYS as _DEMOTE_MIN_IDLE_DAYS)  # noqa: E402
 from mem_lesson import bump_lesson_hit  # noqa: E402
@@ -734,13 +735,15 @@ def review_counts() -> dict:
 
 # ---------------------------------------------------------------- 长期降级（v6.41.33）
 def demote_aged_layers(limit: int = 200, dry_run: bool = False) -> dict:
-    """把「强度已经很低、又闲置够久」的长期记忆退回短期（cortex → hippo）。
+    """强度实质归零的记忆，沿阶梯下一层：cortex → hippo → dust → archive。
 
-    用户反馈：「记忆老是标的长期，记忆强度都变了说明这个事情不重要了，就不需要标长期了。」
+    用户原话：「记忆强度变成 0 的就归档，然后长期的强度变成 0 的话就变成短期，
+    再减少就变成淡忘，再减少就变成归档。」
 
-    为什么退到 hippo 而不是直接 dust：
-      · 沉默太久只说明"最近用不上"，不说明"错了/没用了"——直接忘掉太粗暴；
-      · 退回短期让它重新参与竞争：再被用到就重新沉淀，用不到就自然被 dream 遗忘。
+    阶梯语义（为什么一级一级走，而不是一步到底）：
+      · 每一层都是一次"重新竞争"的机会——落到 hippo 还可能被用到而回升，
+        直接跳到 archive 是不可逆的沉底；
+      · 每次只降**一级**，这样强度继续掉才会继续降，避免一次抖动就打到底。
 
     为什么要写盘而不是只在读的时候算：
       · layer 是**持久标签**，用户在列表/注入里看到的就是它；只改读数等于没改；
@@ -771,17 +774,30 @@ def demote_aged_layers(limit: int = 200, dry_run: bool = False) -> dict:
         if not dry_run:
             for m in picked:
                 _ret = _retention(m, now)
-                m["layer"] = "hippo"
+                _from = str(m.get("layer") or "")
+                _to = _ladder_next_of(_from) or "archive"
+                m["layer"] = _to
                 m["layer_demoted_at"] = now
-                m["layer_demoted_from"] = "cortex"
+                m["layer_demoted_from"] = _from
                 m["layer_demoted_reason"] = (
-                    "强度已降到 %.3f、闲置超过 %d 天——不再算长期沉淀，退回短期重新竞争"
-                    % (_ret, _DEMOTE_MIN_IDLE_DAYS))
+                    "强度已降到 %.3f、闲置超过 %d 天——%s 降到 %s"
+                    % (_ret, _DEMOTE_MIN_IDLE_DAYS, _from, _to))
                 m["updated"] = now
+            # ⚠ v6.41.35：降到 archive 的**不能走 save_all**——它故意跳过 ARCHIVE_LAYER
+            # （避免整库覆写把归档文件清空），那样热层删了、归档又没写 → 记忆直接消失。
+            # 走 `_append_archive()` 专用通道，并遵循它的顺序：**先写 archive、再从热层删**。
+            _arch_new = [m for m in picked if m.get("layer") == "archive"]
+            if _arch_new:
+                _append_archive(_arch_new)
             save_all(records)
             audit_log("system", "demote_layer", ",".join(ids[:5]),
-                      "长期记忆退回短期：%d 条（强度过低且长期未访问）" % len(ids))
-    return {"ok": True, "demoted": len(ids), "ids": ids, "dry_run": bool(dry_run)}
+                      "衰减阶梯降级：%d 条（强度过低且长期未访问）" % len(ids))
+    return {"ok": True, "demoted": len(ids), "ids": ids, "dry_run": bool(dry_run),
+            # dry-run 时没写 layer_demoted_from，按当前层+阶梯下一层现算（否则显示 None→x）
+            "moves": [("%s→%s" % (m.get("layer_demoted_from") or m.get("layer"),
+                                  m.get("layer") if m.get("layer_demoted_at")
+                                  else (_ladder_next_of(str(m.get("layer") or "")) or "archive")))
+                      for m in picked]}
 
 
 def bulk_memory_action(ids: list, action: str, value=None) -> dict:

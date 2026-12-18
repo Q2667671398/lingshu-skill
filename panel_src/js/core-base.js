@@ -1826,6 +1826,13 @@ $("graph-search").addEventListener("keydown", e => {
   if (e.key === "Escape"){ e.target.value = ""; graphSearch("", false); e.target.blur(); }
 });
 $("graph-layer").addEventListener("change", graphLayerFilter);
+// v6.41.36：归档层默认隐藏（900+ 条，全量入图会卡）。勾上才拉。
+{
+  const _ga = document.getElementById("graph-archive");
+  if (_ga) _ga.addEventListener("change", () => {
+    if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
+  });
+}
 // 关联路径查找：在当前已加载子图上 BFS，路径渲染成可点节点链 + 边高亮
 $("btn-graph-path").addEventListener("click", () => {
   if (!GRAPH.loaded || !GRAPH.data){ toast("图谱还没加载完", true); return; }

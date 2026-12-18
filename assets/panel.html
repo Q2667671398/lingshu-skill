@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-18 14:44";</script>
+<script>window.__LS_BUILD__ = "12-18 21:18";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -1090,7 +1090,13 @@
               <option value="cortex">长期</option>
               <option value="hippo">短期</option>
               <option value="dust">淡忘</option>
+              <option value="archive">归档</option>
             </select>
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"
+                   title="归档层默认隐藏（实测 900+ 条，全部入图会明显变卡）。想看时勾上。">
+              <input type="checkbox" id="graph-archive" style="accent-color:var(--amber)">
+              <span>显示归档</span>
+            </label>
             <select id="graph-limit" style="width:110px">
               <option value="120">120 节点</option>
               <option value="300" selected>300 节点</option>
@@ -2049,8 +2055,15 @@ async function loadGraph(limit){
   GRAPH.focus = {x: 0, y: 0, z: 0}; GRAPH.target = {x: 0, y: 0, z: 0};
   GRAPH.targetDist = 360;
   try {
+    // v6.41.36：层分类补齐——「淡忘」原来选了必空白（后端永远排除 dust）；
+    // 归档层默认隐藏（900+ 条，进来会卡），勾「显示归档」才拉。
+    const _wantDust = (GRAPH.layerFilter === "dust");
+    const _wantArch = !!(document.getElementById("graph-archive")
+                         && document.getElementById("graph-archive").checked);
     GRAPH.data = await api("/api/graph?limit=" + (limit || 300)
-      + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0"));
+      + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0")
+      + (_wantDust ? "&include_dust=1" : "")
+      + (_wantArch ? "&include_archive=1" : ""));
     GRAPH.stats = GRAPH.data.stats || null;
     // 社区色表：id -> hue。按主题簇上色时用
     GRAPH.communities = GRAPH.data.communities || [];
@@ -2476,6 +2489,12 @@ function graphSearch(q, advance){
 // 层筛选：只显示选定层的节点（空 = 全部）
 function graphLayerFilter(){
   GRAPH.layerFilter = $("graph-layer").value || null;
+  // v6.41.36：淡忘 / 归档这两层默认不在已加载数据里（后端按开关给），
+  // 选中它们要**重新拉一次**，否则筛出来是空的（原来「淡忘」永远空白就是这个原因）。
+  if (GRAPH.layerFilter === "dust" || GRAPH.layerFilter === "archive"){
+    loadGraph(Number(($("graph-limit") || {}).value) || 300);
+    return;
+  }
   const node = GRAPH.data && GRAPH.data.nodes[GRAPH.selected];
   // 切层后焦点/路径可能落在被筛掉的层上：清掉，否则详情卡指着图上看不见的节点、路径线悬空
   if (GRAPH.layerFilter && node && node.layer !== GRAPH.layerFilter){
@@ -4560,6 +4579,13 @@ $("graph-search").addEventListener("keydown", e => {
   if (e.key === "Escape"){ e.target.value = ""; graphSearch("", false); e.target.blur(); }
 });
 $("graph-layer").addEventListener("change", graphLayerFilter);
+// v6.41.36：归档层默认隐藏（900+ 条，全量入图会卡）。勾上才拉。
+{
+  const _ga = document.getElementById("graph-archive");
+  if (_ga) _ga.addEventListener("change", () => {
+    if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
+  });
+}
 // 关联路径查找：在当前已加载子图上 BFS，路径渲染成可点节点链 + 边高亮
 $("btn-graph-path").addEventListener("click", () => {
   if (!GRAPH.loaded || !GRAPH.data){ toast("图谱还没加载完", true); return; }
