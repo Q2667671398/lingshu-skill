@@ -288,6 +288,34 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                             [f"- [{fmt_date(m.get('created', 0))}] {display_text(m)}" for m in _mistakes],
                             0.15)
 
+    # 「置顶的约定」（v6.41.30）：用户明确说"永久记住"的东西。
+    # 为什么单独成段：置顶记忆本来能靠召回碰运气进注，但那样它和普通记忆混在
+    # 一起，**账单看不出它占了多少预算** —— "置顶是双刃剑"（v7 §2.2）要的正是
+    # 这个可见性。软块 10% 上限：超了能被丢，不会挤掉核心段。
+    # 排序：permanent 优先（那是真钉子），再 review（可被新证据推翻的那种）。
+    _bill["sec"] = "pinned"
+    try:
+        # 只收 **permanent**（真钉子）——review 模式的置顶本来就会被普通召回
+        # 自然带进 dynamic/recent，再单独列一遍会重复占预算。
+        # 这也符合两态的语义差别：permanent 是"必须每次看到"，review 是"优先但不保证"。
+        _pins = [m for m in load_all() if isinstance(m, dict) and m.get("pinned")
+                 and not m.get("frozen") and m.get("layer") != "dust"
+                 and str(m.get("pinned_mode") or "review").lower() == "permanent"]
+        _pins.sort(key=lambda m: (
+            1 if str(m.get("pinned_mode") or "review").lower() == "permanent" else 0,
+            -_num(m.get("importance"), 0)))
+        _used_pin = used
+        if _pins:
+            _pin_lines = []
+            for _pm in _pins[:8]:
+                _pin_lines.append(f"- {display_text(_pm)}")
+            used += _soft_block("\n## 置顶的约定（用户明确要求长记，别忘）",
+                                _pin_lines, 0.10)
+        _PINNED_CHARS = _bill.setdefault("pinned_chars", 0)
+        _bill["pinned_chars"] = _used_pin if _pins else 0
+    except Exception as _e:  # noqa: BLE001
+        log_event("inject", f"置顶段装配失败（不影响主链）：{_e}", level="warn")
+
     # 「已经排除的方向」：负空间（v3.58，借自 AOCI-CODE 的 exclude 角色）。
     # 与「我犯过的错」的区别：mistake 是"我做错了什么"，avoid 是"我们决定不做什么"。
     # 单独成块的用处是让 AI 不再反复建议用户已经否掉的路——原来的做法只能靠一条
@@ -1136,7 +1164,7 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     if report is not None:
         # P0 上下文账单汇总：段名顺序固定（缺内容的段记 0，仍列出便于对照）。
         # chars 含该行在 "\n".join 时补的连接换行（首行除外），所以各段之和 == len(_result)。
-        order = ("persona", "rules", "skills", "mistakes", "relationships",
+        order = ("persona", "rules", "skills", "mistakes", "pinned", "relationships",
                  "topics", "recent", "related", "dynamic", "water", "other")
         chars = {k: 0 for k in order}
         for i, part in enumerate(out):

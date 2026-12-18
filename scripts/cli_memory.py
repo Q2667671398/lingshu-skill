@@ -188,7 +188,11 @@ def _cmd_memory(args) -> int:
     if mem_cmd in ("pin", "unpin"):
         import memory as _mem_pin
         try:
-            r = _mem_pin.bulk_memory_action([args.id], mem_cmd)
+            # v6.41.30：pin 时把模式（review/permanent）传下去；unpin 不需要
+            _pin_mode = None
+            if mem_cmd == "pin":
+                _pin_mode = "permanent" if getattr(args, "permanent", False) else "review"
+            r = _mem_pin.bulk_memory_action([args.id], mem_cmd, value=_pin_mode)
         except (LookupError, PermissionError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
@@ -197,10 +201,15 @@ def _cmd_memory(args) -> int:
                   f"{'置顶' if mem_cmd == 'pin' else '未置顶'}状态）。", file=sys.stderr)
             return 1
         if mem_cmd == "pin":
-            print(f"已置顶为永久记忆：{args.id}")
-            print("  永久记忆：不随时间衰减、不被归档、不被淡忘、不被合并、不被回收。")
-            print("  适合：约定、重大决定、用户明确要求长记的事、核心偏好。")
-            print("  取消用 `memory unpin " + str(args.id) + "`；普通教训建议记进知识库。")
+            if _pin_mode == "permanent":
+                print(f"已置顶为【永久】记忆：{args.id}")
+                print("  锁死：新证据不可推翻、不可 discard/淡忘/归档/合并。只有 `memory unpin` 能解。")
+                print("  适合：约定、重大决定、用户明确要求长记的事。")
+            else:
+                print(f"已置顶（可复核）：{args.id}")
+                print("  默认形态：不主动衰减，但**可被新证据推翻**——被取代时自动降级并留痕")
+                print("  （pinned_downgraded_at/by）。想要钉死用 `--permanent`。")
+                print("  取消用 `memory unpin " + str(args.id) + "`。")
         else:
             print(f"已取消永久置顶：{args.id}")
             print("  之后会按重要度/访问频率随时间自然衰减（仍可用 boost 拉回）。")

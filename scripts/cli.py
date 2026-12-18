@@ -2274,6 +2274,10 @@ def _main(argv=None) -> int:
     p_mem_pin = mem_sub.add_parser(
         "pin", help="置顶为永久记忆：不衰减/不归档/不淡忘/不合并/不回收（约定、重大决定用）")
     p_mem_pin.add_argument("id", help="记忆 id（如 m_xxx）")
+    # v6.41.30：置顶两态。默认 review（可被新证据推翻/降级）；
+    # --permanent 才是旧的"钉死"语义（只有显式 unpin 能解）。
+    p_mem_pin.add_argument("--permanent", action="store_true",
+                           help="真永久：新证据不可推翻、不可 discard/淡忘（约定、重大决定用）")
     p_mem_unpin = mem_sub.add_parser(
         "unpin", help="取消永久置顶：恢复随时间自然衰减（教训类仍建议留在知识库）")
     p_mem_unpin.add_argument("id", help="记忆 id（如 m_xxx）")
