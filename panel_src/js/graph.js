@@ -271,8 +271,15 @@ async function loadGraph(limit){
   GRAPH.focus = {x: 0, y: 0, z: 0}; GRAPH.target = {x: 0, y: 0, z: 0};
   GRAPH.targetDist = 360;
   try {
+    // v6.41.36：层分类补齐——「淡忘」原来选了必空白（后端永远排除 dust）；
+    // 归档层默认隐藏（900+ 条，进来会卡），勾「显示归档」才拉。
+    const _wantDust = (GRAPH.layerFilter === "dust");
+    const _wantArch = !!(document.getElementById("graph-archive")
+                         && document.getElementById("graph-archive").checked);
     GRAPH.data = await api("/api/graph?limit=" + (limit || 300)
-      + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0"));
+      + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0")
+      + (_wantDust ? "&include_dust=1" : "")
+      + (_wantArch ? "&include_archive=1" : ""));
     GRAPH.stats = GRAPH.data.stats || null;
     // 社区色表：id -> hue。按主题簇上色时用
     GRAPH.communities = GRAPH.data.communities || [];
@@ -698,6 +705,12 @@ function graphSearch(q, advance){
 // 层筛选：只显示选定层的节点（空 = 全部）
 function graphLayerFilter(){
   GRAPH.layerFilter = $("graph-layer").value || null;
+  // v6.41.36：淡忘 / 归档这两层默认不在已加载数据里（后端按开关给），
+  // 选中它们要**重新拉一次**，否则筛出来是空的（原来「淡忘」永远空白就是这个原因）。
+  if (GRAPH.layerFilter === "dust" || GRAPH.layerFilter === "archive"){
+    loadGraph(Number(($("graph-limit") || {}).value) || 300);
+    return;
+  }
   const node = GRAPH.data && GRAPH.data.nodes[GRAPH.selected];
   // 切层后焦点/路径可能落在被筛掉的层上：清掉，否则详情卡指着图上看不见的节点、路径线悬空
   if (GRAPH.layerFilter && node && node.layer !== GRAPH.layerFilter){

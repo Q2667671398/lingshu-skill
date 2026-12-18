@@ -359,17 +359,43 @@ RETENTION_DEMOTE = 0.12      # 强度低于此值才考虑降层（很低了：�
 # （见 demo 数据），所以 7 天已经足够"考虑过一段日子"；门槛再高反而永远不触发。
 DEMOTE_MIN_IDLE_DAYS = 7
 
+# v6.41.35（用户要求）：**强度归零后的逐级下台阶**。
+#   cortex → hippo → dust → archive
+# retention = exp(-Δt/S) 是渐近趋零，永远不等于 0，所以"归零"取一个很小的阈值。
+# 0.03 ≈ 半衰期后 5 个周期，实质已经想不起来了。
+LADDER_RETENTION = 0.03
+# 阶梯的下一层；最后一层 archive 不再往下走
+LAYER_LADDER = ("cortex", "hippo", "dust", "archive")
 
-def should_demote_layer(m: dict, now: int | None = None) -> bool:
-    """长期（cortex）记忆是否该退回短期（hippo）。
+
+def ladder_next(layer: str) -> str | None:
+    """当前层在衰减阶梯上的下一层；archive 是终点，返回 None。
+
+    阶梯：cortex(长期) → hippo(短期) → dust(淡忘) → archive(归档)
+    """
+    try:
+        i = LAYER_LADDER.index(str(layer or ""))
+    except ValueError:
+        return None
+    return LAYER_LADDER[i + 1] if i + 1 < len(LAYER_LADDER) else None
+
+
+def should_demote_layer(m: dict, now: int | None = None,
+                        retention_thr: float | None = None) -> bool:
+    """这条记忆是否该沿衰减阶梯下台阶（cortex→hippo→dust→archive）。
+
+    用户原话：「记忆强度变成 0 的就归档，长期强度变成 0 就变短期，
+    再减少就变淡忘，再减少就变归档」——所以这是**全链判定**，不再只认 cortex。
 
     三条同时满足才降（宁可漏不可误伤）：
-      ① 当前在 cortex；② 强度 < RETENTION_DEMOTE；③ 已 idle > DEMOTE_MIN_IDLE_DAYS
+      ① 当前层不是终点（archive）；
+      ② 强度 < 阈值（默认 LADDER_RETENTION≈0.03，实质"归零"）；
+      ③ 已 idle ≥ DEMOTE_MIN_IDLE_DAYS
     保护名单一律不动：pinned / frozen / verbatim / identity / correction / 待审。
     """
     if not isinstance(m, dict):
         return False
-    if str(m.get("layer") or "") != "cortex":
+    if ladder_next(str(m.get("layer") or "")) is None:
         return False
     for k in ("pinned", "frozen", "verbatim"):
         if m.get(k):
@@ -379,8 +405,9 @@ def should_demote_layer(m: dict, now: int | None = None) -> bool:
     if str(m.get("review") or "") == "pending":
         return False
     now = int(now if now is not None else now_ts())
+    _thr = float(retention_thr if retention_thr is not None else LADDER_RETENTION)
     try:
-        if retention(m, now) >= RETENTION_DEMOTE:
+        if retention(m, now) >= _thr:
             return False
     except Exception:
         return False

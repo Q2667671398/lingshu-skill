@@ -607,7 +607,13 @@
               <option value="cortex">长期</option>
               <option value="hippo">短期</option>
               <option value="dust">淡忘</option>
+              <option value="archive">归档</option>
             </select>
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"
+                   title="归档层默认隐藏（实测 900+ 条，全部入图会明显变卡）。想看时勾上。">
+              <input type="checkbox" id="graph-archive" style="accent-color:var(--amber)">
+              <span>显示归档</span>
+            </label>
             <select id="graph-limit" style="width:110px">
               <option value="120">120 节点</option>
               <option value="300" selected>300 节点</option>
