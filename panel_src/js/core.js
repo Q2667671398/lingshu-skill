@@ -193,7 +193,7 @@ function renderOverview(){
     const _suffix = [];
     if (Number.isFinite(_tCur) || Number.isFinite(_tRea)) _suffix.push(`性格 ${_pair(_tCur, _tRea)}`);
     if (Number.isFinite(_bCur) || Number.isFinite(_bRea)) _suffix.push(`基准 ${_pair(_bCur, _bRea)}`);
-    mEl.title = "主行=内驱实时值（drives，随经历演化）；性格=traits 当前值（也会随经历漂移）；"
+    mEl.title = "主行=好奇/理智的性格当前值（traits，随经历缓慢漂移）；"
       + "基准=traits_baseline 回归基线（没有基线就不显示）。理智决定深度，好奇心决定广度。";
     // 饱和度告警：后端 saturation_report 判的是 **traits**；drives 走独立字段 drive_alerts。
     // LS3-243：以前这里拿 drives 的数（100/97）贴在"已饱和"后面，而告警依据是 traits(91)
@@ -203,11 +203,13 @@ function renderOverview(){
     const _drvAlerts = Array.isArray(sa.drive_alerts) ? sa.drive_alerts : [];
     const _drvName = { curiosity: "好奇心", reason: "理智", caution: "谨慎" };
     const _satItem = (a, name) => `${esc(name)} ${esc(String(a.value))}（${esc(String(a.edge || ""))}·余 ${esc(String(a.distance ?? "?"))}）`;
-    if (_satAlerts.length || _drvAlerts.length) {
+    if (_satAlerts.length) {   // v6.41.32：只看性格告警（内驱那套不再展示）
       mEl.style.color = "var(--red)";
       const _parts = [];
+      // v6.41.32：**只显示性格（traits）的饱和告警**，不再并列"内驱"。
+      // 用户："怎么都显示好奇不要显示内驱…显示一个就行了，内驱好像没啥意义？"
+      // 两个数值近似（90 vs 92），并列只会让人困惑。
       if (_satAlerts.length) _parts.push("性格 " + _satAlerts.map(a => _satItem(a, a.key)).join("、"));
-      if (_drvAlerts.length) _parts.push("内驱 " + _drvAlerts.map(a => _satItem(a, _drvName[a.key] || a.key)).join("、"));
       // 告警行里性格值已按"哪一项贴边"逐条列出，副注只再补基准/其它，不重复整对数字
       const _subSuffix = _suffix.filter(x => /^基准/.test(x));
       mEl.innerHTML = `<span style="font-weight:bold">⚠ 数值贴近边界</span> · ${_parts.join(" · ")}`
@@ -215,12 +217,18 @@ function renderOverview(){
       const _thr = Number.isFinite(Number(sa.threshold)) ? Math.round(Number(sa.threshold) * 100) + "%" : "";
       mEl.title = `饱和度 ≥ ${_thr}（饱和度 = 1 - min(v,100-v)/50：50 分 = 0，触到 0 或 100 = 1）\n`
         + "性格（traits）：" + (_satAlerts.length ? _satAlerts.map(a => `${a.key}${a.edge}(${a.value})`).join("、") : "无") + "\n"
-        + "内驱（drives）：" + (_drvAlerts.length ? _drvAlerts.map(a => `${_drvName[a.key] || a.key}${a.edge}(${a.value})`).join("、") : "无") + "\n"
         + "后果（软上限 v6.41.5 / LS3-243）：越贴近边界，同向演化的增量按剩余空间等比缩小，但不会锁死、永远还能变；"
         + "建议通过相反方向的事件或人工调整回落。";
     } else {
       mEl.style.color = "";
-      mEl.innerHTML = `好奇心 ${esc(String(_cur ?? "—"))} / 理智 ${esc(String(_rea ?? "—"))}${_suffix.length ? `<span class="sub">（内驱实时 · ${esc(_suffix.join(" · "))}）</span>` : ""}`;
+      // v6.41.32：主行读 **traits（性格）**，副注只留「基准」。
+      // 原来主行是 drives（内驱）、副注又把 traits 和基准一起塞进去，
+      // 一行里三个数（92/90/60）互相打架。现在只有一个数 + 一个基准。
+      const _mainCur = _tCur !== null ? _tCur : _cur;
+      const _mainRea = _tRea !== null ? _tRea : _rea;
+      const _baseNote = (Number.isFinite(_bCur) || Number.isFinite(_bRea))
+        ? `<span class="sub">（基准 ${esc(_pair(_bCur, _bRea))}）</span>` : "";
+      mEl.innerHTML = `好奇 ${esc(String(_mainCur ?? "—"))} / 理智 ${esc(String(_mainRea ?? "—"))}${_baseNote}`;
     }
   }
 
@@ -237,9 +245,9 @@ function renderOverview(){
     const eff = Number(ra.effective), sup = Number(ra.suppress);
     if (sup > 0) {
       rEl.innerHTML = `实际理智 <b style="color:${storm ? "var(--red)" : "var(--amber)"}">${Number.isFinite(eff) ? eff : "—"}</b>` +
-        (sup ? ` · 被情绪压住 ${sup}%（内驱基准 ${Number.isFinite(Number(ra.base)) ? Number(ra.base) : "—"}）` : "") +
+        (sup ? ` · 被情绪压住 ${sup}%（基准 ${Number.isFinite(Number(ra.base)) ? Number(ra.base) : "—"}）` : "") +
         (storm ? ` · <b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "");
-      rEl.title = "实际理智=(内驱理智被情绪压后的值)——杏仁核劫持，压制上限 50%。与上一行「内驱/基准」对照阅读。";
+      rEl.title = "实际理智=(理智被情绪压后的值)——杏仁核劫持，压制上限 50%。与上一行「理智/基准」对照阅读。";
     } else {
       // 无压制时这行没有信息量，收起（避免与 p-mind-cur 重复）
       rEl.innerHTML = storm ? `<b style="color:var(--red)">情绪激动</b>，大事交给用户定` : "";
@@ -314,28 +322,19 @@ function renderOverview(){
   if ($("chk-alerts")) renderChkAlerts(ov.emotion_alerts || []);
 
   const traits = p.traits || {};
-  // UI-SYNC: 概览卡片性格进度条对齐动态内驱值（当存在内驱实时演化时，显示内驱值；并保留初识基线提示）
-  // LS3-243：drives 为 null（还没成形）时别再 `Number(null)=0` 把进度条和标注打成 0。
+  // v6.41.32：**进度条改读 traits（性格）**，不再拿 drives 顶替。
+  // 用户反馈：告警行写「好奇 90」、进度条却是「92」（drives），同一行对不上还在互相打架；
+  // 而且 drives 与 traits 数值近似、又没有基准，**面板上等于重复信息**。
+  // 统一到 traits：它有基准（60）可对照，稳态回归也挂在它身上。
   const _driveNum = (x) => (x === null || x === undefined || x === "") ? null : (Number.isFinite(Number(x)) ? Number(x) : null);
-  const _curShow = _driveNum(mi.curiosity);
-  const _reaShow = _driveNum(mi.reason);
+  const _curShow = null;   // 不再用 drives 顶替（保留变量名免得下游 `_curShow !== null` 报错）
+  const _reaShow = null;
   $("p-traits").innerHTML = Object.keys(traits).length
     ? Object.entries(traits).map(([k, v]) => {
         let val = tval(v);
         let note = "";
-        // LS3-243：这里进度条显示的是驱动值，而 traits 是"性格当前值"（会随经历漂移），
-        // 不是"初识基准"——旧文案把它叫基准，和 traits_baseline 混淆了。
-        if (k === "好奇" && _curShow !== null) {
-          if (_curShow !== val) {
-            note = ` title="性格(traits)当前值: ${val}；此处进度条显示内驱实时值(drives): ${_curShow}"`;
-            val = _curShow;
-          }
-        } else if (k === "理智" && _reaShow !== null) {
-          if (_reaShow !== val) {
-            note = ` title="性格(traits)当前值: ${val}；此处进度条显示内驱实时值(drives): ${_reaShow}"`;
-            val = _reaShow;
-          }
-        }
+        // v6.41.32：进度条直接显示 traits（性格）当前值，不再用 drives 顶替——
+        // 一个数字一个含义，和「基准 60」也能直接对照。
         if (!note && v && typeof v === "object" && v.why) {
           note = ` title="${esc(v.why)}"`;
         }
