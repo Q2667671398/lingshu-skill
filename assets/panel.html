@@ -485,8 +485,18 @@
 .mb4{margin-bottom:4px}
 .mt12{margin-top:12px}
 .mla{margin-left:auto}
+
+/* ---------------------------------------------------------------- v6.41.34
+   主区独立滚动：原来整页滚动 + 侧栏自己也能滚（18 个导航项比视口高），
+   滚轮落在左边就把侧栏滚到底 → 看到「设置」，像"翻页翻到了设置"。
+   现在 .app 定高、main 自己滚；侧栏只在鼠标真的停在它上面时滚。 */
+@media(min-width:981px){
+  .app{height:100vh;overflow:hidden}
+  aside{height:100vh}
+  main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
+}
 </style>
-<script>window.__LS_BUILD__ = "12-18 13:43";</script>
+<script>window.__LS_BUILD__ = "12-18 14:44";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -867,6 +877,10 @@
                但它仍在"全部类型"里，于是笔记页看起来混了一堆记忆内容。
                默认视图排除它，想查时再单独选。 -->
           <option value="archive-trace">归档留痕</option>
+          <!-- v6.41.34：做梦灵感（idea）原来既没选项也没中文名，
+               40 条自动暂存的"做梦灵感（自动暂存）"全堆在"全部类型"里，
+               笔记页第一屏几乎都是它 → 看着像"笔记变成日记/灵感流水"。 -->
+          <option value="idea">做梦灵感</option>
         </select>
         <button type="button" class="ghost" id="note-btn-search">检索</button>
         <button type="button" class="btn" id="note-btn-add">＋ 写笔记</button>
@@ -2283,6 +2297,11 @@ function renderGraph(){
         : e.auto
         ? "rgba(" + P.edge + "," + (edgeHot ? 0.04 + Math.min(0.28, e.weight * 0.07) : 0.025 + Math.min(0.12, e.weight * 0.03)) + ")"
         : "rgba(" + P.edge + "," + (edgeHot ? 0.05 + Math.min(0.4, e.weight * 0.1) : 0.03 + Math.min(0.18, e.weight * 0.04)) + ")";
+    // v6.41.35：**桥接补线画虚线**（evidence=bridge）。
+    // 那些边只说明"为了让图不断开而连上"，不代表内容真的相关；实测占 41%。
+    // 画成虚线，用户一眼就能分清"骨架线"和"真实关联"。
+    const _bridge = (e.evidence === "bridge");
+    if (_bridge) ctx.setLineDash([3, 4]);
     ctx.beginPath(); ctx.moveTo(cx + pa.x, cy + pa.y); ctx.lineTo(cx + pb.x, cy + pb.y); ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;   // 每轮复位：否则星形边的低透明度会漏到后面画的节点上
@@ -8831,9 +8850,15 @@ function renderNotes(rows){
       ? list.filter(_isTrace)                 // 只看归档留痕
       : list.filter(n => n.type === type && !_isTrace(n));   // 正常类型里排除留痕
   } else if (!rows && !type) {
-    list = list.filter(n => !_isTrace(n));    // "全部类型"也排除留痕
+    // v6.41.34：「全部类型」也排除**自动暂存的做梦灵感**。
+    // 理由与排除归档留痕相同：它们有专门的「梦」页，混在笔记里会淹掉
+    // 真正手写的笔记（实测 40 条 vs 83 条真笔记）。想查就选「做梦灵感」。
+    const _isAutoIdea = (n) => n.type === "idea"
+      && /做梦灵感/.test(String(n.title || ""));
+    list = list.filter(n => !_isTrace(n) && !_isAutoIdea(n));
   }
-  const label = {journal: "日记", log: "日志", growth: "复盘"};
+  // v6.41.34：idea 原来没有中文名，界面上直接显示英文 "idea"
+  const label = {journal: "日记", log: "日志", growth: "复盘", idea: "做梦灵感"};
   $("note-list").innerHTML = list.length ? list.map(n => `<article class="mem">
       <div class="mem-body w100">
         <div class="mem-top">

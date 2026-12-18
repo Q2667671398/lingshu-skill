@@ -470,3 +470,13 @@
 .mb4{margin-bottom:4px}
 .mt12{margin-top:12px}
 .mla{margin-left:auto}
+
+/* ---------------------------------------------------------------- v6.41.34
+   主区独立滚动：原来整页滚动 + 侧栏自己也能滚（18 个导航项比视口高），
+   滚轮落在左边就把侧栏滚到底 → 看到「设置」，像"翻页翻到了设置"。
+   现在 .app 定高、main 自己滚；侧栏只在鼠标真的停在它上面时滚。 */
+@media(min-width:981px){
+  .app{height:100vh;overflow:hidden}
+  aside{height:100vh}
+  main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
+}
