@@ -519,6 +519,11 @@ function renderGraph(){
         : e.auto
         ? "rgba(" + P.edge + "," + (edgeHot ? 0.04 + Math.min(0.28, e.weight * 0.07) : 0.025 + Math.min(0.12, e.weight * 0.03)) + ")"
         : "rgba(" + P.edge + "," + (edgeHot ? 0.05 + Math.min(0.4, e.weight * 0.1) : 0.03 + Math.min(0.18, e.weight * 0.04)) + ")";
+    // v6.41.35：**桥接补线画虚线**（evidence=bridge）。
+    // 那些边只说明"为了让图不断开而连上"，不代表内容真的相关；实测占 41%。
+    // 画成虚线，用户一眼就能分清"骨架线"和"真实关联"。
+    const _bridge = (e.evidence === "bridge");
+    if (_bridge) ctx.setLineDash([3, 4]);
     ctx.beginPath(); ctx.moveTo(cx + pa.x, cy + pa.y); ctx.lineTo(cx + pb.x, cy + pb.y); ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;   // 每轮复位：否则星形边的低透明度会漏到后面画的节点上

@@ -1094,9 +1094,15 @@ function renderNotes(rows){
       ? list.filter(_isTrace)                 // 只看归档留痕
       : list.filter(n => n.type === type && !_isTrace(n));   // 正常类型里排除留痕
   } else if (!rows && !type) {
-    list = list.filter(n => !_isTrace(n));    // "全部类型"也排除留痕
+    // v6.41.34：「全部类型」也排除**自动暂存的做梦灵感**。
+    // 理由与排除归档留痕相同：它们有专门的「梦」页，混在笔记里会淹掉
+    // 真正手写的笔记（实测 40 条 vs 83 条真笔记）。想查就选「做梦灵感」。
+    const _isAutoIdea = (n) => n.type === "idea"
+      && /做梦灵感/.test(String(n.title || ""));
+    list = list.filter(n => !_isTrace(n) && !_isAutoIdea(n));
   }
-  const label = {journal: "日记", log: "日志", growth: "复盘"};
+  // v6.41.34：idea 原来没有中文名，界面上直接显示英文 "idea"
+  const label = {journal: "日记", log: "日志", growth: "复盘", idea: "做梦灵感"};
   $("note-list").innerHTML = list.length ? list.map(n => `<article class="mem">
       <div class="mem-body w100">
         <div class="mem-top">

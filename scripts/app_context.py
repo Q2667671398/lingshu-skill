@@ -1423,20 +1423,32 @@ def run(args) -> int:
     last = {k: res.get(k) for k in ("session_id", "source", "authoritative", "ambiguous",
                                     "reason", "candidates")}
     path = res.get("path")
+    # v6.41.34：**后台例行任务「会话未知」不是失败**（真正的根因在这里，不在 autofold() 内部）。
+    # cron 由 DSH 后台 spawn，环境里没有 DSH_SESSION_ID；多会话并行时 resolve_session
+    # 如实判 ambiguous。上一版我只改了 autofold() 函数内部，但 `run()` 在这之前就
+    # `return 2` 了 → 那段代码根本走不到，日志照样每小时刷一条 error。
+    # cron 的成败判据是 code === 0 || code === 10，所以 return 2 = 失败。
+    _bg_task = (str(cmd or "") == "autofold")
     if path is None:
         if res.get("ambiguous"):
             block = render_resolution(res)
             if as_json:
                 print(json.dumps({"error": "session_unknown", "reason": res.get("reason"),
+                                  "skipped": bool(_bg_task),
                                   "candidates": res.get("candidates") or []},
                                  ensure_ascii=False, indent=2))
             else:
                 for line in block:
                     print(line)
+                if _bg_task:
+                    print("\n[跳过] autofold 是后台例行任务：此刻分不清是哪个会话，"
+                          "本次不折叠，下一个周期再试。")
+            if _bg_task:
+                return 0  # 环境限制，不是任务失败
             return 2  # 状态不可得（与"找不到会话文件"同类；cli 约定里 3 = 鉴权拒绝，别占用）
         print("找不到会话文件（~/.dsh/sessions 下没有 session.v4.jsonl.zstd）。"
               "如果 APP 版本不同，可能改了存储格式。", file=__import__("sys").stderr)
-        return 2
+        return 0 if _bg_task else 2
 
     path = Path(path)
     d = analyze(path)

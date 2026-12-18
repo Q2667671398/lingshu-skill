@@ -1244,7 +1244,23 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
     except Exception as exc:  # noqa: BLE001 —— 自举失败不能拖垮整个图
         log_event("growth", f"联想图孤立自举失败：{exc}", level="warn")
 
-    edges.extend(boot_edges)
+    # v6.41.35：**boot 边去重**。
+    # 实测 446 条边里有 11 组完全重复（同 src/dst、同 why、同 shared_rare），
+    # 根因是自举按**节点**跑：处理 A 时 B 是候选 → 加 (A,B)；
+    # 处理 B 时 A 也是候选 → 又加一条 (A,B)，最后 extend 从不比对。
+    # 去重规则：已有边优先（boot 只是补救手段，不该覆盖真实关联）。
+    _seen = set()
+    for _e in edges:
+        if _e.get("src") and _e.get("dst"):
+            _seen.add(tuple(sorted((str(_e["src"]), str(_e["dst"])))))
+    _boot_kept = []
+    for _e in boot_edges:
+        _k = tuple(sorted((str(_e["src"]), str(_e["dst"]))))
+        if _k in _seen:
+            continue
+        _seen.add(_k)
+        _boot_kept.append(_e)
+    edges.extend(_boot_kept)
 
     # 人格只连"最有资格当根"的那几条：真实关联度数最高的记忆（不是全部）。
     # 这样人格稳在中心，但它是**接入**了记忆网络，而不是用放射线假装连通。
@@ -1566,15 +1582,25 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
         fb = int(_num(b.get("forgotten_at"), 0))
         e["t_to"] = ((min(fa, fb) if (fa and fb) else (fa or fb)) or None)
         e["superseded"] = bool(a.get("superseded_by") or b.get("superseded_by"))
+        # 默认是真实关联；下面 merge/boot/anchor 分支会改写
+        e.setdefault("evidence", "real")
         # ---- 边证据：把"为什么连这一条"写成一句人话 ----
+        # v6.41.35：给边标**证据强度**，让用户分清"真关联"与"为连通而补的桥接线"。
+        # 实测 446 条边里 181 条（41%）是"连通合并"，它们只说明"这两条被算法连上了"，
+        # 并不说明"它们真的相关"——原来的 why 文案容易让人误以为是证据。
+        # real = 真实关联（共享实体/标签、手工连线、人格接入）
+        # bridge = 桥接补线（merge/boot），前端画得更淡
         if e.get("anchor"):
             e["why"] = "人格接入点：它是联想度最高的记忆之一"
+            e["evidence"] = "real"
         elif e.get("merge"):
-            e["why"] = "连通合并：这一小簇与主图不连通，按稀有词最近邻接上"
+            e["why"] = "桥接补线（仅为连通性）：这一小簇原本与主图断开，按稀有词最近邻接上，不代表内容相关"
+            e["evidence"] = "bridge"
         elif e.get("boot"):
             cnt = e.get("shared_rare")
-            e["why"] = (f"孤立自举：与它共享 {cnt} 个稀有词" if cnt
-                        else "孤立自举：按稀有词最近邻接上")
+            e["why"] = ((f"桥接补线（仅为连通性）：与它共享 {cnt} 个稀有词" if cnt
+                         else "桥接补线（仅为连通性）：按稀有词最近邻接上"))
+            e["evidence"] = "bridge"
         elif e.get("auto"):
             names = e.get("shared_names") or []
             e["why"] = (("共享 " + "、".join(names[:3]) + ("…" if len(names) > 3 else ""))
