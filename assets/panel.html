@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-19 21:08";</script>
+<script>window.__LS_BUILD__ = "12-19 21:56";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -3509,7 +3509,7 @@ function renderAlerts(ov){
   if (ls.error) items.push(`<b style="color:#e66450">运行错误 ${ls.error} 条</b>：${go("logs", "看日志")}`);
   else if (ls.warn) items.push(`运行警告 ${ls.warn} 条：${go("logs", "看日志")}`);
   const rc = ov.review_counts || {};
-  if (rc.memories) items.push(`<b style="color:var(--amber)">待审核记忆 ${rc.memories} 条</b>：${go("memories", "去记忆页确认/废弃")}`);
+  if (rc.memories) items.push(`<b style="color:var(--amber)">待审核记忆 ${rc.memories} 条</b>：<a href="#" data-goto="memories" data-filter-pending="1" style="color:var(--amber);margin-left:6px">去记忆页确认/废弃 →</a>`);
   if (rc.knowledge) items.push(`<b style="color:var(--amber)">待审核知识 ${rc.knowledge} 条</b>：${go("knowledge", "去知识页确认")}`);
   if (rc.persona) items.push(`<b style="color:var(--amber)">AI 近期改过人格 ${rc.persona} 处</b>：<a href="#" data-goto="persona" data-mark-persona-viewed="1" style="color:var(--amber);margin-left:6px">去人格页查看/回滚 →</a>`);
   if (!items.length) { box.innerHTML = ""; return; }
@@ -3634,9 +3634,24 @@ function renderLayerBar(){
   }).join("");
   const legend = defs.map(([k, label, color]) => {
     const n = Number(lc[k]) || 0;
-    return `<span><span class="dot" style="background:${color}"></span>${label} <b>${n}</b>（${Math.round(n / total * 100)}%）</span>`;
+    const curLayer = ($("layerFilter").value || "").trim();
+    const isActive = curLayer === k;
+    const activeStyle = isActive ? "font-weight:bold;color:var(--text);border-bottom:2px solid " + color : "opacity:.85";
+    return `<span data-click-layer="${k}" style="cursor:pointer;padding:2px 4px;${activeStyle}" title="点击一键只看【${label}】"><span class="dot" style="background:${color}"></span>${label} <b>${n}</b>（${Math.round(n / total * 100)}%）</span>`;
   }).join("");
-  bar.innerHTML = `<div class="layer-bar-track">${segs}</div><div class="layer-bar-legend">${legend}</div>`;
+  bar.innerHTML = `<div class="layer-bar-track">${segs}</div><div class="layer-bar-legend" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:12px">${legend}</div>`;
+
+  // 点击分布条图例直接快捷筛选层级
+  bar.querySelectorAll("[data-click-layer]").forEach(el => {
+    el.onclick = () => {
+      const target = el.dataset.clickLayer;
+      const lf = $("layerFilter");
+      if (lf) {
+        lf.value = (lf.value === target) ? "" : target;
+        lf.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    };
+  });
 
   // 动态热门标签气泡条：随记忆增减实时更新，排除过量内部标签，展现业务高频标签
   renderHotTagsBar();
@@ -3938,9 +3953,20 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-goto]");
   if (!a) return;
   e.preventDefault();
-  // 人格变动通知：点进去查看就标记已读，通知从此消失
+  // 人格变动通知：点进去查看���标记已读，通知从此消失
   if (a.dataset.markPersonaViewed === "1") {
     post("/api/persona/changes-viewed", {}).catch(err => console.error("标记人格通知已读:", err));
+  }
+  // v6.41.43：从概览「待审核记忆 N 条」跳转时，自动选中「只看待审核」并重刷列表
+  if (a.dataset.filterPending === "1") {
+    const pf = $("pendingFilter");
+    if (pf) {
+      pf.value = "1";
+      // 清空可能干扰的其他筛选
+      const lf = $("layerFilter"); if (lf) lf.value = "";
+      const s = $("search"); if (s) s.value = "";
+      pf.dispatchEvent(new Event("change", { bubbles: true }));
+    }
   }
   switchTab(a.dataset.goto);
 });
@@ -4823,6 +4849,11 @@ function bulkUpdateCount(){
     all.checked = total > 0 && n === total;
     all.indeterminate = n > 0 && n < total;
   }
+  // 如果当前没有任何选中，分类下拉框自动重置为默认值
+  if (n === 0) {
+    const selCat = $("bulk-select-category");
+    if (selCat) selCat.value = "";
+  }
   // 没选中时不摆一整排危险按钮：只留「全选 + 提示」，选中后展开全部操作。
   // 空库（一条记忆都没有）连整条都收起来，别占一屏空白。
   const acts = $("bulk-acts"), hint = $("bulk-hint"), bar = $("bulk-bar");
@@ -4907,16 +4938,22 @@ function bulkSelectCategory(spec) {
     }
     S.bulkSel = inverted;
   } else if (spec.startsWith("kind:")) {
+    // 切换分类时先清空之前的勾选，改为单项精准多选
+    S.bulkSel.clear();
     const targetKind = spec.slice(5);
     for (const m of rows) {
       if (String(m.kind) === targetKind) S.bulkSel.add(String(m.id));
     }
   } else if (spec.startsWith("layer:")) {
+    // 切换层级分类时先清空之前的勾选
+    S.bulkSel.clear();
     const targetLayer = spec.slice(6);
     for (const m of rows) {
       if (String(m.layer) === targetLayer) S.bulkSel.add(String(m.id));
     }
   } else if (spec.startsWith("status:")) {
+    // 切换状态多选时先清空之前的勾选
+    S.bulkSel.clear();
     const st = spec.slice(7);
     for (const m of rows) {
       if (st === "pending" && m.review === "pending") S.bulkSel.add(String(m.id));
@@ -4940,7 +4977,14 @@ if (_selCat) {
     const v = _selCat.value;
     if (v) {
       bulkSelectCategory(v);
-      _selCat.value = ""; // 复位为标题，方便下次再次选择
+      const text = _selCat.options[_selCat.selectedIndex]?.text || "";
+      if (v.startsWith("action:")) {
+        _selCat.value = "";
+      } else {
+        // 保留选中项显示，并在右侧计数中明确说明
+        const selectedCount = S.bulkSel ? S.bulkSel.size : 0;
+        toast(`已根据【${text}】勾选 ${selectedCount} 条记忆`);
+      }
     }
   });
 }
