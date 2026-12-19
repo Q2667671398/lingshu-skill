@@ -829,6 +829,17 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         out.append(f"[水位守则] 会话中即记即存；{rv} 补记清点，{dr} 做梦压缩，{es} 封存保底。"
                    + _mode_tail +
                    "用 python scripts/brain.py check-context --used <当前百分比> 逐档检查。")
+        # v6.41.39：把「什么时候该永久」写成可执行清单，随每轮注入提醒（不只写在 SKILL.md）。
+        # minimal 极简档不加；且**只在剩余预算装得下时才加**——
+        # 否则会把 test_p0_8_budget 那种卡死预算的路径顶破（实测 2550>2520 超 30）。
+        _pin_rule = ("[永久清单] 写完记忆若属：身份类/用户明说别忘/已确认的纠正结论 → "
+                     "remember --pin permanent 或 memory pin <id> --permanent；过程细节不 pin。")
+        # 记到 **rules** 段：它是可丢段，预算紧时会被上面的丢弃逻辑一并丢掉，
+        # 不会顶破预算（实测直接追加会让 1400 预算的构成路径 2542>2520）。
+        _prev_sec = _bill.get("sec")
+        _bill["sec"] = "rules"
+        out.append(_pin_rule)
+        _bill["sec"] = _prev_sec
     # v6.29.0（LS3-215）早期预警：过了早期线就不再"顺着聊"，换成省上下文写法。
     # 为什么不等到 60%：重复退化（后半段反复复读同一句）是**长上下文自身**把重复
     # token 的概率抬高的结果，不是快到窗口上限才发生；等到 90% 才喊停时模型已经在
@@ -1046,7 +1057,12 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         return out.secs[i] if i < len(out.secs) else "other"
 
     def _size() -> int:
-        return sum(len(p) for p in out)
+        # v6.41.39：**必须计入 "\n".join 的分隔符**。
+        # 原实现 sum(len(p)) 少了 len(out)-1 个换行，于是判"没超预算"而实际超了：
+        # 实测 before=2496（不含换行）而 len(result)=2542（含 46 个换行），
+        # 正好越过 2520 的线 —— test_p0_8_budget 长期在这个缝隙里抖动
+        #（这条规则被加进后触发）。最终返回的是 "\n".join(out)，所以量它。
+        return sum(len(p) for p in out) + max(0, len(out) - 1)
 
     # 低→高，先丢：dynamic（兜底分类）最先，persona/water/other 永不丢。
     _DROP_PRIORITY = ("dynamic", "skills", "topics", "relationships", "related",

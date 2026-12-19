@@ -1,25 +1,25 @@
 {
-  "version": "6.41.38",
+  "version": "6.41.39",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "29180b21a95e0321d78a49b55cf4f25e39936b03e7b9b64d438f9f3d9cf10f99",
-      "size": 782887
+      "sha256": "db6b60fc19dcb0861033468cdc8c0c93460aaeb0277d530fabeaeb3f13cf2ec3",
+      "size": 785111
     },
     "README.md": {
-      "sha256": "f5c9faa764f9a9319c81117c2c171a13cc8e8be96de63949c76f3a25adb6cedb",
+      "sha256": "ec153814eb0cc7fc98e93d5cce6d288aadda105ddf754632b050d641fddf7cf9",
       "size": 122099
     },
     "SKILL-lite.md": {
-      "sha256": "d78c32547a457582760d99e4784e2f913f05fe72aa16f1c1bdeea5ae4fc87747",
-      "size": 4870
+      "sha256": "ad9dcfe90f8a9832f9c0b260b0ac43156ad9c9e12af89b86375d96829e86f949",
+      "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "30f770d6abdc55da204f8384f33df61ec23a98479d6bbb6b139dd9499782461a",
-      "size": 2439
+      "sha256": "dcaf73112dcd3dce4faccde9efdc0213065c99eb1c23125d6239caa313e91bce",
+      "size": 2654
     },
     "SKILL.md": {
-      "sha256": "ed53b40cc25e30e3f496f8a7e70008d564304677d718e6e324d04cad17d2e361",
-      "size": 31043
+      "sha256": "2476676f34b8e58ba87e35bdd802ff2fab929d662d98bf1912c78985e1d7d2f9",
+      "size": 31502
     },
     "assets/lingshu-icon-192.png": {
       "sha256": "6c22cb44848c7e9582971d18aabc5939af5796da8c656db96e3e6950d51db5ec",
@@ -46,8 +46,8 @@
       "size": 180
     },
     "assets/panel.html": {
-      "sha256": "f63afce4b850a9b92e7e61e227d69be603824ce43dfbc3c2f39cb9902b8906a2",
-      "size": 576568
+      "sha256": "f8f5d10befba867d691a8a79c857053f297610526922ae11bd78bc569aa2a532",
+      "size": 576884
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -153,6 +153,10 @@
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
     },
+    "docs/改进建议-记忆永久性与AI自主判定-2026-12-19.md": {
+      "sha256": "bc1e95653e8c5a400f93b9f70f27502d79f8950a744dc0f5d66509521e1003ae",
+      "size": 9704
+    },
     "docs/裸名隐患扫描-2026-12-16.md": {
       "sha256": "6a223bf768fd7c145ea28cfdc0185c24a3707982d804de3d901013b970e6863b",
       "size": 71876
@@ -178,7 +182,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "821ebfff4cc998422eea5324f479d4f5ba30728d99626b4e28f4c853ebb9e55f",
+      "sha256": "328576412981d6b415bce98beff8a633f20ecc489423753688ecee94e5e26da9",
       "size": 1808
     },
     "scripts/activation.py": {
@@ -242,8 +246,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "728480706c7905b3ed513f2c64c7d6249412c43321c0bc6596a0080cb171e54d",
-      "size": 284724
+      "sha256": "56e4563243bd23244de3b70f37969fe6250cec981424c9384d7afcc9e43ac95a",
+      "size": 286596
     },
     "scripts/cli_backup.py": {
       "sha256": "7e427798e6783bd7b7875e2c6a6cffb1acb3f3906ad9e01e13ff44eb44c58eeb",
@@ -290,8 +294,8 @@
       "size": 17027
     },
     "scripts/dream.py": {
-      "sha256": "d98b184f33b145286a91f89743cdc6328133ab76babf34f7308c5d0b58a2baeb",
-      "size": 88152
+      "sha256": "a3f85d7dadb1e2ccfcb4a490a71e3f2e4fe2cdee536350759c923ee6f83a9942",
+      "size": 88594
     },
     "scripts/emotion.py": {
       "sha256": "d723883c36bf28304f80f4b677e7910aadeedab0590b31ce965197112f64957d",
@@ -394,8 +398,8 @@
       "size": 20506
     },
     "scripts/mem_inject.py": {
-      "sha256": "eebe201be5dfd05c30f6c409b7d61203a4d20c24a952711d28e16a8b589ebf15",
-      "size": 73257
+      "sha256": "2e66abb63f7a24512ba8a0d743f33ca83b61295778fd839f61c9b75748a23101",
+      "size": 74609
     },
     "scripts/mem_lesson.py": {
       "sha256": "c555b8bfc221f577d41a890ea035d6bd07ff5d8a0b4341e59ba33c774b2e0e0e",
@@ -418,8 +422,8 @@
       "size": 8524
     },
     "scripts/memory.py": {
-      "sha256": "9658a7a9547a9114596a1589cad7ee1c9f598e0f6491a0c0ce802acf337c6ecc",
-      "size": 298024
+      "sha256": "e908d84154bc92aab9e01f3e18b5b4698f9ab622d8c48ef883be06f873fe3750",
+      "size": 300047
     },
     "scripts/memory_extras.py": {
       "sha256": "2803c339760593bea4eb8b16faa79c15355f6628de8d4ee043009f408d4719ae",

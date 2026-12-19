@@ -17,7 +17,9 @@ function memCard(m){
     <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
     <div class="mem-body">
       <div class="mem-top">
-        ${m.pinned ? `<span class="badge" style="background:rgba(217,164,65,.22);color:var(--amber);font-weight:600" title="永久记忆：不衰减、不归档、不淡忘、不合并、不回收">★ 永久</span>` : ""}
+        ${m.pinned ? (String(m.pinned_mode || "review").toLowerCase() === "permanent"
+          ? `<span class="badge" style="background:rgba(217,164,65,.22);color:var(--amber);font-weight:600" title="永久记忆（钉死）：不衰减、不归档、不淡忘、不合并、不回收，只有 unpin 能解">★ 永久</span>`
+          : `<span class="badge" style="background:rgba(217,164,65,.12);color:var(--amber)" title="已置顶（可复核）：不主动衰减，但可被新证据推翻并降级留痕">☆ 置顶</span>`) : ""}
         <span class="badge ${cssCls(m.layer)}">${esc(LAYER[m.layer] || m.layer)}</span>
         ${pending ? `<span class="badge" style="background:rgba(230,100,80,.18);color:#e66450" title="AI 整理出来的，还没人工确认，确认前不算事实">待审核</span>` : ""}
         ${m.conflict_flag ? `<span class="badge" style="background:rgba(217,164,65,.18);color:var(--amber)" title="与旧记忆有矛盾，待人工裁决：确认后取代旧说法，废弃则旧说法继续有效">⚔️ 冲突待裁决</span>` : ""}

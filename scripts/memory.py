@@ -230,6 +230,39 @@ def is_pin_locked(rec: dict) -> bool:
     return bool(rec.get("pinned")) and pinned_mode_of(rec) == PINNED_MODE_PERMANENT
 
 
+def resolve_write_pin_mode(kind: str, pin_mode: str | None = None) -> str | None:
+    """写入时决定"要不要顺带置顶"，返回要写入的 pinned_mode；None = 不置顶。
+
+    优先级（低层写入的统一口径，勿在别处另写一份）：
+      · 调用方显式给了 pin_mode → 以调用方为准：`permanent`/`review` 置顶；
+        其它非空值（`none`/`off`/`false`…）表示**明确不想置顶** → 不置顶。
+      · pin_mode 为 None（没显式要求）且 kind == identity → 自动 `permanent`
+        （身份类记忆写一次就该钉死，除非调用方反对）。
+      · 其余情况不置顶。
+    """
+    if pin_mode is not None:
+        _m = str(pin_mode).strip().lower()
+        return _m if _m in PINNED_MODES else None
+    if str(kind or "").strip().lower() == "identity":
+        return PINNED_MODE_PERMANENT
+    return None
+
+
+def _apply_write_pin(rec: dict, kind: str, pin_mode: str | None = None) -> str | None:
+    """把 resolve_write_pin_mode 的结果落到记录上。
+
+    字段与 `bulk_memory_action(action="pin")` 完全一致（pinned=True + pinned_mode），
+    不新增任何字段名——两处置顶必须同一种存法，否则 show/召回各读一半。
+    """
+    if not isinstance(rec, dict):
+        return None
+    mode = resolve_write_pin_mode(kind, pin_mode)
+    if mode:
+        rec["pinned"] = True
+        rec["pinned_mode"] = mode
+    return mode
+
+
 def _downgrade_pin(old: dict, new_id: str, now: int) -> bool:
     """新证据取代了置顶记忆 → 降级（取消 pinned 并留痕）。返回是否降过。
 
@@ -2097,7 +2130,8 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
              fras: dict | None = None,
              source_file: str | None = None,
              avoid: bool = False,
-             refs: list | None = None) -> tuple:
+             refs: list | None = None,
+             pin_mode: str | None = None) -> tuple:
     # LS-008（v5.61）：公共 remember 入口必须在只读模式下立即拒绝写盘！
     # 覆盖 --ro、环境只读降级与 readonly_scope()。
     if READONLY:
@@ -2229,6 +2263,9 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
                     _old_br = str(m.get("branch") or "")
                     if _cur_br and _old_br and _cur_br != _old_br:
                         m.pop("branch", None)
+                # 写入时置顶：显式 pin_mode 优先；identity 类且调用方没显式要求时自动永久。
+                # 合并路径也要落，否则"同一条身份记忆第二次写入"会丢掉置顶。
+                _apply_write_pin(m, kind, pin_mode)
                 save_all(records)
                 # P1：异步补/更新 embedding（文本变了或还没有向量才调度；
                 # 未配置 embed 服务时 _embed_wanted 直接 False，零开销跳过）
@@ -2476,6 +2513,9 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
             raise
         except Exception:
             pass          # 守卫自身出错绝不能拦住记事
+        # 写入时置顶：显式 pin_mode 优先；identity 类且调用方没显式要求时自动 permanent。
+        # 字段走 _apply_write_pin，与 bulk pin 同一套（pinned / pinned_mode）。
+        _apply_write_pin(rec, kind, pin_mode)
         records.append(rec)
         # 联想建链：与历史里词面最相近的几条互挂 links（锁内、传已 load 的快照）
         try:
