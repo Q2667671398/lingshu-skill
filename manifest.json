@@ -1,24 +1,24 @@
 {
-  "version": "6.41.39",
+  "version": "6.41.40",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "db6b60fc19dcb0861033468cdc8c0c93460aaeb0277d530fabeaeb3f13cf2ec3",
-      "size": 785111
+      "sha256": "e308bae137eb687706ee900b54d516b611f67d0d801da92c140ca9ad5ac1a39b",
+      "size": 787214
     },
     "README.md": {
-      "sha256": "ec153814eb0cc7fc98e93d5cce6d288aadda105ddf754632b050d641fddf7cf9",
+      "sha256": "8f0c821c46510f2c5b9d17fa70223116ed5f08a55598ad4197df86acb88560b7",
       "size": 122099
     },
     "SKILL-lite.md": {
-      "sha256": "ad9dcfe90f8a9832f9c0b260b0ac43156ad9c9e12af89b86375d96829e86f949",
+      "sha256": "6edbe6523b87cca9a5dbfaf75947c0b385ef57ea0df7f756ae34a292202f04e3",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "dcaf73112dcd3dce4faccde9efdc0213065c99eb1c23125d6239caa313e91bce",
+      "sha256": "a697f25f5407eb8a893a5d65c49eb3c4c5337830ffa3174571e0db222d89fbb1",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "2476676f34b8e58ba87e35bdd802ff2fab929d662d98bf1912c78985e1d7d2f9",
+      "sha256": "2382940ffbc7da66ec646159710b2236bb7749823d24ff257579ccb88f6f7cb6",
       "size": 31502
     },
     "assets/lingshu-icon-192.png": {
@@ -145,45 +145,17 @@
       "sha256": "f4c466973ebace7aea6d3963d206d2a18b8df557662c7349b162cc3525cd8039",
       "size": 6255
     },
-    "docs/v7设计文档借鉴评估-2026-12-17.md": {
-      "sha256": "5d0a9fbe3d4fdb4b29108e36721ae580a343e4dbad5bba568d53a082aaa6036f",
-      "size": 36104
-    },
     "docs/使用指南.md": {
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
-    },
-    "docs/改进建议-记忆永久性与AI自主判定-2026-12-19.md": {
-      "sha256": "bc1e95653e8c5a400f93b9f70f27502d79f8950a744dc0f5d66509521e1003ae",
-      "size": 9704
-    },
-    "docs/裸名隐患扫描-2026-12-16.md": {
-      "sha256": "6a223bf768fd7c145ea28cfdc0185c24a3707982d804de3d901013b970e6863b",
-      "size": 71876
-    },
-    "docs/记忆与日记改进调研-2026-12-17.md": {
-      "sha256": "9471fb775cb07bfdef547ca574f4009615c4500d3b44fd0a50fe773210e20272",
-      "size": 30427
-    },
-    "docs/记忆数据完整性核查-2026-12-17.md": {
-      "sha256": "1813e8b61b223274f497cc90c8e05428998c8bf51203f0243072568ba417534e",
-      "size": 28107
-    },
-    "docs/设置项真实性核查-2026-12-17.md": {
-      "sha256": "6173854340490f8a64edcbd02674ff19ef9579fcbb9f2ce7de6f3d893b05e6ec",
-      "size": 12653
-    },
-    "docs/面板数据口径核查-2026-12-17.md": {
-      "sha256": "f93fc09076fb1b8e6e9f6021043ff3fc6411939d544c09acd975cee295c95932",
-      "size": 20312
     },
     "index.js": {
       "sha256": "af3dcfd73a1e6d1de029a9b6abfae8df7e2c63ad7f08c05200f896ff7f797657",
       "size": 6007
     },
     "package.json": {
-      "sha256": "328576412981d6b415bce98beff8a633f20ecc489423753688ecee94e5e26da9",
-      "size": 1808
+      "sha256": "9c381cb05c3d0239b0f89e5e60cdef2493308251c64406d42ff97b6bf4aa138f",
+      "size": 2492
     },
     "scripts/activation.py": {
       "sha256": "1c5731d8861adbaf5b127e66a86d09a7f32735e4c717b1337aca099b5f1eb481",

@@ -21,3 +21,28 @@ scripts/_ci_env_probe.py
 scripts/_panel_smoke_v299.py
 垃圾桶/
 _ui_probe/
+
+# ── 内部开发文档：只本地维护，绝不随 npm 包公开（v6.41.40）────────────
+# 背景：.gitignore 已排除这些，但 **.gitignore 不影响 npm**，必须在这里再写一遍，
+# 否则它们照样随包上传（实测 npm pack 里能看见 docs/交接笔记、docs/待办模板、
+# docs/裸名隐患扫描、docs/记忆与日记改进调研、docs/*核查*.md、docs/v7设计文档借鉴评估
+# 以及本次的 docs/改进建议-记忆永久性与AI自主判定）。这些含个人绝对路径与内部过程。
+docs/交接笔记-*.md
+docs/待办模板.md
+docs/修复待办.md
+docs/tgz-*.md
+docs/发布自动化.md
+docs/审核改进待办.md
+docs/npm-发布说明.md
+docs/裸名隐患扫描-*.md
+docs/记忆与日记改进调研-*.md
+docs/记忆数据完整性核查-*.md
+docs/设置项真实性核查-*.md
+docs/面板数据口径核查-*.md
+docs/改进建议-*.md
+docs/v7设计文档借鉴评估-*.md
+docs/拆分施工图-*.md
+docs/外部项目调研与改进建议-*.md
+docs/待办-LS3-*.md
+docs/待办-*.md
+docs/_site/
