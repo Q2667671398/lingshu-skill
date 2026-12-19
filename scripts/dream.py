@@ -905,7 +905,8 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
         for m in records:
             if not m.get("id"):          # 缺 id 的畸形记录不参与巩固/遗忘（但仍原样保留在库）
                 continue
-            if m.get("layer") == "dust" or m.get("pinned"):
+            # v6.41.39：身份记忆与 pinned 同等保护（identity 原仅 6 处，pinned 30 处）
+            if m.get("layer") == "dust" or m.get("pinned") or m.get("kind") == "identity":
                 continue
             # #41 correction 语义：改口记录永不自动淡忘/归档——它是教训提炼的第一手证据
             if m.get("correction"):
@@ -1583,8 +1584,11 @@ def apply_dream(result: dict) -> dict:
             if m.get("layer") != "dust":
                 # pinned 与 dream 主循环同一待遇：用户置顶的不许 AI 梦里淡忘——
                 # 否则 apply.json 里给个 pinned id 就能绕过防线
-                if m.get("pinned"):
-                    applied["rejected"].append(f"拒绝淡忘 {sid}：用户置顶的记忆不参与做梦淡忘")
+                # v6.41.39：身份记忆（kind=identity，如名字/称呼）与 pinned 同等保护——
+                # 它们是不可协商的底层事实，不该被做梦淡忘掉。
+                if m.get("pinned") or m.get("kind") == "identity":
+                    _why = "用户置顶" if m.get("pinned") else "身份类(identity)"
+                    applied["rejected"].append(f"拒绝淡忘 {sid}：{_why}的记忆不参与做梦淡忘")
                     continue
                 # #28 冻结的记忆同样不参与淡忘
                 if m.get("frozen"):

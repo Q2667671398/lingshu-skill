@@ -1482,6 +1482,8 @@ def _main(argv=None) -> int:
                        help="绑定源文件：存当次 sha256；文件变了注入会标「源已变，可能过期」")
     p_rem.add_argument("--avoid", action="store_true",
                        help="负空间：这条是「我们决定不做的事」，注入进「已经排除的方向（别再提）」块")
+    p_rem.add_argument("--pin", choices=["review", "permanent"], default=None,
+                       help="写入后立即置顶为永久记忆（permanent=钉死，review=可被新证据推翻）")
 
     p_learn = sub.add_parser("lesson", help="一条命令记教训：memory(mistake) + knowledge(pending) + note 三写"
                                              "（brain.py learn 已被 growth 组的 learn ask/loop 占用，故名单独成词）")
@@ -2553,7 +2555,7 @@ def _main(argv=None) -> int:
             if not _bp.is_file():
                 print(f"[错误] 批量文件不存在：{_batch_file}", file=sys.stderr)
                 return 1
-            _ok = _fail = _skip = 0
+            _ok = _fail = _skip = _pinned_n = 0
             for ln_no, raw in enumerate(_bp.read_text(encoding="utf-8-sig").splitlines(), 1):
                 raw = raw.strip()
                 if not raw:
@@ -2569,15 +2571,23 @@ def _main(argv=None) -> int:
                         _imp = float(_imp) if _imp is not None else None
                     except (TypeError, ValueError):
                         _imp = None
-                    remember(txt, str(row.get("kind") or "fact"), _imp,
-                             [str(x) for x in (row.get("tags") or [])][:6],
-                             [str(x) for x in (row.get("entities") or [])][:6],
-                             str(row.get("source") or "user"))
+                    # remember 返回 (rec, how)：rec 带 id，置顶要用它（返回值以前被丢掉）
+                    _rec, _how = remember(txt, str(row.get("kind") or "fact"), _imp,
+                                          [str(x) for x in (row.get("tags") or [])][:6],
+                                          [str(x) for x in (row.get("entities") or [])][:6],
+                                          str(row.get("source") or "user"))
+                    # 每行可选 "pin": "permanent"|"review" —— 写完立即置顶（同 bulk pin）
+                    _pin_v = str(row.get("pin") or "").strip().lower()
+                    if _pin_v in ("permanent", "review") and _rec.get("id"):
+                        import memory as _m
+                        _m.bulk_memory_action([_rec["id"]], "pin", value=_pin_v)
+                        _pinned_n += 1
                     _ok += 1
                 except Exception as row_err:
                     print(f"  第 {ln_no} 行失败：{row_err}", file=sys.stderr)
                     _fail += 1
-            print(f"批量导入完成：成功 {_ok} / 失败 {_fail} / 空行跳过 {_skip}")
+            print(f"批量导入完成：成功 {_ok} / 失败 {_fail} / 空行跳过 {_skip}"
+                  + (f" / 已置顶 {_pinned_n}" if _pinned_n else ""))
             audit_log("cli", "remember_batch", str(_bp), f"ok={_ok} fail={_fail}")
             return 0 if _fail == 0 else 2
         # v3.02 #10：--ttl / --review-at 解析。ttl 支持天数（可小数）；
@@ -2628,6 +2638,21 @@ def _main(argv=None) -> int:
         if getattr(args, "correction", False) and how != "merged":
             print("  #41 改口记录：已打 correction 标，永不自动合并/淡忘/归档（教训提炼优先读它）")
         print(f"{'已合并' if how == 'merged' else '已写入'}：{rec['id']} ({rec['layer']}, 重要性 {rec['importance']})")
+        # --pin：写入后立即置顶。复用面板同一条置顶实现（bulk_memory_action），
+        # 不另写一套置顶字段——pin 的存法只有 pinned + pinned_mode 两态。
+        _pin_choice = getattr(args, "pin", None)
+        if _pin_choice:
+            try:
+                import memory as _m
+                _m.bulk_memory_action([rec["id"]], "pin", value=_pin_choice)
+                print("  已置顶为" + ("永久记忆（钉死，需显式取消置顶）"
+                                      if _pin_choice == "permanent"
+                                      else "可复核记忆（可被新证据推翻）"))
+            except Exception as _pin_err:
+                print(f"  ⚠ 置顶失败（记忆已写入，可稍后 memory pin {rec['id']}）：{_pin_err}",
+                      file=sys.stderr)
+        elif rec.get("pinned"):
+            print("  已自动置顶为永久记忆（identity 身份记忆默认钉死；如需可复核请用 --pin review）")
         if rec.get("review_by"):
             print(f"  保质期：{fmt_date(rec['review_by'])} 到期，过期后注入标「待复核」"
                   "（复核确认：memory review-confirm <id>）")
