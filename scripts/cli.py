@@ -1103,6 +1103,42 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     floor = now_ts() - 1 * DAY
     mems = [m for m in load_all() if _num(m.get("created"), 0) >= floor]
 
+    # —— 当日情绪自动盘点（v6.41.40，修「心情 5 天不变」）——————
+    # 根因（12-19 实测）：情绪"生产端"只有 AI 手动 feel / 主动传 --feel /
+    # capture 时的 auto_appraise 三条，daily 本身只消费（emotion_arc）不生产。
+    # AI 哪天忘了喂（12-14~12-19 连续 5 天），emotions.jsonl 零新增，
+    # 旧事件全部衰减完 → mood_now 永远「平静 0%」→ 面板心情死住。
+    # 修法：AI 没传 --feel 时，把当天新增记忆聚合成一段文本，走 auto_appraise
+    # 客观评价；有结论就 feel 一条（snapshot=True 防"平静自我回写"死循环，
+    # 且 20h 闸门防重复）。有真实 feel（feel_added 非空）则跳过——真实事件优先。
+    if not dry_run and not feel_added and mems:
+        try:
+            import emotion as _emo
+            _snap = ((load_persona().get("state") or {}).get("_mood_snap_ts") or 0)
+            if now_ts() - _num(_snap, 0) >= 20 * 3600:
+                _blob = "；".join(str(m.get("text") or "") for m in mems[:40])[:3000]
+                _ev = _emo.auto_appraise(_blob)
+                if _ev and _ev.get("emotion"):
+                    feel(_ev["emotion"], _num(_ev.get("intensity"), 0.25),
+                         why=f"每日自动盘点：当天 {len(mems)} 条记录的主题倾向"
+                             f"（{_ev.get('hits') and ('关键词：' + '、'.join(_ev['hits'][:4])) or '无显著情绪词'}）",
+                         about="每日自动盘点", genesis=False, snapshot=True)
+                    feel_added.append(_ev["emotion"])
+                else:
+                    # v6.41.41：auto_appraise 词表是口语化的（开心/哈哈/谢谢…），
+                    # 工程对话几乎永不命中（实测当天 293 条记忆聚合 3000 字，正负词 0 命中）
+                    # → 自动盘点在工程日形同虚设。兜底：不猜情绪词，按**当天真实产出**
+                    # 给中性基调——记忆 ≥10 条记一条低强度「满足」（踏实感，真实不编造）。
+                    # 强度随产出量微升（0.20→0.35 封顶）；snapshot 防"平静自我回写"。
+                    if len(mems) >= 10:
+                        _inten = min(0.35, 0.20 + len(mems) / 400.0)
+                        feel("满足", _inten,
+                             why=f"每日自动盘点：当天沉淀 {len(mems)} 条记忆，有实质产出，踏实",
+                             about="每日自动盘点", genesis=False, snapshot=True)
+                        feel_added.append("满足")
+        except Exception as _e:
+            log_event("daily", f"当日情绪自动盘点失败（不影响例行）：{_e}", level="warn")
+
     # DIARY-EVOLVE（v5.97）：解除单日死锁！
     # 之前早上跑了一次就把 today 死锁，导致下午晚上做完的大事全被漏掉。
     # 规则：若今天跑过，但记忆数增加了 >=2 条、或者显式 force、或者距上次运行超过 2 小时且有新记忆，

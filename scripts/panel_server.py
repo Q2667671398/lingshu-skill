@@ -3074,6 +3074,18 @@ def _api_memory_edit(self, path, data):
         for key in ("text", "gist", "pinned"):
             if key in data:
                 target[key] = data[key]
+        # v6.41.41：pinned_mode（permanent/review）随 pinned 一起可改。
+        # 之前只收 pinned → 单条/批量 pin 全部落成 review，而前端 toast
+        # 说的是"已置顶为永久记忆"——谎报。白名单校验防手滑写脏值。
+        if "pinned_mode" in data:
+            _pm = str(data["pinned_mode"] or "review").strip().lower()
+            if _pm not in ("permanent", "review"):
+                self._json({"error": "pinned_mode 只能是 permanent / review"}, 400)
+                return
+            target["pinned_mode"] = _pm
+            # 置顶时才允许带模式；取消置顶时模式跟着清掉，避免残留旧值
+            if data.get("pinned") is False:
+                target["pinned_mode"] = "review"
         if "kind" in data:
             kind = str(data["kind"] or "").strip()
             if kind not in brain.KINDS:  # 白名单：防恶意/手滑写入怪异类型
