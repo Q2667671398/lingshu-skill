@@ -1,6 +1,6 @@
 {
   "name": "lingshu-skill",
-  "version": "6.41.39",
+  "version": "6.41.40",
   "description": "Brain-inspired persistent memory, persona and growth system for AI coding agents. Local-only, zero-dependency Python. Requires Python 3.10+.",
   "repository": {
     "type": "git",
@@ -34,7 +34,27 @@
     "!scripts/_scratch/**",
     "!**/_tmp*",
     "!**/_tmp*/**",
-    "!scripts/astrbot_plugin_lingshu/engine/scripts/_*"
+    "!scripts/astrbot_plugin_lingshu/engine/scripts/_*",
+    "!docs/交接笔记-*.md",
+    "!docs/待办模板.md",
+    "!docs/修复待办.md",
+    "!docs/tgz-*.md",
+    "!docs/发布自动化.md",
+    "!docs/审核改进待办.md",
+    "!docs/npm-发布说明.md",
+    "!docs/裸名隐患扫描-*.md",
+    "!docs/记忆与日记改进调研-*.md",
+    "!docs/记忆数据完整性核查-*.md",
+    "!docs/设置项真实性核查-*.md",
+    "!docs/面板数据口径核查-*.md",
+    "!docs/改进建议-*.md",
+    "!docs/v7设计文档借鉴评估-*.md",
+    "!docs/拆分施工图-*.md",
+    "!docs/外部项目调研与改进建议-*.md",
+    "!docs/待办-LS3-*.md",
+    "!docs/待办-*.md",
+    "!docs/_site/**",
+    "!docs/_site/"
   ],
   "scripts": {
     "prepack": "node scripts/run_py.js scripts/npm_prepack.py",
