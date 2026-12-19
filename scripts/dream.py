@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core import *
+from mem_score import terms, jaccard
 
 import core              # 可变路径（WORKING_FILE 等）必须走 core.X：import * 是快照，切 HOME 后会过期
 

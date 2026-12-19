@@ -1299,8 +1299,15 @@ document.addEventListener("click", async (e) => {
       const m = findMem(pin.dataset.pin);
       if (!m) { toast("数据已变化，请刷新", true); return; }
       busy(pin);
-      await api("/api/memory", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: pin.dataset.pin, pinned: !m.pinned})});
-      toast(m.pinned ? "已取消置顶" : "已置顶为永久记忆（不会淡忘/归档/回收）——只 pin 约定、重大决定、核心偏好这类半年后还有用的结论");
+      // v6.41.41：pin 带 pinned_mode——约定/重大决定类用 permanent（真永久），
+      // 其余默认 review（可被新证据推翻）。之前不带模式，后端落 review，
+      // toast 却说"已置顶为永久记忆"——谎报（用户看到的 ★ 和实际状态不符）。
+      // 单条 pin 走 review（保守），批量 pin 有单独入口。
+      const _pm = m.kind === "identity" ? "permanent" : "review";
+      await api("/api/memory", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: pin.dataset.pin, pinned: !m.pinned, pinned_mode: _pm})});
+      toast(m.pinned ? "已取消置顶"
+          : _pm === "permanent" ? "已钉死为★永久（不衰减/不归档/不合并，只有 unpin 能解）"
+          : "已置顶为☆可复核（不主动衰减，可被新证据推翻并降级留痕）——要钉死请编辑为身份类或用批量入口");
       load();
     }
     if (fg) {
@@ -2060,7 +2067,9 @@ function bulkTags(rm){
 }
 $("bulk-tag-add").addEventListener("click", () => bulkTags(false));
 $("bulk-tag-rm").addEventListener("click", () => bulkTags(true));
-$("bulk-pin").addEventListener("click", () => bulkRun("pin", null, null));
+// v6.41.41：批量 pin 传 permanent（bulk_memory_action 的 value 即模式）。
+// 之前传 null → 落 review，与按钮"置顶"的语义不符。
+$("bulk-pin").addEventListener("click", () => bulkRun("pin", "permanent", null));
 $("bulk-unpin").addEventListener("click", () => bulkRun("unpin", null, null));
 $("bulk-freeze").addEventListener("click", () => bulkRun("freeze", null, "冻结选中的记忆？冻结后不参与召回/注入/做梦，但仍可查看与解冻。"));
 $("bulk-unfreeze").addEventListener("click", () => bulkRun("unfreeze", null, null));
@@ -4476,7 +4485,10 @@ async function renderRecommended() {
   const box = $("reco-list");
   if (!box) return;
   let rows = [];
-  try { rows = await api("/api/recommended"); } catch (_) { rows = []; }
+  try { rows = await api("/api/recommended"); } catch (e) {
+      // v6.41.41：失败与"暂无推荐"分开显示，不再静默变空
+      box.innerHTML = `<div class="empty" style="color:var(--red)">推荐列表加载失败：${esc(String(e && e.message || e))} —— <button class="ghost" onclick="renderRecommended()">重试</button></div>`;
+      return; }
   if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ""; return; }
 
   const stepsHtml = (t) => (t.steps || []).length
