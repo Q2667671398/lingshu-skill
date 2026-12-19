@@ -223,6 +223,35 @@
         <label class="sub" style="display:flex;align-items:center;gap:6px;cursor:pointer">
           <input type="checkbox" id="bulk-all"> 全选
         </label>
+        <!-- 分类多选下拉选择器 -->
+        <select id="bulk-select-category" style="font-size:12px;padding:3px 8px;border-radius:6px;background:var(--surface2);color:var(--text);border:1px solid var(--line)" title="按分类快速多选记忆">
+          <option value="">按分类勾选 ▾</option>
+          <optgroup label="—— 记忆类型 (Kind) ——">
+            <option value="kind:episode">💬 会话片段 (episode)</option>
+            <option value="kind:fact">📌 事实记录 (fact)</option>
+            <option value="kind:preference">⭐ 偏好设定 (preference)</option>
+            <option value="kind:insight">💡 思考洞见 (insight)</option>
+            <option value="kind:mistake">⚠️ 经验教训 (mistake)</option>
+            <option value="kind:habit">🌱 习惯模式 (habit)</option>
+          </optgroup>
+          <optgroup label="—— 记忆层级 (Layer) ——">
+            <option value="layer:hippo">🌊 短期记忆 (海马体)</option>
+            <option value="layer:cortex">🧠 长期记忆 (新皮层)</option>
+            <option value="layer:dust">🍂 淡忘区 (未彻底删除)</option>
+            <option value="layer:archive">📦 归档层</option>
+          </optgroup>
+          <optgroup label="—— 状态与属性 ——">
+            <option value="status:pending">⏳ 待审核项</option>
+            <option value="status:pinned">★ 永久/置顶项</option>
+            <option value="status:frozen">❄ 已冻结项</option>
+            <option value="status:low_imp">📉 低重要性 (&lt;4)</option>
+            <option value="status:unhit">👁 零命中/冷记忆</option>
+          </optgroup>
+          <optgroup label="—— 选择操作 ——">
+            <option value="action:invert">🔄 反选当前列表</option>
+            <option value="action:clear">✕ 清空选择</option>
+          </optgroup>
+        </select>
         <span class="sub" id="bulk-count" style="min-width:70px">已选 0 条</span>
         <span class="sub" id="bulk-hint">勾选记忆卡片左侧的复选框，这里会展开全部批量操作</span>
         <div id="bulk-acts" class="hidden" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -237,7 +266,8 @@
           <button type="button" class="ghost" id="bulk-unpin">批量取消置顶</button>
           <button type="button" class="ghost" id="bulk-freeze" title="冻结后不参与召回/注入/做梦，仍可查看">❄ 批量冻结</button>
           <button type="button" class="ghost" id="bulk-unfreeze">批量解冻</button>
-          <button type="button" class="ghost" id="bulk-delete" style="color:var(--red)">批量删除</button>
+          <button type="button" class="ghost" id="bulk-delete" style="color:var(--red)" title="批量移入淡忘区，安全可恢复">批量删除</button>
+          <button type="button" class="ghost" id="bulk-purge" style="color:var(--red);border-color:rgba(201,107,95,.4)" title="批量彻底物理删除（先写入软删除台账留底，彻底清理）">🗑 批量彻底销毁</button>
         </div>
       </div>
       <div id="layer-bar" class="card" style="margin-bottom:14px;padding:10px 16px" title="记忆库各层分布"></div>
@@ -1262,7 +1292,9 @@
   <div class="box">
     <h3 id="edit-title">编辑内容</h3>
     <div class="field"><textarea id="edit-text" rows="8" spellcheck="false"></textarea></div>
-    <div class="row" style="margin-top:16px">
+    <div class="row" style="margin-top:16px;align-items:center">
+      <button type="button" class="ghost" id="edit-delete" style="color:var(--red);border-color:rgba(201,107,95,.4)" title="删除这条记忆">🗑 删除记忆</button>
+      <div style="flex:1"></div>
       <button type="button" class="ghost" id="edit-cancel">取消</button>
       <button type="button" class="btn" id="edit-save">保存</button>
     </div>

@@ -1194,25 +1194,36 @@ $("sidefoot").addEventListener("click", async (e) => {
 // 长文本编辑弹窗：替代 prompt()（prompt 会把多行内容压成单行，还看不清全文）
 let _editCb = null;   // 确认时回调，参数是 textarea 当前值
 let _editCancelCb = null;
-function openTextEditor(title, value, cb, onCancel){
+let _editDeleteCb = null;
+function openTextEditor(title, value, cb, onCancel, onDelete){
   $("edit-title").textContent = title;
   $("edit-text").value = value;
   _editCb = cb;
   _editCancelCb = onCancel || null;
+  _editDeleteCb = onDelete || null;
+  const delBtn = $("edit-delete");
+  if (delBtn) delBtn.classList.toggle("hidden", typeof onDelete !== "function");
   $("edit-modal").classList.remove("hidden");
   $("edit-text").focus();
 }
 $("edit-cancel").addEventListener("click", () => {
   $("edit-modal").classList.add("hidden");
   const cancelCb = _editCancelCb;
-  _editCb = null; _editCancelCb = null;
+  _editCb = null; _editCancelCb = null; _editDeleteCb = null;
   if (cancelCb) cancelCb();
 });
 $("edit-save").addEventListener("click", () => {
   $("edit-modal").classList.add("hidden");
-  const cb = _editCb; _editCb = null; _editCancelCb = null;
+  const cb = _editCb; _editCb = null; _editCancelCb = null; _editDeleteCb = null;
   if (cb) cb($("edit-text").value);
 });
+const _edDel = $("edit-delete");
+if (_edDel) {
+  _edDel.addEventListener("click", () => {
+    const delCb = _editDeleteCb;
+    if (delCb) delCb();
+  });
+}
 
 // FEAT-02: 实体档案弹窗逻辑
 let _entSeq = 0;
@@ -1311,11 +1322,23 @@ document.addEventListener("click", async (e) => {
       load();
     }
     if (fg) {
-      if (!await confirmDialog("把这条记忆移入淡忘区？它会保留模糊的轮廓。")) return;
+      const m = findMem(fg.dataset.forget);
+      const isDust = m && m.layer === "dust";
+      const confirmText = isDust
+        ? `彻底物理删除这条记忆？（不可恢复，软删除台账将记录留底）`
+        : `删除这条记忆？\n删除后移入淡忘区，安全可恢复。`;
+      if (!await confirmDialog(confirmText)) return;
       busy(fg);
-      const r = await api("/api/forget", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: fg.dataset.forget})});
-      if (r.ok) { toast("已淡忘"); load(); }
-      else toast(r.error || "淡忘失败（可能已被删/不存在）", true);
+      if (isDust) {
+        // 在淡忘区直接提供彻底删除（调用 /api/memory/purge）
+        const r = await api("/api/memory/purge", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: fg.dataset.forget, confirm: (fg.dataset.forget || "").slice(0, 8)})});
+        if (r.ok) { toast("已彻底物理删除（台账已留底）"); load(); }
+        else toast(r.error || "物理删除失败", true);
+      } else {
+        const r = await api("/api/forget", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: fg.dataset.forget})});
+        if (r.ok) { toast("已删除（移入淡忘区）"); load(); }
+        else toast(r.error || "删除失败（可能已被删/不存在）", true);
+      }
     }
     if (bo) {
       busy(bo);
@@ -1335,7 +1358,7 @@ document.addEventListener("click", async (e) => {
     if (ed) {
       const m = findMem(ed.dataset.edit);
       if (!m) { toast("数据已变化，请刷新", true); return; }
-      // 用 modal 编辑：多行记忆内容 prompt() 会被压成单行
+      // 用 modal 编辑：多行记忆内容 prompt() 会被压成单行；带删除按钮直接删除
       openTextEditor("修改记忆内容", m.text, async (text) => {
         try {
           busy(ed);
@@ -1343,6 +1366,16 @@ document.addEventListener("click", async (e) => {
           toast("已更新");
           load();
         } catch (err) { console.error("编辑记忆:", err); toast(err.message, true); }
+        finally { idle(ed); }
+      }, null, async () => {
+        if (!await confirmDialog(`删除这条记忆？（${esc((m.display || m.text || "").slice(0, 30))}…）\n删除后移入淡忘区，安全可恢复。`)) return;
+        $("edit-modal").classList.add("hidden");
+        try {
+          busy(ed);
+          const r = await api("/api/forget", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: m.id})});
+          if (r.ok) { toast("已删除（移入淡忘区）"); load(); }
+          else toast(r.error || "删除失败", true);
+        } catch (err) { console.error("删除记忆:", err); toast(err.message, true); }
         finally { idle(ed); }
       });
     }
@@ -2073,7 +2106,100 @@ $("bulk-pin").addEventListener("click", () => bulkRun("pin", "permanent", null))
 $("bulk-unpin").addEventListener("click", () => bulkRun("unpin", null, null));
 $("bulk-freeze").addEventListener("click", () => bulkRun("freeze", null, "冻结选中的记忆？冻结后不参与召回/注入/做梦，但仍可查看与解冻。"));
 $("bulk-unfreeze").addEventListener("click", () => bulkRun("unfreeze", null, null));
-$("bulk-delete").addEventListener("click", () => bulkRun("delete", null, "把选中的记忆全部移入淡忘区？可从淡忘区回捞。"));
+// 分类多选支持（Category Multi-Select）
+function bulkSelectCategory(spec) {
+  if (!spec) return;
+  const rows = S.memRows || [];
+  if (!S.bulkSel) S.bulkSel = new Set();
+  
+  if (spec === "action:clear") {
+    S.bulkSel.clear();
+  } else if (spec === "action:invert") {
+    const visible = bulkVisibleIds();
+    const inverted = new Set();
+    for (const id of visible) {
+      if (!S.bulkSel.has(id)) inverted.add(id);
+    }
+    S.bulkSel = inverted;
+  } else if (spec.startsWith("kind:")) {
+    const targetKind = spec.slice(5);
+    for (const m of rows) {
+      if (String(m.kind) === targetKind) S.bulkSel.add(String(m.id));
+    }
+  } else if (spec.startsWith("layer:")) {
+    const targetLayer = spec.slice(6);
+    for (const m of rows) {
+      if (String(m.layer) === targetLayer) S.bulkSel.add(String(m.id));
+    }
+  } else if (spec.startsWith("status:")) {
+    const st = spec.slice(7);
+    for (const m of rows) {
+      if (st === "pending" && m.review === "pending") S.bulkSel.add(String(m.id));
+      else if (st === "pinned" && m.pinned) S.bulkSel.add(String(m.id));
+      else if (st === "frozen" && m.frozen) S.bulkSel.add(String(m.id));
+      else if (st === "low_imp" && Number(m.importance || 0) < 0.4) S.bulkSel.add(String(m.id));
+      else if (st === "unhit" && (!m.access_count || m.access_count === 0)) S.bulkSel.add(String(m.id));
+    }
+  }
+  
+  // 同步当前 DOM 勾选状态
+  document.querySelectorAll("#mem-list .mem-check").forEach(x => {
+    x.checked = S.bulkSel.has(String(x.dataset.id));
+  });
+  bulkUpdateCount();
+}
+
+const _selCat = $("bulk-select-category");
+if (_selCat) {
+  _selCat.addEventListener("change", () => {
+    const v = _selCat.value;
+    if (v) {
+      bulkSelectCategory(v);
+      _selCat.value = ""; // 复位为标题，方便下次再次选择
+    }
+  });
+}
+
+// 批量删除时，统计所选记忆的分类构成，弹出详细确认
+function getBulkDeleteSummary(ids) {
+  const byId = S.memIndex || {};
+  const kinds = {}, layers = {};
+  let pinnedCnt = 0;
+  for (const id of ids) {
+    const m = byId[id] || (S.memRows || []).find(x => String(x.id) === String(id));
+    if (!m) continue;
+    const k = KIND[m.kind] || m.kind || "其他";
+    kinds[k] = (kinds[k] || 0) + 1;
+    const l = LAYER[m.layer] || m.layer || "活跃";
+    layers[l] = (layers[l] || 0) + 1;
+    if (m.pinned) pinnedCnt++;
+  }
+  const kindSummary = Object.entries(kinds).map(([k, count]) => `${count}条${k}`).join("，");
+  const layerSummary = Object.entries(layers).map(([l, count]) => `${count}条${l}`).join("，");
+  return { kindSummary, layerSummary, pinnedCnt };
+}
+
+$("bulk-delete").addEventListener("click", async () => {
+  const ids = bulkSelected();
+  if (!ids.length) { toast("先勾选要删除的记忆", true); return; }
+  const { kindSummary, layerSummary, pinnedCnt } = getBulkDeleteSummary(ids);
+  let msg = `确定删除选中的 ${ids.length} 条记忆吗？\n\n【分类构成】\n· 类别分布：${kindSummary || "无"}\n· 层级分布：${layerSummary || "无"}\n\n删除后将移入淡忘区（dust），安全不丢失，可随时回捞恢复。`;
+  if (pinnedCnt > 0) {
+    msg += `\n⚠ 其中有 ${pinnedCnt} 条受保护的置顶/永久记忆将被系统安全跳过。`;
+  }
+  bulkRun("delete", null, msg);
+});
+
+const _bulkPurge = $("bulk-purge");
+if (_bulkPurge) {
+  _bulkPurge.addEventListener("click", async () => {
+    const ids = bulkSelected();
+    if (!ids.length) { toast("先勾选要彻底删除的记忆", true); return; }
+    const { kindSummary, layerSummary } = getBulkDeleteSummary(ids);
+    const msg = `🚨 彻底物理删除选中的 ${ids.length} 条记忆？\n\n【所选构成】${kindSummary || "未知"}\n【层级分布】${layerSummary || "未知"}\n\n此操作不可撤销！物理删除前系统会自动写入【软删除台账】留底。\n确定彻底销毁？`;
+    bulkRun("purge", null, msg);
+  });
+}
 
 // ---- "/" 快捷键：非输入框聚焦时，聚焦记忆页搜索框
 document.addEventListener("keydown", e => {
