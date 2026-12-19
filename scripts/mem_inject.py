@@ -8,21 +8,14 @@
     `name = _g("name")` 解决——调用期 getattr(memory, name)；
     **禁止 import 期 import memory**（会成环）；
 
-_BUDGET_OVER_LOGGED = False   # v6.41.21：注入超预算告警的进程内去重
-  - `_PTR_ID_TOKEN` / `INJECT_DYN_MARKER` 两个不可变常量在此复制（字面量，无同步风险）；
-  - memory.py 末尾 `from mem_inject import *` 回灌 build_injection，保留调用面。
-
-⚠ 施工血泪（同一天两次失败，别重走）：
-  v1 用正则替换源码文本 → 把中文文案里的同名单词也改了，语法崩；
-  v2 用 AST 按行列改写 Name → f-string 里 `f"{recall(x)}"` 被改成
-     `f"{_g("recall")(x)}"`，引号嵌套冲突，语法崩；
-  v3（本版）→ **函数体一字不改**，只在开头注入局部别名。f-string、字符串、
-     嵌套表达式全部不受影响。以后拆这类函数一律用这个做法。
 """
 from __future__ import annotations
 
 import hashlib
 import json
+
+_BUDGET_OVER_LOGGED = False   # v6.41.21：注入超预算告警的进程内去重
+_INJECT_DROP_NOTICED = False
 import math
 import re
 import sys
