@@ -849,7 +849,7 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
     if not ids:
         raise ValueError("没有选中任何记忆")
     if action not in ("confirm", "discard", "importance", "add_tags", "remove_tags",
-                      "pin", "unpin", "freeze", "unfreeze", "delete"):
+                      "pin", "unpin", "freeze", "unfreeze", "delete", "purge"):
         raise ValueError("不支持的批量操作")
     # 预校验参数：坏值在动库之前就报清楚，别让 float(None) 之类变成 500
     imp_val = None
@@ -882,7 +882,7 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
             # 单条 forget / set_memory_review(discard) / apply_dream(forget) 都
             # 硬拒置顶记忆，但批量 discard/delete 原来不看 pinned——面板一次
             # 全选就能把置顶记忆扫进淡忘区。现在口径统一：置顶记忆跳过并如实回报。
-            if action in ("discard", "delete") and m.get("pinned") and m.get("layer") != "dust":
+            if action in ("discard", "delete", "purge") and m.get("pinned") and m.get("layer") != "dust":
                 skipped_pinned.append(m["id"])
                 continue
             if action == "confirm":
@@ -917,6 +917,10 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
                     m["layer"] = "dust"
                     m["forgotten_at"] = now_ts()
                     m["detail"] = round(max(0.15, _num(m.get("detail"), 1.0) * 0.5), 2)
+            elif action == "purge":
+                # 批量物理删除：严格先写入软删除台账留底防误删，再从列表移除
+                _ledger_add_strict(m, reason="bulk-purge")
+                _cut_assoc_links(m["id"])
             elif action == "add_tags":
                 cur = [str(t) for t in (m.get("tags") or [])]
                 for t in tag_list:
@@ -928,7 +932,21 @@ def bulk_memory_action(ids: list, action: str, value=None) -> dict:
                 m["tags"] = [str(t) for t in (m.get("tags") or []) if str(t) not in drop]
             updated += 1
         if updated:
-            save_all(records)
+            if action == "purge":
+                # purge 动作：将删除的记录从主记录集中剔除，同时检查清理 archive 副本
+                purged_ids = {m["id"] for m in records if m.get("id") in want and m["id"] not in skipped_pinned}
+                records = [m for m in records if m.get("id") not in purged_ids]
+                save_all(records)
+                try:
+                    with _locked(HOME / "archive.jsonl"):
+                        archive = load_archive()
+                        if any(m.get("id") in purged_ids for m in archive):
+                            archive = [m for m in archive if m.get("id") not in purged_ids]
+                            write_jsonl(HOME / "archive.jsonl", archive)
+                except Exception as _e:
+                    log_event("memory", f"批量彻底删除清理 archive 异常: {_e}", level="warn")
+            else:
+                save_all(records)
             # v4 #32：批量操作审计（含批量 delete/importance 等）
             audit_log("panel", f"bulk_{action}", f"{len(ids)}条", f"成功 {updated} 条")
     return {"updated": updated, "requested": len(ids), "action": action,
