@@ -44,6 +44,7 @@ function memCard(m){
       <!-- 待审核操作（仅待审核时显示） -->
       ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
                 + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+
       <!-- 淡忘区专属操作（仅 dust 层显示） -->
       ${m.layer === "dust" ? (m.folded
           ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
@@ -1057,22 +1058,7 @@ function kgCard(k){
       ${(k.points && k.points.length) ? `<ul class="list">${k.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${(k.tags && k.tags.length) ? `<div class="tags">${k.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
     </div>
-    <div class="acts" style="display:flex;gap:4px;align-items:center">
-      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
-                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
-      ${m.layer === "dust" ? (m.folded
-          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
-          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
-          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
-      <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
-      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
-      <span class="sub" style="display:flex;gap:2px;align-items:center">
-        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
-        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
-        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
-      </span>
-      <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
-    </div>
+    <div class="acts" style="display:flex;gap:4px;align-items:center">${acts}</div>
   </article>`;
 }
 function renderKnowledge(rows){
@@ -1257,9 +1243,8 @@ function scheduleMemList(){
   clearTimeout(_memTimer);
   _memTimer = setTimeout(renderMemoryList, 220);
 }
-async function renderMemoryList(){
-  if (!S.ov) return;
-  const seq = ++_memSeq;
+// 记忆列表筛选参数（首次加载与「加载更多」共用，保证翻页口径一致）
+function _memParams(){
   const p = new URLSearchParams();
   const q = $("search").value.trim();
   if (q) p.set("q", q);
@@ -1278,7 +1263,15 @@ async function renderMemoryList(){
   const days = $("timeFilter").value;
   if (days && days !== "0") p.set("days", days);
   p.set("sort", $("sortFilter").value || "created");
-  p.set("limit", "200");
+  return p;
+}
+const _MEM_PAGE_SIZE = 200;
+async function renderMemoryList(){
+  if (!S.ov) return;
+  const seq = ++_memSeq;
+  const p = _memParams();
+  p.set("limit", String(_MEM_PAGE_SIZE));
+  p.set("offset", "0");
   // v6.33.2（B2）：列表首次加载/切换筛选时挂骨架，避免"点了没反应"的空白期
   const _skDone = (window.Skeleton && $("mem-list") && !$("mem-list").children.length)
     ? window.Skeleton.auto($("mem-list"), "list", 6000) : null;
@@ -1288,9 +1281,50 @@ async function renderMemoryList(){
     if (seq !== _memSeq) return;   // 已有更新的请求在路上，丢弃这次旧结果，防止乱序覆盖
     indexMemories(rows);
     S.memRows = rows;
+    // 分页状态：offset=已加载条数，total=符合条件的总数
+    _memPage.offset = rows.length;
+    _memPage.total = Number(headers.get("x-total-count")) || rows.length;
+    _memPage.hasMore = _memPage.offset < _memPage.total;
+    _memPage.loading = false;
+    _memPage.failed = false;
     renderMemRows(rows);
     renderMemTruncHint(rows, headers);   // N1: 后端按 limit 截断时提示「还有更多」
   } catch (e) { console.error("加载记忆列表:", e); toast(e.message, true); }
+}
+// 滚动到底 / 点「加载更多」：按 offset 续拉下一页并追加渲染
+async function loadMoreMemories(){
+  if (_memPage.loading || !_memPage.hasMore) return false;
+  _memPage.loading = true;
+  const wasVirtual = !!_memPage.virtual;   // 加载前是否走 LSVirtual（决定要不要重绘）
+  const seq = _memSeq;              // 记录发起时的筛选代次，防止翻页期间改了筛选
+  const p = _memParams();
+  p.set("limit", String(_MEM_PAGE_SIZE));
+  p.set("offset", String(_memPage.offset));
+  try {
+    const { data: rows, headers } = await api("/api/memories?" + p.toString(), { _withHeaders: true });
+    if (seq !== _memSeq) { _memPage.loading = false; return false; }  // 筛选已变，丢弃
+    // 追加（去重，防止并发/数据变动导致重复 id）
+    const seen = new Set((S.memRows || []).map(m => String(m.id)));
+    const fresh = (rows || []).filter(m => !seen.has(String(m.id)));
+    (S.memRows = S.memRows || []).push(...fresh);
+    indexMemories(fresh);
+    _memPage.offset = S.memRows.length;
+    _memPage.total = Number(headers.get("x-total-count")) || _memPage.total;
+    _memPage.hasMore = _memPage.offset < _memPage.total && fresh.length > 0;
+    _memPage.loading = false;
+    const hintHeaders = new Map([["x-total-count", String(_memPage.total)],
+                                ["x-truncated", _memPage.hasMore ? "1" : "0"]]);
+    renderMemTruncHint(S.memRows, hintHeaders);
+    // 虚拟列表路径由 LSVirtual 的 onExhausted 续渲染新增行；其它路径（时间线 / ≤120 条）需整体重绘
+    // 注意：要用"加载前"是否虚拟渲染的标志，否则从 100→300 条会被误判成虚拟列表而不重绘
+    if (!wasVirtual) renderMemRows(S.memRows);
+    return fresh.length > 0;
+  } catch (e) {
+    _memPage.loading = false;
+    console.error("加载更多记忆:", e);
+    toast(e.message, true);
+    return false;
+  }
 }
 // 列表 / 时间线渲染：同一批卡片，时间线模式按日期（created）分组加日期组头
 function memDay(m){
@@ -1312,11 +1346,18 @@ function renderMemRows(rows){
   }
   if (S.memView !== "timeline") {
     // 几千条一次性 innerHTML 会卡死主线程：>120 条交给分块懒渲染（保留卡片高度）
-    if (window.LSVirtual && rows.length > 120) window.LSVirtual.render("mem-list", rows, memCard);
-    else $("mem-list").innerHTML = rows.map(memCard).join("");
+    _memPage.virtual = !!(window.LSVirtual && rows.length > 120);
+    if (_memPage.virtual) {
+      window.LSVirtual.render("mem-list", S.memRows || rows, memCard, {
+        onExhausted: (typeof loadMoreMemories === "function") ? loadMoreMemories : null,
+      });
+    } else {
+      $("mem-list").innerHTML = rows.map(memCard).join("");
+    }
     bulkUpdateCount();
     return;
   }
+  _memPage.virtual = false;   // 时间线整表渲染
   const html = [];
   let curDay = null;
   rows.forEach(m => {

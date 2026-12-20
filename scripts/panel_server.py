@@ -672,6 +672,9 @@ def filtered_memories(url) -> tuple[list, int]:
     if layer == "pin":
         layer = ""
     limit = _int_param(url, "limit", 200, 1, 500)
+    # v6.41.45：分页偏移。此前只截 rows[:limit]，前端滚到 200 条就再没有更多
+    # （"滚动加载卡住"的根因）。加 offset 后前端可滚动续拉。
+    offset = _int_param(url, "offset", 0, 0, 10 ** 9)
 
     def num(key: str, default: float) -> float:
         try:
@@ -721,7 +724,7 @@ def filtered_memories(url) -> tuple[list, int]:
     else:
         rows.sort(key=_created_key, reverse=True)
     total = len(rows)
-    return [memory_view(m) for m in rows[:limit]], total
+    return [memory_view(m) for m in rows[offset:offset + limit]], total
 
 
 def workspace() -> dict:
@@ -993,6 +996,12 @@ class Handler(BaseHTTPRequestHandler):
             o = urlparse(origin)
         except ValueError:
             return None
+        # v6.41.45：DSH 应用壳的页面源是 dsh-app://app（自定义协议），不是 http://127.0.0.1。
+        # 不放行它，侧栏 fetch /api/ping 就永远拿不到 CORS 头 → 面板被误报离线。
+        # 安全：dsh-app:// 只有本机 DSH 应用能发，外部浏览器无法访问该协议；
+        # Host 校验（必须 loopback）在 _origin_ok 里照旧生效。
+        if (o.scheme or "").lower() == "dsh-app":
+            return origin
         if (o.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
             return origin
         return None
@@ -1215,6 +1224,9 @@ class Handler(BaseHTTPRequestHandler):
             o = urlparse(origin)
         except ValueError:
             return False
+        # v6.41.45：DSH 应用壳源是 dsh-app://app，同样放行（Host 已校验为 loopback）。
+        if (o.scheme or "").lower() == "dsh-app":
+            return True
         o_host = (o.hostname or "").lower()
         return o_host in ("127.0.0.1", "localhost", "::1")
 
@@ -1793,9 +1805,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/memories":
             items, total = filtered_memories(url)
-            truncated = len(items) < total
+            _off = _int_param(url, "offset", 0, 0, 10 ** 9)
+            truncated = (_off + len(items)) < total
             # body 仍保持数组，total/truncated 走响应头，前端据此前置「还有更多」提示，避免误以为数据到底
             self._json(items, headers={"X-Total-Count": str(total),
+                                       "X-Offset": str(_off),
                                        "X-Truncated": "1" if truncated else "0"})
             return
         if path == "/api/inject-preview":

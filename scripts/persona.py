@@ -1344,18 +1344,49 @@ def persona_brief(p: dict, mood: bool = True) -> str:
             else:
                 out.append(str(x))
         return out
-    likes = p.get("likes", []) + _fmt_bucket("learned_likes")
+
+    def _bucket_items(items):
+        """v6.41.45：顶层 likes/dislikes 既可能是 str，也可能是 {"text":...} 字典
+        （drift「长出」写字典，旧数据/手工写入是字符串）。统一取显示文本并剔明显误抽噪声
+        （如 "#7c5cfc）" 这种从文档十六进制颜色里误匹配出来的残片）。"""
+        out = []
+        for x in (items or []):
+            t = x.get("text") if isinstance(x, dict) else x
+            t = str(t or "").strip()
+            if not t:
+                continue
+            if re.fullmatch(r"[#＃]?[0-9a-fA-F]{3,8}[）)\s]*", t):
+                continue                      # 纯十六进制/颜色残片
+            if not re.search(r"[\u4e00-\u9fffA-Za-z]", t):
+                continue                      # 不含任何中英文字（纯符号/数字）
+            out.append(t)
+        return out
+    likes = [t for t in (_fmt_bucket("learned_likes") + _bucket_items(p.get("likes"))) if t]
     if likes:
         lines.append("我喜欢：" + "、".join(_dedupe(likes)[:6]) + "。")
-    dislikes = p.get("dislikes", []) + _fmt_bucket("learned_dislikes")
+    dislikes = [t for t in (_fmt_bucket("learned_dislikes") + _bucket_items(p.get("dislikes"))) if t]
     if dislikes:
         lines.append("我讨厌：" + "、".join(_dedupe(dislikes)[:5]) + "。")
     if p.get("relationship"):
         lines.append("我们的关系：" + "；".join(p["relationship"][:4]) + "。")
     st = p.get("state", {})
-    mb = mood_brief() if mood else ""
+    # v6.41.45：mood_brief / mood_tone_hint 都定义在 emotion 模块，persona 里从未导入——
+    # 只有 mood=False（work 模式）时短路才没暴露；非 work 模式调用即 NameError 崩注入。
+    # 这里显式从 emotion 取，失败降级为"无心情"而不拖垮整个人格注入。
+    _mb_mod = None
+    mb = ""
+    if mood:
+        try:
+            import emotion as _mb_mod
+            mb = _mb_mod.mood_brief() or ""
+        except Exception as _e:
+            log_event("persona", f"心情简报读取失败（降级）：{_e}", level="warn")
+            mb = ""
     if mb:
-        tone = mood_tone_hint()
+        try:
+            tone = _mb_mod.mood_tone_hint() if _mb_mod else ""
+        except Exception:
+            tone = ""
         lines.append(f"我此刻心情：{mb}。" + (f"{tone}。" if tone else "")
                      + "它会自然回落，也会影响我说话的语气。")
         # v6.41.8：接线两个一直没人调用的函数（LS4-027 / LS4-028 写完就搁着）。
@@ -1437,11 +1468,25 @@ def _num(v, default: float = 0.0) -> float:
 
 
 def _dedupe(items: list) -> list:
-    """保序去重（与 memory._dedupe 同语义），供 persona_brief 喜好合并等使用。"""
+    """保序去重（与 memory._dedupe 同语义），供 persona_brief 喜好合并等使用。
+
+    v6.41.45：likes/dislikes 既可能是纯字符串，也可能是 {"text": ...} 字典
+    （drift「长出」写的是字典、旧数据/手工写入是字符串）。原实现用 set() 存元素，
+    碰到 dict 直接 TypeError: unhashable type: 'dict' → 整个 persona_brief 崩掉。
+    这里对不可哈希的元素退化为「JSON 签名」去重，保持原语义且永不抛。
+    """
     out, seen = [], set()
     for x in items or []:
-        if x not in seen:
-            seen.add(x)
+        try:
+            key = x
+            hash(key)
+        except TypeError:
+            try:
+                key = "json::" + json.dumps(x, ensure_ascii=False, sort_keys=True, default=str)
+            except Exception:
+                key = "repr::" + repr(x)
+        if key not in seen:
+            seen.add(key)
             out.append(x)
     return out
 
@@ -2415,6 +2460,12 @@ def daily_drift(days: int = 1) -> dict:
                     if w in cur_txt:
                         continue
                     if any(w.startswith(x) for x in _NOISE):
+                        continue
+                    # v6.41.45：剔除纯十六进制颜色残片（如 "#7c5cfc）"）——从文档/代码里
+                    # 误匹配出来的噪声，一旦进 likes/dislikes 会一直污染注入。
+                    if _re2.fullmatch(r"[#＃]?[0-9a-fA-F]{3,8}[）)\s]*", w):
+                        continue
+                    if not _re2.search(r"[\u4e00-\u9fffA-Za-z]", w):
                         continue
                     if len(cur) >= 12:        # 列表上限，防无限膨胀
                         break

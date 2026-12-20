@@ -1,5 +1,27 @@
 # 更新日志
 
+## v6.41.45（2026-12-20）
+
+### 修一批面板与人格注入的真实崩溃 + 体验补齐
+
+1. **人格注入崩溃：`TypeError: unhashable type: 'dict'`**
+   - 根因：drift「人格长出」把 likes/dislikes 写成 `{"text":...}` 字典，而 `persona_brief` 里 `_dedupe` 用 `set()` 存元素，碰到 dict 直接抛；整个注入链崩掉。
+   - 修复：`_dedupe` 对不可哈希元素退化为 JSON 签名去重，永不抛；`persona_brief` 先把 likes/dislikes 统一取显示文本再拼，顺带剔除 `#7c5cfc）` 这类从文档颜色误匹配的脏数据；drift 写入端也加了同样的噪声过滤，防再污染。
+   - 另修一个潜伏 bug：`mood_brief` / `mood_tone_hint` 在 persona.py 里从未导入，非 work 模式（mood=True）调用即 `NameError`——改为从 emotion 模块安全获取，失败降级为"无心情"。
+   - 清理了本机 persona.json 里已污染的 1 条脏数据（已备份）。
+2. **知识卡渲染崩溃：`pending is not defined` / `m is not defined`**
+   - 根因：上一版 UI 改造误把记忆卡的按钮块复制进知识卡 `kgCard`，其中的 `pending`/`m` 在 `kgCard` 里不存在。
+   - 修复：`kgCard` 只用自己的 `${acts}` 按钮组；恢复记忆卡被误删的「待审核 ✓/✗」按钮。
+3. **面板侧栏一直被误报离线（CORS）**
+   - 根因：DSH 应用壳页面源已是 `dsh-app://app`，而面板的 `_origin_ok()`/`_cors_origin()` 只认 `127.0.0.1/localhost` → 侧栏 fetch `/api/ping` 被 403、无 CORS 头。
+   - 修复：两处都放行 `dsh-app://` 协议；Host 校验（必须 loopback）照旧，恶意域名仍 403。
+4. **记忆滚动加载"卡住"（无分页）**
+   - 根因：后端 `filtered_memories` 只 `rows[:limit]`，没有 offset；前端上限 200 条，滚到底就没有更多。
+   - 修复：后端加 `offset` 分页（响应头带 `X-Offset`），前端虚拟列表支持 `onExhausted` 滚动到底自动续拉下一页 + 去重 + 防并发，底部提示改为「已显示 X/总数 · 继续向下滚动自动加载」并带「加载更多」按钮。
+5. **日志报错加「复制」按钮**
+   - 每条日志右侧新增「⧉ 复制」（含时间/级别/堆栈），日志页顶部新增「⧉ 复制报错」一键复制全部错误/警告，便于反馈。
+
+---
 ## v6.41.44（2026-12-20）
 
 ### 记忆页 UI 全面优化
