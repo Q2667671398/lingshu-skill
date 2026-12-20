@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-19 21:56";</script>
+<script>window.__LS_BUILD__ = "12-20 08:52";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -703,40 +703,11 @@
       <!-- 动态热门标签气泡条：随记忆增加减少实时变化，点击一键过滤 -->
       <div id="hot-tags-bar" style="margin:-4px 0 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"></div>
       <div id="bulk-bar" class="card hidden" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px">
+        <!-- v6.41.44：批量栏只留「全选 + 计数 + 操作」，分类统一用顶部 #layerFilter -->
         <label class="sub" style="display:flex;align-items:center;gap:6px;cursor:pointer">
           <input type="checkbox" id="bulk-all"> 全选
         </label>
-        <!-- 分类多选下拉选择器 -->
-        <select id="bulk-select-category" style="font-size:12px;padding:3px 8px;border-radius:6px;background:var(--surface2);color:var(--text);border:1px solid var(--line)" title="按分类快速多选记忆">
-          <option value="">按分类勾选 ▾</option>
-          <optgroup label="—— 记忆类型 (Kind) ——">
-            <option value="kind:episode">💬 会话片段 (episode)</option>
-            <option value="kind:fact">📌 事实记录 (fact)</option>
-            <option value="kind:preference">⭐ 偏好设定 (preference)</option>
-            <option value="kind:insight">💡 思考洞见 (insight)</option>
-            <option value="kind:mistake">⚠️ 经验教训 (mistake)</option>
-            <option value="kind:habit">🌱 习惯模式 (habit)</option>
-          </optgroup>
-          <optgroup label="—— 记忆层级 (Layer) ——">
-            <option value="layer:hippo">🌊 短期记忆 (海马体)</option>
-            <option value="layer:cortex">🧠 长期记忆 (新皮层)</option>
-            <option value="layer:dust">🍂 淡忘区 (未彻底删除)</option>
-            <option value="layer:archive">📦 归档层</option>
-          </optgroup>
-          <optgroup label="—— 状态与属性 ——">
-            <option value="status:pending">⏳ 待审核项</option>
-            <option value="status:pinned">★ 永久/置顶项</option>
-            <option value="status:frozen">❄ 已冻结项</option>
-            <option value="status:low_imp">📉 低重要性 (&lt;4)</option>
-            <option value="status:unhit">👁 零命中/冷记忆</option>
-          </optgroup>
-          <optgroup label="—— 选择操作 ——">
-            <option value="action:invert">🔄 反选当前列表</option>
-            <option value="action:clear">✕ 清空选择</option>
-          </optgroup>
-        </select>
         <span class="sub" id="bulk-count" style="min-width:70px">已选 0 条</span>
-        <span class="sub" id="bulk-hint">勾选记忆卡片左侧的复选框，这里会展开全部批量操作</span>
         <div id="bulk-acts" class="hidden" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button type="button" class="ghost" id="bulk-confirm">✓ 批量确认</button>
           <button type="button" class="ghost" id="bulk-discard">✗ 批量废弃</button>
@@ -3015,15 +2986,12 @@ function hexA(hex, alpha){
   return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha.toFixed(2)})`;
 }
 
-
 // v2.57 traits 带溯源（{value,evidence,why} 或旧纯数字），统一取数值展示。
 // 全局函数：renderOverview / renderPersonaEditor / onboarding 卡片多处使用，
 // 之前声明在 renderOverview 内部，renderPersonaEditor 轮询调用时 ReferenceError。
 function tval(t) {
   return (t && typeof t === "object") ? Number(t.value || 0) : Number(t || 0);
 }
-
-
 
 // 情绪下拉按七情分组（分组数据来自后端 EMOTION_GROUPS，前端不做硬编码）
 function fillEmoPick(){
@@ -3048,9 +3016,6 @@ function fillEmoPick(){
     });
   }
 }
-
-
-
 
 function renderDesires(ov){
   const ds = ov.desires || {};
@@ -3094,13 +3059,8 @@ function ratLine(ra, prefix){
     + (storm ? ` · <b style="color:var(--red)">情绪激动</b>` : "");
 }
 
-
 let _journalList = [];
 let _journalIdx = 0;
-
-
-
-
 
 // ---- 自我认知四桶（v5.36 面板化）：strengths/limitations/uncertainties/autobiography
 // 之前只有 CLI（persona self-model）能改，面板看不到。数据从 overview.self_model 来。
@@ -3321,8 +3281,6 @@ document.addEventListener("click", (e) => {
   if (d) personaSuggestAct(+d.dataset.suggestDiscard, "discard");
 });
 
-
-
 // ---------------- 成长子系统：知识 / 笔记 / 技能 / 初识
 
 let _wsSeq = 0, _ovSeq = 0;   // 与 _memSeq 同理：乱序丢弃旧响应
@@ -3372,10 +3330,6 @@ function renderDshPlugins(){
       </div>
     </article>`).join("");
 }
-
-
-
-
 
 function renderGrowth(){
   if (!S.ws) return;
@@ -3593,7 +3547,6 @@ function showBootFail(err){
 
 let _memSeq = 0, _memTimer = null;
 
-
 // 列表截断提示（N1）：后端按 limit 截断时告知用户「还有更多」，避免误以为数据到底。
 // 提示放在 mem-list 的兄弟节点，不干扰虚拟滚动对 mem-list innerHTML 的接管。
 function renderMemTruncHint(rows, headers){
@@ -3804,13 +3757,10 @@ function _fmtSize(n){
   return v + " B";
 }
 
-
 // ---------------------------------------------------------------- 设置页
 // 后端只允许改 panel_settings.py 白名单里的键（带类型/范围/枚举校验）；
 // 面板这边只负责渲染 + 保存，不在前端重复一套校验（两边不一致才是灾难）。
 let _settingsLoaded = false;
-
-
 
 function switchTab(tab){
   S.tab = tab || "overview";
@@ -3901,10 +3851,6 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 
 // ---- 扩展页：Ollama 一键安装（状态机 idle→downloading→downloaded→extracting→starting→pulling→done / error）
 let _ollamaPollTimer = null;   // 轮询句柄：离开页面或到终态即停，不空转
-
-
-
-
 
 $("btn-ext-refresh").addEventListener("click", loadExtensionOllama);
 $("btn-panel-quit").addEventListener("click", async () => {
@@ -4567,8 +4513,6 @@ const btnDiaryPrev = $("btn-diary-prev"), btnDiaryNext = $("btn-diary-next");
   renderCurrentJournal();
 }));
 
-
-
 if (btnDailyP) btnDailyP.addEventListener("click", doDailyPreview);
 if (btnDiaryP) btnDiaryP.addEventListener("click", doDailyPreview);
 if (btnDailyR) btnDailyR.addEventListener("click", () => doDailyRun(btnDailyR));
@@ -4849,16 +4793,11 @@ function bulkUpdateCount(){
     all.checked = total > 0 && n === total;
     all.indeterminate = n > 0 && n < total;
   }
-  // 如果当前没有任何选中，分类下拉框自动重置为默认值
-  if (n === 0) {
-    const selCat = $("bulk-select-category");
-    if (selCat) selCat.value = "";
-  }
-  // 没选中时不摆一整排危险按钮：只留「全选 + 提示」，选中后展开全部操作。
+  // 切换分类后清空旧选择（分类变了，旧选择已过时）
+  // 没选中时不摆一整排危险按钮：只留「全选 + 计数」，选中后展开全部操作。
   // 空库（一条记忆都没有）连整条都收起来，别占一屏空白。
-  const acts = $("bulk-acts"), hint = $("bulk-hint"), bar = $("bulk-bar");
+  const acts = $("bulk-acts"), bar = $("bulk-bar");
   if (acts) acts.classList.toggle("hidden", n === 0);
-  if (hint) hint.classList.toggle("hidden", n > 0);
   if (bar) {
     const st = (S.ov && S.ov.stats) || {};
     bar.classList.toggle("hidden", !(Number(st.total) > 0));
@@ -4923,69 +4862,16 @@ $("bulk-unpin").addEventListener("click", () => bulkRun("unpin", null, null));
 $("bulk-freeze").addEventListener("click", () => bulkRun("freeze", null, "冻结选中的记忆？冻结后不参与召回/注入/做梦，但仍可查看与解冻。"));
 $("bulk-unfreeze").addEventListener("click", () => bulkRun("unfreeze", null, null));
 // 分类多选支持（Category Multi-Select）
-function bulkSelectCategory(spec) {
-  if (!spec) return;
-  const rows = S.memRows || [];
-  if (!S.bulkSel) S.bulkSel = new Set();
-  
-  if (spec === "action:clear") {
-    S.bulkSel.clear();
-  } else if (spec === "action:invert") {
-    const visible = bulkVisibleIds();
-    const inverted = new Set();
-    for (const id of visible) {
-      if (!S.bulkSel.has(id)) inverted.add(id);
-    }
-    S.bulkSel = inverted;
-  } else if (spec.startsWith("kind:")) {
-    // 切换分类时先清空之前的勾选，改为单项精准多选
-    S.bulkSel.clear();
-    const targetKind = spec.slice(5);
-    for (const m of rows) {
-      if (String(m.kind) === targetKind) S.bulkSel.add(String(m.id));
-    }
-  } else if (spec.startsWith("layer:")) {
-    // 切换层级分类时先清空之前的勾选
-    S.bulkSel.clear();
-    const targetLayer = spec.slice(6);
-    for (const m of rows) {
-      if (String(m.layer) === targetLayer) S.bulkSel.add(String(m.id));
-    }
-  } else if (spec.startsWith("status:")) {
-    // 切换状态多选时先清空之前的勾选
-    S.bulkSel.clear();
-    const st = spec.slice(7);
-    for (const m of rows) {
-      if (st === "pending" && m.review === "pending") S.bulkSel.add(String(m.id));
-      else if (st === "pinned" && m.pinned) S.bulkSel.add(String(m.id));
-      else if (st === "frozen" && m.frozen) S.bulkSel.add(String(m.id));
-      else if (st === "low_imp" && Number(m.importance || 0) < 0.4) S.bulkSel.add(String(m.id));
-      else if (st === "unhit" && (!m.access_count || m.access_count === 0)) S.bulkSel.add(String(m.id));
-    }
-  }
-  
-  // 同步当前 DOM 勾选状态
-  document.querySelectorAll("#mem-list .mem-check").forEach(x => {
-    x.checked = S.bulkSel.has(String(x.dataset.id));
-  });
-  bulkUpdateCount();
-}
+// 分类多选已并入顶部 layerFilter，保留函数以备将来按 kind 等维度扩展
+// v6.41.44：分类多选已并入顶部 layerFilter，批量栏只需全选+计数+操作
+// 分类多选支持（保留供将来扩展 kind 等维度）
 
-const _selCat = $("bulk-select-category");
-if (_selCat) {
-  _selCat.addEventListener("change", () => {
-    const v = _selCat.value;
-    if (v) {
-      bulkSelectCategory(v);
-      const text = _selCat.options[_selCat.selectedIndex]?.text || "";
-      if (v.startsWith("action:")) {
-        _selCat.value = "";
-      } else {
-        // 保留选中项显示，并在右侧计数中明确说明
-        const selectedCount = S.bulkSel ? S.bulkSel.size : 0;
-        toast(`已根据【${text}】勾选 ${selectedCount} 条记忆`);
-      }
-    }
+const _layerF = $("layerFilter");
+if (_layerF) {
+  _layerF.addEventListener("change", () => {
+    if (S.bulkSel) S.bulkSel.clear();
+    document.querySelectorAll("#mem-list .mem-check").forEach(x => { x.checked = false; });
+    bulkUpdateCount();
   });
 }
 
@@ -5062,8 +4948,6 @@ $("btn-mode-try").addEventListener("click", async () => {
   }
 });
 $("mode-try-q").addEventListener("keydown", e => { if (e.key === "Enter") $("btn-mode-try").click(); });
-
-
 
 // 日志截断提示（N13）：后端多取一条探测是否还有更早记录，避免排查时漏掉关键旧日志
 function renderLogTruncHint(headers){
@@ -6528,7 +6412,6 @@ $("upd-apply").addEventListener("click", async () => {
 // 开面板 1.2s 后自动查一次（避开启动时的并发请求高峰）
 setTimeout(() => checkUpdate(true), 1200);
 
-
 // ── v6.31.6 UI 设置记忆：面板记住用户的选择 ─────────────────────────
 // 筛选下拉（层/状态/重要性/标签/时间/排序）与图谱设置（层/布局/配色/密度/
 // 节点数/邻居阶数）写 localStorage（key: ls-ui-v1），下次打开自动恢复。
@@ -6595,7 +6478,6 @@ setTimeout(() => checkUpdate(true), 1200);
   }
 })();
 
-
 // ── v6.32.3（LS3-177）：键盘快捷键 ─────────────────────────────────
 //  /        聚焦搜索框（记忆页）
 //  g 然后 m 跳记忆页 / g 然后 d 跳梦境页 / g 然后 o 回概览 / g 然后 n 跳笔记
@@ -6649,7 +6531,6 @@ setTimeout(() => checkUpdate(true), 1200);
   });
 })();
 
-
 // v6.32.3（LS3-179）：概览页导出按钮——带 token 拉 /api/export 并触发下载
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("#btn-export-md");
@@ -6677,7 +6558,6 @@ document.addEventListener("click", async (e) => {
     btn.textContent = old;
   }
 });
-
 
 // ── v6.32.5（LS3-171）：概览页卡片可折叠 + 记住偏好 ────────────────
 // 做法：给概览页每张 .card 自动插入一个折叠钮（不改 HTML 结构），
@@ -6735,7 +6615,6 @@ document.addEventListener("click", async (e) => {
   setInterval(apply, 2500);
 })();
 
-
 // ── v6.32.5（LS3-174）：日记/笔记正文的轻量 Markdown 渲染 ─────────────
 // 为什么自己做：面板零依赖不引第三方 md 库。只支持日记实际会用到的子集：
 //   标题(#/#) · 无序列表(-/*) · 有序列表(1.) · 粗体(**x**) · 行内代码(`x`) · 代码块(```)
@@ -6777,7 +6656,6 @@ function mdToHtml(src) {
   closeList();
   return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }
-
 
 // ── v6.32.5（LS3-181）：首屏骨架屏 ───────────────────────────────────
 // 首屏数据没回来前，概览页只显示静态骨架（灰块），而不是空白/半截内容，
@@ -6847,7 +6725,6 @@ function mdToHtml(src) {
   }, 250);
 })();
 
-
 // ── v6.32.5（LS3-180）：移动端左右滑切换页签 ─────────────────────────
 // 仅在窄屏（≤980px，即手机/侧栏窄列）启用；只对水平位移明显、垂直位移小的手势生效，
 // 避免和页面滚动/图谱拖拽打架。图谱页与日志页禁用（那里横滑是拖拽/图表交互）。
@@ -6880,9 +6757,6 @@ function mdToHtml(src) {
     if (next) { try { switchTab(next); } catch (_) {} }
   }, { passive: true });
 })();
-
-
-
 
 // ── v6.32.7（LS3-212）：面板 i18n 基础设施 ───────────────────────────
 // 设计取舍：不做全量提取（面板有 1400+ 处中文，一次替换必漏且难回滚），
@@ -6968,7 +6842,6 @@ document.addEventListener("click", (e) => {
   if (b) b.textContent = I18N.lang === "en" ? "中文" : "EN";
 })();
 
-
 // ── v6.32.8（LS3-178）：实体气泡图 ────────────────────────────────────
 // 数据来自 /api/entity-cloud（按提及次数汇总）；气泡直径 = 次数开方（面积可视化），
 // 点击复用已有的实体档案卡（/api/entity）。折叠状态记在 localStorage。
@@ -7034,7 +6907,6 @@ document.addEventListener("click", (e) => {
   }
 })();
 
-
 // ── v6.32.8（LS3-176）：PWA service worker 注册 ───────────────────────
 // 只注册、不缓存内容（sw.js 里明确不拦截 fetch）——面板数据必须实时。
 // 注册成功后浏览器才允许"添加到主屏幕"。失败静默：不支持的环境（file://）无影响。
@@ -7043,7 +6915,6 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
-
 
 // ===== MODAL A11Y（v6.33.0）=====
 // 面板建议 A2：所有 .modal 统一无障碍行为，且**不改任何调用点**。
@@ -7204,7 +7075,6 @@ if ("serviceWorker" in navigator) {
   });
 })();
 
-
 // ── v6.33.2（B4）：弹窗草稿保护 ─────────────────────────────────────
 // 问题：写记忆/知识/笔记时误点遮罩或按 Esc，填的内容直接没了。
 // 做法：所有 .modal 里的 input/textarea 一旦有输入就自动存 sessionStorage，
@@ -7291,7 +7161,6 @@ if ("serviceWorker" in navigator) {
   });
 })();
 
-
 // ── v6.33.2（B2）：骨架屏通用化 ─────────────────────────────────────
 // 原来只有概览页有骨架，其他视图（设置、列表、图谱统计）进入时是空白或一行
 // "加载中…"。这里抽出通用接口：任意容器都能挂骨架，数据到了调 done() 撤掉。
@@ -7346,7 +7215,6 @@ const Skeleton = (function () {
 })();
 window.Skeleton = Skeleton;
 
-
 // ── v6.33.2（B1）：移动端导航抽屉 ────────────────────────────────────
 // ≤980px 时 aside 变成从左侧滑出的抽屉，由汉堡按钮控制。
 // 打开时锁 body 滚动；点遮罩/导航项/Esc 都关闭；关闭时 aria-expanded 复位。
@@ -7381,7 +7249,6 @@ window.Skeleton = Skeleton;
     if (window.innerWidth > 980 && document.body.classList.contains("nav-open")) close();
   });
 })();
-
 
 // ── v6.33.3（D1）：带权限说明的安装确认 ─────────────────────────────
 // 用面板已有的 #confirm-modal（自定义样式、支持危险色），而不是原生 confirm——
@@ -7508,7 +7375,6 @@ async function renderRecommended() {
   }).join("");
 }
 
-
 // ── v6.35.0：手机端配对闸门 ─────────────────────────────────────
 // 服务端在"局域网 + 要求配对"时**不注入真实 token**，只注入 __LS_NEED_PAIR__。
 // 页面没有凭据就什么都拉不到——所以这里必须盖住界面先要码，而不是让用户
@@ -7601,7 +7467,6 @@ function showPairGate(msg){
   });
 }
 
-
 // ── v6.34.0：设备配对（扫码一次，之后免扫）──────────────────────────
 const LS_DEVICE_TOKEN = "lingshu.device.token";
 const LS_DEVICE_NAME  = "lingshu.device.name";
@@ -7683,7 +7548,6 @@ async function redeemPairIfPresent(){
     api = wrap(orig);
   }
 })();
-
 
 // ── v6.33.15：手机访问卡片（局域网模式）────────────────────────────
 // 只负责展示 /api/lan-info 的结果：开了就列地址 + 一键复制，没开就说清怎么开。
@@ -7936,7 +7800,6 @@ async function renderRecommendedPlugins(){
   }
 }
 
-
 // v6.33.7：从 core.js 移回（core-base 里的 switchTab 与 btn-ext-refresh
 // 会直接调用它；跨文件引用在 base 先执行时必然 ReferenceError）。
 async function loadExtensionOllama(){
@@ -7948,7 +7811,6 @@ async function loadExtensionOllama(){
     $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
   }
 }
-
 
 // v6.33.12：从 core.js 移回——base 顶层 `addEventListener("click", doDailyPreview)`
 // 会**立即求值函数引用**，而 views 还没加载 → ReferenceError: doDailyPreview is not defined。
@@ -7965,7 +7827,6 @@ async function doDailyPreview(){
     });
   } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
 }
-
 
 async function doDailyRun(btnTrigger){
   const btns = [btnDailyR, btnDiaryR].filter(Boolean);
@@ -8012,7 +7873,7 @@ function memCard(m){
     <input type="checkbox" class="mem-check" data-id="${esc(m.id)}"${bulkHas(m.id) ? " checked" : ""} title="加入批量操作" style="margin-top:4px;accent-color:var(--amber)">
     <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
     <div class="mem-body">
-      <div class="mem-top">
+      <div class="mem-top" style="max-height:52px;overflow:hidden">
         ${m.pinned ? (String(m.pinned_mode || "review").toLowerCase() === "permanent"
           ? `<span class="badge" style="background:rgba(217,164,65,.22);color:var(--amber);font-weight:600" title="永久记忆（钉死）：不衰减、不归档、不淡忘、不合并、不回收，只有 unpin 能解">★ 永久</span>`
           : `<span class="badge" style="background:rgba(217,164,65,.12);color:var(--amber)" title="已置顶（可复核）：不主动衰减，但可被新证据推翻并降级留痕">☆ 置顶</span>`) : ""}
@@ -8036,20 +7897,25 @@ function memCard(m){
         ${(m.tags && m.tags.length) ? `<div class="tags" style="margin:0;flex:1">${m.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
       </div>
     </div>
-    <div class="acts">
+    <div class="acts" style="display:flex;gap:4px;align-items:center">
+      <!-- 待审核操作（仅待审核时显示） -->
       ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
                 + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+      <!-- 淡忘区专属操作（仅 dust 层显示） -->
       ${m.layer === "dust" ? (m.folded
           ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
           : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
-          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>`
-          + (dustCooldownOver(m)
-            ? `<button class="iconbtn danger" title="物理删除（不可恢复；需冷静满 7 天，点击后输入 id 前 8 位确认）" data-purge="${esc(m.id)}">🗑</button>` : "") : ""}
+          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
+      <!-- 通用操作：定位/编辑/删除（删除用醒目垃圾桶） -->
       <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
-      <button class="iconbtn ${m.pinned ? "pin" : ""}" title="置顶/取消" data-pin="${esc(m.id)}">◈</button>
-      <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
-      <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
       <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
+      <!-- 二级操作：置顶/冻结/纠正（视觉次要，hover 显示 tooltip） -->
+      <span class="sub" style="display:flex;gap:2px;align-items:center">
+        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
+        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
+        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
+      </span>
+      <!-- 删除按钮：醒目的垃圾桶 -->
       <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
     </div>
   </article>`;
@@ -9035,7 +8901,7 @@ function kgCard(k){
        <button class="iconbtn" title="删除" data-kgdel="${esc(k.id)}">✕</button>`;
   return `<article class="mem">
     <div class="mem-body w100">
-      <div class="mem-top">
+      <div class="mem-top" style="max-height:52px;overflow:hidden">
         <span class="badge cortex">${esc(k.topic || "未分类")}</span>
         <span class="badge">v${esc(k.version || 1)}</span>
         ${stBadge}
@@ -9048,7 +8914,22 @@ function kgCard(k){
       ${(k.points && k.points.length) ? `<ul class="list">${k.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${(k.tags && k.tags.length) ? `<div class="tags">${k.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
     </div>
-    <div class="acts">${acts}</div>
+    <div class="acts" style="display:flex;gap:4px;align-items:center">
+      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
+                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+      ${m.layer === "dust" ? (m.folded
+          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
+          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
+          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
+      <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
+      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
+      <span class="sub" style="display:flex;gap:2px;align-items:center">
+        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
+        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
+        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
+      </span>
+      <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
+    </div>
   </article>`;
 }
 function renderKnowledge(rows){
@@ -9103,7 +8984,7 @@ function renderNotes(rows){
   const label = {journal: "日记", log: "日志", growth: "复盘", idea: "做梦灵感"};
   $("note-list").innerHTML = list.length ? list.map(n => `<article class="mem">
       <div class="mem-body w100">
-        <div class="mem-top">
+        <div class="mem-top" style="max-height:52px;overflow:hidden">
           <span class="badge hippo">${esc(label[n.type] || n.type)}</span>
           <span class="date">${esc(n.date)}</span>
           ${n.mood ? `<span class="badge">${esc(n.mood)}</span>` : ""}

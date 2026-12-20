@@ -16,7 +16,7 @@ function memCard(m){
     <input type="checkbox" class="mem-check" data-id="${esc(m.id)}"${bulkHas(m.id) ? " checked" : ""} title="加入批量操作" style="margin-top:4px;accent-color:var(--amber)">
     <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
     <div class="mem-body">
-      <div class="mem-top">
+      <div class="mem-top" style="max-height:52px;overflow:hidden">
         ${m.pinned ? (String(m.pinned_mode || "review").toLowerCase() === "permanent"
           ? `<span class="badge" style="background:rgba(217,164,65,.22);color:var(--amber);font-weight:600" title="永久记忆（钉死）：不衰减、不归档、不淡忘、不合并、不回收，只有 unpin 能解">★ 永久</span>`
           : `<span class="badge" style="background:rgba(217,164,65,.12);color:var(--amber)" title="已置顶（可复核）：不主动衰减，但可被新证据推翻并降级留痕">☆ 置顶</span>`) : ""}
@@ -40,20 +40,25 @@ function memCard(m){
         ${(m.tags && m.tags.length) ? `<div class="tags" style="margin:0;flex:1">${m.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
       </div>
     </div>
-    <div class="acts">
+    <div class="acts" style="display:flex;gap:4px;align-items:center">
+      <!-- 待审核操作（仅待审核时显示） -->
       ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
                 + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+      <!-- 淡忘区专属操作（仅 dust 层显示） -->
       ${m.layer === "dust" ? (m.folded
           ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
           : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
-          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>`
-          + (dustCooldownOver(m)
-            ? `<button class="iconbtn danger" title="物理删除（不可恢复；需冷静满 7 天，点击后输入 id 前 8 位确认）" data-purge="${esc(m.id)}">🗑</button>` : "") : ""}
+          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
+      <!-- 通用操作：定位/编辑/删除（删除用醒目垃圾桶） -->
       <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
-      <button class="iconbtn ${m.pinned ? "pin" : ""}" title="置顶/取消" data-pin="${esc(m.id)}">◈</button>
-      <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
-      <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
       <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
+      <!-- 二级操作：置顶/冻结/纠正（视觉次要，hover 显示 tooltip） -->
+      <span class="sub" style="display:flex;gap:2px;align-items:center">
+        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
+        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
+        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
+      </span>
+      <!-- 删除按钮：醒目的垃圾桶 -->
       <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
     </div>
   </article>`;
@@ -1039,7 +1044,7 @@ function kgCard(k){
        <button class="iconbtn" title="删除" data-kgdel="${esc(k.id)}">✕</button>`;
   return `<article class="mem">
     <div class="mem-body w100">
-      <div class="mem-top">
+      <div class="mem-top" style="max-height:52px;overflow:hidden">
         <span class="badge cortex">${esc(k.topic || "未分类")}</span>
         <span class="badge">v${esc(k.version || 1)}</span>
         ${stBadge}
@@ -1052,7 +1057,22 @@ function kgCard(k){
       ${(k.points && k.points.length) ? `<ul class="list">${k.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${(k.tags && k.tags.length) ? `<div class="tags">${k.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
     </div>
-    <div class="acts">${acts}</div>
+    <div class="acts" style="display:flex;gap:4px;align-items:center">
+      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
+                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+      ${m.layer === "dust" ? (m.folded
+          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
+          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
+          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
+      <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
+      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
+      <span class="sub" style="display:flex;gap:2px;align-items:center">
+        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
+        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
+        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
+      </span>
+      <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
+    </div>
   </article>`;
 }
 function renderKnowledge(rows){
@@ -1107,7 +1127,7 @@ function renderNotes(rows){
   const label = {journal: "日记", log: "日志", growth: "复盘", idea: "做梦灵感"};
   $("note-list").innerHTML = list.length ? list.map(n => `<article class="mem">
       <div class="mem-body w100">
-        <div class="mem-top">
+        <div class="mem-top" style="max-height:52px;overflow:hidden">
           <span class="badge hippo">${esc(label[n.type] || n.type)}</span>
           <span class="date">${esc(n.date)}</span>
           ${n.mood ? `<span class="badge">${esc(n.mood)}</span>` : ""}
