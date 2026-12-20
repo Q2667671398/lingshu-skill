@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-20 08:52";</script>
+<script>window.__LS_BUILD__ = "12-20 10:36";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -3546,6 +3546,9 @@ function showBootFail(err){
 }
 
 let _memSeq = 0, _memTimer = null;
+// v6.41.45：记忆列表分页状态（滚动到底自动续拉）。
+// 原来是死上限 200 条（后端只有 rows[:limit]、没有 offset）——用户滚到底以为"卡住"。
+let _memPage = { offset: 0, total: 0, hasMore: false, loading: false, failed: false };
 
 // 列表截断提示（N1）：后端按 limit 截断时告知用户「还有更多」，避免误以为数据到底。
 // 提示放在 mem-list 的兄弟节点，不干扰虚拟滚动对 mem-list innerHTML 的接管。
@@ -3561,7 +3564,14 @@ function renderMemTruncHint(rows, headers){
   const total = Number(headers.get("x-total-count")) || rows.length;
   const truncated = headers.get("x-truncated") === "1";
   if (!truncated) { hint.innerHTML = ""; return; }
-  hint.innerHTML = `<div style="text-align:center;padding:14px;color:var(--muted);font-size:12px">已显示 ${rows.length} 条，符合条件的共 <b>${total}</b> 条——缩小筛选范围可看到更多</div>`;
+  const loading = _memPage.loading;
+  hint.innerHTML = `<div style="text-align:center;padding:14px;color:var(--muted);font-size:12px">`
+    + `已显示 ${rows.length} / <b>${total}</b> 条`
+    + (loading ? ` · 加载中…` : ` · 继续向下滚动自动加载`)
+    + (loading ? "" : ` <button type="button" class="ghost" id="mem-load-more" style="font-size:12px">加载更多</button>`)
+    + `</div>`;
+  const btn = $("mem-load-more");
+  if (btn) btn.addEventListener("click", () => { if (typeof loadMoreMemories === "function") loadMoreMemories(); });
 }
 $("btn-viewmode").addEventListener("click", () => {
   S.memView = S.memView === "timeline" ? "list" : "timeline";
@@ -4963,7 +4973,43 @@ function renderLogTruncHint(headers){
   hint.innerHTML = `<div style="text-align:center;padding:12px;color:var(--muted);font-size:12px">仅显示最近 300 条，还有更早的日志——按级别筛选可缩小范围</div>`;
 }
 // 删除日志：单条精确删（按 ts/kind/msg 匹配），顶部可一键清空
+// v6.41.45：当前日志列表（供「复制」按钮按索引取整条，避免把 JSON 塞进 data-* 的转义地狱）
+let _logDisplayRows = [];
+async function copyText(text){
+  text = String(text == null ? "" : text);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* 无权限/非安全上下文，走降级 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.top = "-9999px"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) { return false; }
+}
+function logEntryToText(x){
+  if (!x) return "";
+  const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN") : "??";
+  let s = `[${t}] ${(x.level || "info").toUpperCase()} ${x.kind || "?"}\n${x.msg || ""}`;
+  if (x.count && x.count > 1) s += `\n（相同根因聚合 ${x.count} 次）`;
+  if (x.trace) s += `\n${x.trace}`;
+  return s;
+}
 $("log-list").addEventListener("click", async e => {
+  const cbtn = e.target.closest("[data-logcopy]");
+  if (cbtn) {
+    const idx = Number(cbtn.dataset.logcopy);
+    const row = _logDisplayRows[idx];
+    const ok = await copyText(logEntryToText(row));
+    toast(ok ? "已复制这条日志" : "复制失败（可手动选中复制）", !ok);
+    return;
+  }
   const btn = e.target.closest("[data-logdel]");
   if (!btn) return;
   let sig;
@@ -5003,6 +5049,7 @@ function renderLogSummary(rows){
     + (c.error ? chip("错误", c.error, "var(--red)", "error") : "")
     + (c.warn ? chip("警告", c.warn, "var(--amber)", "warn") : "")
     + (c.info ? chip("信息", c.info, "var(--muted)", "info") : "")
+    + ((c.error || c.warn) ? `<button type="button" class="ghost" id="log-copy-all" title="复制全部错误/警告（含堆栈），便于反馈" style="font-size:11px;padding:2px 8px;margin-left:4px">⧉ 复制报错</button>` : "")
     + `<span class="sub" style="font-size:11px;opacity:.6">（点一下只看该级别）</span>`;
   bar.querySelectorAll(".log-chip").forEach(el => {
     el.onclick = () => {
@@ -5010,6 +5057,17 @@ function renderLogSummary(rows){
       if (sel) { sel.value = el.dataset.lv; }
       loadLogs();
     };
+  });
+  const cbtn = $("log-copy-all");
+  if (cbtn) cbtn.addEventListener("click", async () => {
+    const bad = (rows || []).filter(x => {
+      const lv = String(x.level || "info").toLowerCase();
+      return lv === "error" || lv === "warn" || lv === "warning";
+    });
+    if (!bad.length) { toast("没有错误/警告可复制"); return; }
+    const text = bad.map(logEntryToText).join("\n" + "-".repeat(40) + "\n");
+    const ok = await copyText(text);
+    toast(ok ? `已复制 ${bad.length} 条错误/警告` : "复制失败（可手动选中复制）", !ok);
   });
 }
 
@@ -5045,7 +5103,7 @@ async function loadLogs(){
       displayList = Array.from(groups.values());
     }
 
-    box.innerHTML = displayList.map(x => {
+    box.innerHTML = displayList.map((x, _i) => {
       const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN").slice(5, 17) : "??";
       const color = x.level === "error" ? "#e66450" : (x.level === "warn" ? "var(--amber)" : "var(--muted)");
       const sig = [x.ts, x.kind, x.msg].map(v => v == null ? "" : String(v));
@@ -5060,13 +5118,15 @@ async function loadLogs(){
           <span class="badge">${esc(x.kind || "?")}</span>
           ${countBadge}
           ${timeSpan}
-          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志" style="margin-left:auto"
+          <button class="iconbtn" title="复制这条日志（含时间/级别/堆栈）" data-logcopy="${_i}" style="margin-left:auto">⧉</button>
+          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志"
             data-logdel="${esc(JSON.stringify(sig))}">✕</button>` : ""}
         </div>
         <p style="margin-top:6px;margin-bottom:0">${esc(x.msg || "")}</p>
         ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
       </div></div>`;
     }).join("");
+    _logDisplayRows = displayList;
     renderLogTruncHint(headers);   // N13: 还有更早日志时提示「仅显示最近 N 条」
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); renderLogTruncHint(null); }
 }
@@ -7901,6 +7961,7 @@ function memCard(m){
       <!-- 待审核操作（仅待审核时显示） -->
       ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
                 + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
+
       <!-- 淡忘区专属操作（仅 dust 层显示） -->
       ${m.layer === "dust" ? (m.folded
           ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
@@ -8914,22 +8975,7 @@ function kgCard(k){
       ${(k.points && k.points.length) ? `<ul class="list">${k.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${(k.tags && k.tags.length) ? `<div class="tags">${k.tags.map(t => `<span>#${esc(t)}</span>`).join("")}</div>` : ""}
     </div>
-    <div class="acts" style="display:flex;gap:4px;align-items:center">
-      ${pending ? `<button class="iconbtn" title="确认（转正为事实）" data-review="confirm" data-id="${esc(m.id)}">✓</button>`
-                + `<button class="iconbtn" title="废弃（移入淡忘区）" data-review="discard" data-id="${esc(m.id)}">✗</button>` : ""}
-      ${m.layer === "dust" ? (m.folded
-          ? `<button class="iconbtn" title="展开还原（把折叠收起的原文放回来）" data-dustact="unfold" data-dustid="${esc(m.id)}">⇱</button>`
-          : `<button class="iconbtn" title="折叠（原文收起，只留摘要；可随时展开还原）" data-dustact="fold" data-dustid="${esc(m.id)}">⇲</button>`)
-          + `<button class="iconbtn" title="复活（还原原文并回到活跃层）" data-dustact="revive" data-dustid="${esc(m.id)}">⤴</button>` : ""}
-      <button class="iconbtn" title="在联想图谱中定位这条记忆" data-locate="${esc(m.id)}">◎</button>
-      <button class="iconbtn" title="编辑" data-edit="${esc(m.id)}">✎</button>
-      <span class="sub" style="display:flex;gap:2px;align-items:center">
-        <button class="iconbtn ${m.pinned ? "pin" : ""}" title="${m.pinned ? "已置顶（点取消）" : "置顶：不衰减/不归档/不合并"}" data-pin="${esc(m.id)}">◈</button>
-        <button class="iconbtn ${m.frozen ? "pin" : ""}" title="${m.frozen ? "解冻（恢复参与召回/注入）" : "冻结（保留但不参与召回/注入/做梦）"}" data-freeze="${esc(m.id)}" data-frozen="${m.frozen ? 1 : 0}">${m.frozen ? "☀" : "❄"}</button>
-        <button class="iconbtn" title="遗忘纠正：稳定度×1.5，恢复被淡忘的记忆" data-boost="${esc(m.id)}">⚡</button>
-      </span>
-      <button class="iconbtn danger" title="删除（移入淡忘区，安全可恢复）" data-forget="${esc(m.id)}">🗑</button>
-    </div>
+    <div class="acts" style="display:flex;gap:4px;align-items:center">${acts}</div>
   </article>`;
 }
 function renderKnowledge(rows){
@@ -9114,9 +9160,8 @@ function scheduleMemList(){
   clearTimeout(_memTimer);
   _memTimer = setTimeout(renderMemoryList, 220);
 }
-async function renderMemoryList(){
-  if (!S.ov) return;
-  const seq = ++_memSeq;
+// 记忆列表筛选参数（首次加载与「加载更多」共用，保证翻页口径一致）
+function _memParams(){
   const p = new URLSearchParams();
   const q = $("search").value.trim();
   if (q) p.set("q", q);
@@ -9135,7 +9180,15 @@ async function renderMemoryList(){
   const days = $("timeFilter").value;
   if (days && days !== "0") p.set("days", days);
   p.set("sort", $("sortFilter").value || "created");
-  p.set("limit", "200");
+  return p;
+}
+const _MEM_PAGE_SIZE = 200;
+async function renderMemoryList(){
+  if (!S.ov) return;
+  const seq = ++_memSeq;
+  const p = _memParams();
+  p.set("limit", String(_MEM_PAGE_SIZE));
+  p.set("offset", "0");
   // v6.33.2（B2）：列表首次加载/切换筛选时挂骨架，避免"点了没反应"的空白期
   const _skDone = (window.Skeleton && $("mem-list") && !$("mem-list").children.length)
     ? window.Skeleton.auto($("mem-list"), "list", 6000) : null;
@@ -9145,9 +9198,50 @@ async function renderMemoryList(){
     if (seq !== _memSeq) return;   // 已有更新的请求在路上，丢弃这次旧结果，防止乱序覆盖
     indexMemories(rows);
     S.memRows = rows;
+    // 分页状态：offset=已加载条数，total=符合条件的总数
+    _memPage.offset = rows.length;
+    _memPage.total = Number(headers.get("x-total-count")) || rows.length;
+    _memPage.hasMore = _memPage.offset < _memPage.total;
+    _memPage.loading = false;
+    _memPage.failed = false;
     renderMemRows(rows);
     renderMemTruncHint(rows, headers);   // N1: 后端按 limit 截断时提示「还有更多」
   } catch (e) { console.error("加载记忆列表:", e); toast(e.message, true); }
+}
+// 滚动到底 / 点「加载更多」：按 offset 续拉下一页并追加渲染
+async function loadMoreMemories(){
+  if (_memPage.loading || !_memPage.hasMore) return false;
+  _memPage.loading = true;
+  const wasVirtual = !!_memPage.virtual;   // 加载前是否走 LSVirtual（决定要不要重绘）
+  const seq = _memSeq;              // 记录发起时的筛选代次，防止翻页期间改了筛选
+  const p = _memParams();
+  p.set("limit", String(_MEM_PAGE_SIZE));
+  p.set("offset", String(_memPage.offset));
+  try {
+    const { data: rows, headers } = await api("/api/memories?" + p.toString(), { _withHeaders: true });
+    if (seq !== _memSeq) { _memPage.loading = false; return false; }  // 筛选已变，丢弃
+    // 追加（去重，防止并发/数据变动导致重复 id）
+    const seen = new Set((S.memRows || []).map(m => String(m.id)));
+    const fresh = (rows || []).filter(m => !seen.has(String(m.id)));
+    (S.memRows = S.memRows || []).push(...fresh);
+    indexMemories(fresh);
+    _memPage.offset = S.memRows.length;
+    _memPage.total = Number(headers.get("x-total-count")) || _memPage.total;
+    _memPage.hasMore = _memPage.offset < _memPage.total && fresh.length > 0;
+    _memPage.loading = false;
+    const hintHeaders = new Map([["x-total-count", String(_memPage.total)],
+                                ["x-truncated", _memPage.hasMore ? "1" : "0"]]);
+    renderMemTruncHint(S.memRows, hintHeaders);
+    // 虚拟列表路径由 LSVirtual 的 onExhausted 续渲染新增行；其它路径（时间线 / ≤120 条）需整体重绘
+    // 注意：要用"加载前"是否虚拟渲染的标志，否则从 100→300 条会被误判成虚拟列表而不重绘
+    if (!wasVirtual) renderMemRows(S.memRows);
+    return fresh.length > 0;
+  } catch (e) {
+    _memPage.loading = false;
+    console.error("加载更多记忆:", e);
+    toast(e.message, true);
+    return false;
+  }
 }
 // 列表 / 时间线渲染：同一批卡片，时间线模式按日期（created）分组加日期组头
 function memDay(m){
@@ -9169,11 +9263,18 @@ function renderMemRows(rows){
   }
   if (S.memView !== "timeline") {
     // 几千条一次性 innerHTML 会卡死主线程：>120 条交给分块懒渲染（保留卡片高度）
-    if (window.LSVirtual && rows.length > 120) window.LSVirtual.render("mem-list", rows, memCard);
-    else $("mem-list").innerHTML = rows.map(memCard).join("");
+    _memPage.virtual = !!(window.LSVirtual && rows.length > 120);
+    if (_memPage.virtual) {
+      window.LSVirtual.render("mem-list", S.memRows || rows, memCard, {
+        onExhausted: (typeof loadMoreMemories === "function") ? loadMoreMemories : null,
+      });
+    } else {
+      $("mem-list").innerHTML = rows.map(memCard).join("");
+    }
     bulkUpdateCount();
     return;
   }
+  _memPage.virtual = false;   // 时间线整表渲染
   const html = [];
   let curDay = null;
   rows.forEach(m => {
@@ -10464,8 +10565,38 @@ function renderDrivesHistory(hist) {
     sentinel.style.cssText = "padding:10px 12px;color:var(--muted);font-size:12px;text-align:center";
     box.appendChild(sentinel);
 
+    var loadingMore = false;
+
     function more() {
-      if (i >= rows.length) { sentinel.textContent = ""; return; }
+      if (i >= rows.length) {
+        // 本地数组已渲染完：若还有服务端更多数据，触发 onExhausted 续拉一页
+        if (typeof opts.onExhausted === "function") {
+          if (loadingMore) return;
+          loadingMore = true;
+          sentinel.textContent = "加载中…";
+          Promise.resolve(opts.onExhausted()).then(function (added) {
+            loadingMore = false;
+            if (added) {
+              // rows 是同一个数组（调用方 push 追加），继续渲染新追加的那批
+              more();
+              // 若哨兵仍在视口内（新卡片不够高），再补一轮，避免停在"加载中…"
+              var guard = 0;
+              (function pump() {
+                if (guard++ > 8) return;
+                if (i >= rows.length) return;   // 已渲染完（或又在等下一轮）
+                var r = sentinel.getBoundingClientRect();
+                var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                if (r.top < vh + 600) { more(); requestAnimationFrame(pump); }
+              })();
+            } else {
+              sentinel.textContent = i >= rows.length ? "" : "继续滚动加载…（" + i + "/" + rows.length + "）";
+            }
+          }).catch(function () { loadingMore = false; sentinel.textContent = ""; });
+        } else {
+          sentinel.textContent = "";
+        }
+        return;
+      }
       var frag = document.createDocumentFragment();
       var end = Math.min(i + chunk, rows.length);
       for (; i < end; i++) {

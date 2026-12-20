@@ -19,8 +19,38 @@
     sentinel.style.cssText = "padding:10px 12px;color:var(--muted);font-size:12px;text-align:center";
     box.appendChild(sentinel);
 
+    var loadingMore = false;
+
     function more() {
-      if (i >= rows.length) { sentinel.textContent = ""; return; }
+      if (i >= rows.length) {
+        // 本地数组已渲染完：若还有服务端更多数据，触发 onExhausted 续拉一页
+        if (typeof opts.onExhausted === "function") {
+          if (loadingMore) return;
+          loadingMore = true;
+          sentinel.textContent = "加载中…";
+          Promise.resolve(opts.onExhausted()).then(function (added) {
+            loadingMore = false;
+            if (added) {
+              // rows 是同一个数组（调用方 push 追加），继续渲染新追加的那批
+              more();
+              // 若哨兵仍在视口内（新卡片不够高），再补一轮，避免停在"加载中…"
+              var guard = 0;
+              (function pump() {
+                if (guard++ > 8) return;
+                if (i >= rows.length) return;   // 已渲染完（或又在等下一轮）
+                var r = sentinel.getBoundingClientRect();
+                var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                if (r.top < vh + 600) { more(); requestAnimationFrame(pump); }
+              })();
+            } else {
+              sentinel.textContent = i >= rows.length ? "" : "继续滚动加载…（" + i + "/" + rows.length + "）";
+            }
+          }).catch(function () { loadingMore = false; sentinel.textContent = ""; });
+        } else {
+          sentinel.textContent = "";
+        }
+        return;
+      }
       var frag = document.createDocumentFragment();
       var end = Math.min(i + chunk, rows.length);
       for (; i < end; i++) {

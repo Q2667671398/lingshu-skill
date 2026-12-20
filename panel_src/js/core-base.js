@@ -790,6 +790,9 @@ function showBootFail(err){
 }
 
 let _memSeq = 0, _memTimer = null;
+// v6.41.45：记忆列表分页状态（滚动到底自动续拉）。
+// 原来是死上限 200 条（后端只有 rows[:limit]、没有 offset）——用户滚到底以为"卡住"。
+let _memPage = { offset: 0, total: 0, hasMore: false, loading: false, failed: false };
 
 // 列表截断提示（N1）：后端按 limit 截断时告知用户「还有更多」，避免误以为数据到底。
 // 提示放在 mem-list 的兄弟节点，不干扰虚拟滚动对 mem-list innerHTML 的接管。
@@ -805,7 +808,14 @@ function renderMemTruncHint(rows, headers){
   const total = Number(headers.get("x-total-count")) || rows.length;
   const truncated = headers.get("x-truncated") === "1";
   if (!truncated) { hint.innerHTML = ""; return; }
-  hint.innerHTML = `<div style="text-align:center;padding:14px;color:var(--muted);font-size:12px">已显示 ${rows.length} 条，符合条件的共 <b>${total}</b> 条——缩小筛选范围可看到更多</div>`;
+  const loading = _memPage.loading;
+  hint.innerHTML = `<div style="text-align:center;padding:14px;color:var(--muted);font-size:12px">`
+    + `已显示 ${rows.length} / <b>${total}</b> 条`
+    + (loading ? ` · 加载中…` : ` · 继续向下滚动自动加载`)
+    + (loading ? "" : ` <button type="button" class="ghost" id="mem-load-more" style="font-size:12px">加载更多</button>`)
+    + `</div>`;
+  const btn = $("mem-load-more");
+  if (btn) btn.addEventListener("click", () => { if (typeof loadMoreMemories === "function") loadMoreMemories(); });
 }
 $("btn-viewmode").addEventListener("click", () => {
   S.memView = S.memView === "timeline" ? "list" : "timeline";
@@ -2207,7 +2217,43 @@ function renderLogTruncHint(headers){
   hint.innerHTML = `<div style="text-align:center;padding:12px;color:var(--muted);font-size:12px">仅显示最近 300 条，还有更早的日志——按级别筛选可缩小范围</div>`;
 }
 // 删除日志：单条精确删（按 ts/kind/msg 匹配），顶部可一键清空
+// v6.41.45：当前日志列表（供「复制」按钮按索引取整条，避免把 JSON 塞进 data-* 的转义地狱）
+let _logDisplayRows = [];
+async function copyText(text){
+  text = String(text == null ? "" : text);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* 无权限/非安全上下文，走降级 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.top = "-9999px"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) { return false; }
+}
+function logEntryToText(x){
+  if (!x) return "";
+  const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN") : "??";
+  let s = `[${t}] ${(x.level || "info").toUpperCase()} ${x.kind || "?"}\n${x.msg || ""}`;
+  if (x.count && x.count > 1) s += `\n（相同根因聚合 ${x.count} 次）`;
+  if (x.trace) s += `\n${x.trace}`;
+  return s;
+}
 $("log-list").addEventListener("click", async e => {
+  const cbtn = e.target.closest("[data-logcopy]");
+  if (cbtn) {
+    const idx = Number(cbtn.dataset.logcopy);
+    const row = _logDisplayRows[idx];
+    const ok = await copyText(logEntryToText(row));
+    toast(ok ? "已复制这条日志" : "复制失败（可手动选中复制）", !ok);
+    return;
+  }
   const btn = e.target.closest("[data-logdel]");
   if (!btn) return;
   let sig;
@@ -2247,6 +2293,7 @@ function renderLogSummary(rows){
     + (c.error ? chip("错误", c.error, "var(--red)", "error") : "")
     + (c.warn ? chip("警告", c.warn, "var(--amber)", "warn") : "")
     + (c.info ? chip("信息", c.info, "var(--muted)", "info") : "")
+    + ((c.error || c.warn) ? `<button type="button" class="ghost" id="log-copy-all" title="复制全部错误/警告（含堆栈），便于反馈" style="font-size:11px;padding:2px 8px;margin-left:4px">⧉ 复制报错</button>` : "")
     + `<span class="sub" style="font-size:11px;opacity:.6">（点一下只看该级别）</span>`;
   bar.querySelectorAll(".log-chip").forEach(el => {
     el.onclick = () => {
@@ -2254,6 +2301,17 @@ function renderLogSummary(rows){
       if (sel) { sel.value = el.dataset.lv; }
       loadLogs();
     };
+  });
+  const cbtn = $("log-copy-all");
+  if (cbtn) cbtn.addEventListener("click", async () => {
+    const bad = (rows || []).filter(x => {
+      const lv = String(x.level || "info").toLowerCase();
+      return lv === "error" || lv === "warn" || lv === "warning";
+    });
+    if (!bad.length) { toast("没有错误/警告可复制"); return; }
+    const text = bad.map(logEntryToText).join("\n" + "-".repeat(40) + "\n");
+    const ok = await copyText(text);
+    toast(ok ? `已复制 ${bad.length} 条错误/警告` : "复制失败（可手动选中复制）", !ok);
   });
 }
 
@@ -2289,7 +2347,7 @@ async function loadLogs(){
       displayList = Array.from(groups.values());
     }
 
-    box.innerHTML = displayList.map(x => {
+    box.innerHTML = displayList.map((x, _i) => {
       const t = x.ts ? new Date(x.ts * 1000).toLocaleString("zh-CN").slice(5, 17) : "??";
       const color = x.level === "error" ? "#e66450" : (x.level === "warn" ? "var(--amber)" : "var(--muted)");
       const sig = [x.ts, x.kind, x.msg].map(v => v == null ? "" : String(v));
@@ -2304,13 +2362,15 @@ async function loadLogs(){
           <span class="badge">${esc(x.kind || "?")}</span>
           ${countBadge}
           ${timeSpan}
-          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志" style="margin-left:auto"
+          <button class="iconbtn" title="复制这条日志（含时间/级别/堆栈）" data-logcopy="${_i}" style="margin-left:auto">⧉</button>
+          ${!shouldAgg ? `<button class="iconbtn" title="删除这条日志"
             data-logdel="${esc(JSON.stringify(sig))}">✕</button>` : ""}
         </div>
         <p style="margin-top:6px;margin-bottom:0">${esc(x.msg || "")}</p>
         ${x.trace ? `<pre class="pre small" style="margin-top:6px;max-height:120px;overflow:auto">${esc(x.trace)}</pre>` : ""}
       </div></div>`;
     }).join("");
+    _logDisplayRows = displayList;
     renderLogTruncHint(headers);   // N13: 还有更早日志时提示「仅显示最近 N 条」
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; console.error("loadLogs:", e); renderLogTruncHint(null); }
 }
