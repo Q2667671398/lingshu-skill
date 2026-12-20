@@ -230,15 +230,12 @@ function hexA(hex, alpha){
   return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha.toFixed(2)})`;
 }
 
-
 // v2.57 traits 带溯源（{value,evidence,why} 或旧纯数字），统一取数值展示。
 // 全局函数：renderOverview / renderPersonaEditor / onboarding 卡片多处使用，
 // 之前声明在 renderOverview 内部，renderPersonaEditor 轮询调用时 ReferenceError。
 function tval(t) {
   return (t && typeof t === "object") ? Number(t.value || 0) : Number(t || 0);
 }
-
-
 
 // 情绪下拉按七情分组（分组数据来自后端 EMOTION_GROUPS，前端不做硬编码）
 function fillEmoPick(){
@@ -263,9 +260,6 @@ function fillEmoPick(){
     });
   }
 }
-
-
-
 
 function renderDesires(ov){
   const ds = ov.desires || {};
@@ -309,13 +303,8 @@ function ratLine(ra, prefix){
     + (storm ? ` · <b style="color:var(--red)">情绪激动</b>` : "");
 }
 
-
 let _journalList = [];
 let _journalIdx = 0;
-
-
-
-
 
 // ---- 自我认知四桶（v5.36 面板化）：strengths/limitations/uncertainties/autobiography
 // 之前只有 CLI（persona self-model）能改，面板看不到。数据从 overview.self_model 来。
@@ -536,8 +525,6 @@ document.addEventListener("click", (e) => {
   if (d) personaSuggestAct(+d.dataset.suggestDiscard, "discard");
 });
 
-
-
 // ---------------- 成长子系统：知识 / 笔记 / 技能 / 初识
 
 let _wsSeq = 0, _ovSeq = 0;   // 与 _memSeq 同理：乱序丢弃旧响应
@@ -587,10 +574,6 @@ function renderDshPlugins(){
       </div>
     </article>`).join("");
 }
-
-
-
-
 
 function renderGrowth(){
   if (!S.ws) return;
@@ -808,7 +791,6 @@ function showBootFail(err){
 
 let _memSeq = 0, _memTimer = null;
 
-
 // 列表截断提示（N1）：后端按 limit 截断时告知用户「还有更多」，避免误以为数据到底。
 // 提示放在 mem-list 的兄弟节点，不干扰虚拟滚动对 mem-list innerHTML 的接管。
 function renderMemTruncHint(rows, headers){
@@ -1019,13 +1001,10 @@ function _fmtSize(n){
   return v + " B";
 }
 
-
 // ---------------------------------------------------------------- 设置页
 // 后端只允许改 panel_settings.py 白名单里的键（带类型/范围/枚举校验）；
 // 面板这边只负责渲染 + 保存，不在前端重复一套校验（两边不一致才是灾难）。
 let _settingsLoaded = false;
-
-
 
 function switchTab(tab){
   S.tab = tab || "overview";
@@ -1116,10 +1095,6 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 
 // ---- 扩展页：Ollama 一键安装（状态机 idle→downloading→downloaded→extracting→starting→pulling→done / error）
 let _ollamaPollTimer = null;   // 轮询句柄：离开页面或到终态即停，不空转
-
-
-
-
 
 $("btn-ext-refresh").addEventListener("click", loadExtensionOllama);
 $("btn-panel-quit").addEventListener("click", async () => {
@@ -1782,8 +1757,6 @@ const btnDiaryPrev = $("btn-diary-prev"), btnDiaryNext = $("btn-diary-next");
   renderCurrentJournal();
 }));
 
-
-
 if (btnDailyP) btnDailyP.addEventListener("click", doDailyPreview);
 if (btnDiaryP) btnDiaryP.addEventListener("click", doDailyPreview);
 if (btnDailyR) btnDailyR.addEventListener("click", () => doDailyRun(btnDailyR));
@@ -2064,16 +2037,11 @@ function bulkUpdateCount(){
     all.checked = total > 0 && n === total;
     all.indeterminate = n > 0 && n < total;
   }
-  // 如果当前没有任何选中，分类下拉框自动重置为默认值
-  if (n === 0) {
-    const selCat = $("bulk-select-category");
-    if (selCat) selCat.value = "";
-  }
-  // 没选中时不摆一整排危险按钮：只留「全选 + 提示」，选中后展开全部操作。
+  // 切换分类后清空旧选择（分类变了，旧选择已过时）
+  // 没选中时不摆一整排危险按钮：只留「全选 + 计数」，选中后展开全部操作。
   // 空库（一条记忆都没有）连整条都收起来，别占一屏空白。
-  const acts = $("bulk-acts"), hint = $("bulk-hint"), bar = $("bulk-bar");
+  const acts = $("bulk-acts"), bar = $("bulk-bar");
   if (acts) acts.classList.toggle("hidden", n === 0);
-  if (hint) hint.classList.toggle("hidden", n > 0);
   if (bar) {
     const st = (S.ov && S.ov.stats) || {};
     bar.classList.toggle("hidden", !(Number(st.total) > 0));
@@ -2138,69 +2106,16 @@ $("bulk-unpin").addEventListener("click", () => bulkRun("unpin", null, null));
 $("bulk-freeze").addEventListener("click", () => bulkRun("freeze", null, "冻结选中的记忆？冻结后不参与召回/注入/做梦，但仍可查看与解冻。"));
 $("bulk-unfreeze").addEventListener("click", () => bulkRun("unfreeze", null, null));
 // 分类多选支持（Category Multi-Select）
-function bulkSelectCategory(spec) {
-  if (!spec) return;
-  const rows = S.memRows || [];
-  if (!S.bulkSel) S.bulkSel = new Set();
-  
-  if (spec === "action:clear") {
-    S.bulkSel.clear();
-  } else if (spec === "action:invert") {
-    const visible = bulkVisibleIds();
-    const inverted = new Set();
-    for (const id of visible) {
-      if (!S.bulkSel.has(id)) inverted.add(id);
-    }
-    S.bulkSel = inverted;
-  } else if (spec.startsWith("kind:")) {
-    // 切换分类时先清空之前的勾选，改为单项精准多选
-    S.bulkSel.clear();
-    const targetKind = spec.slice(5);
-    for (const m of rows) {
-      if (String(m.kind) === targetKind) S.bulkSel.add(String(m.id));
-    }
-  } else if (spec.startsWith("layer:")) {
-    // 切换层级分类时先清空之前的勾选
-    S.bulkSel.clear();
-    const targetLayer = spec.slice(6);
-    for (const m of rows) {
-      if (String(m.layer) === targetLayer) S.bulkSel.add(String(m.id));
-    }
-  } else if (spec.startsWith("status:")) {
-    // 切换状态多选时先清空之前的勾选
-    S.bulkSel.clear();
-    const st = spec.slice(7);
-    for (const m of rows) {
-      if (st === "pending" && m.review === "pending") S.bulkSel.add(String(m.id));
-      else if (st === "pinned" && m.pinned) S.bulkSel.add(String(m.id));
-      else if (st === "frozen" && m.frozen) S.bulkSel.add(String(m.id));
-      else if (st === "low_imp" && Number(m.importance || 0) < 0.4) S.bulkSel.add(String(m.id));
-      else if (st === "unhit" && (!m.access_count || m.access_count === 0)) S.bulkSel.add(String(m.id));
-    }
-  }
-  
-  // 同步当前 DOM 勾选状态
-  document.querySelectorAll("#mem-list .mem-check").forEach(x => {
-    x.checked = S.bulkSel.has(String(x.dataset.id));
-  });
-  bulkUpdateCount();
-}
+// 分类多选已并入顶部 layerFilter，保留函数以备将来按 kind 等维度扩展
+// v6.41.44：分类多选已并入顶部 layerFilter，批量栏只需全选+计数+操作
+// 分类多选支持（保留供将来扩展 kind 等维度）
 
-const _selCat = $("bulk-select-category");
-if (_selCat) {
-  _selCat.addEventListener("change", () => {
-    const v = _selCat.value;
-    if (v) {
-      bulkSelectCategory(v);
-      const text = _selCat.options[_selCat.selectedIndex]?.text || "";
-      if (v.startsWith("action:")) {
-        _selCat.value = "";
-      } else {
-        // 保留选中项显示，并在右侧计数中明确说明
-        const selectedCount = S.bulkSel ? S.bulkSel.size : 0;
-        toast(`已根据【${text}】勾选 ${selectedCount} 条记忆`);
-      }
-    }
+const _layerF = $("layerFilter");
+if (_layerF) {
+  _layerF.addEventListener("change", () => {
+    if (S.bulkSel) S.bulkSel.clear();
+    document.querySelectorAll("#mem-list .mem-check").forEach(x => { x.checked = false; });
+    bulkUpdateCount();
   });
 }
 
@@ -2277,8 +2192,6 @@ $("btn-mode-try").addEventListener("click", async () => {
   }
 });
 $("mode-try-q").addEventListener("keydown", e => { if (e.key === "Enter") $("btn-mode-try").click(); });
-
-
 
 // 日志截断提示（N13）：后端多取一条探测是否还有更早记录，避免排查时漏掉关键旧日志
 function renderLogTruncHint(headers){
@@ -3743,7 +3656,6 @@ $("upd-apply").addEventListener("click", async () => {
 // 开面板 1.2s 后自动查一次（避开启动时的并发请求高峰）
 setTimeout(() => checkUpdate(true), 1200);
 
-
 // ── v6.31.6 UI 设置记忆：面板记住用户的选择 ─────────────────────────
 // 筛选下拉（层/状态/重要性/标签/时间/排序）与图谱设置（层/布局/配色/密度/
 // 节点数/邻居阶数）写 localStorage（key: ls-ui-v1），下次打开自动恢复。
@@ -3810,7 +3722,6 @@ setTimeout(() => checkUpdate(true), 1200);
   }
 })();
 
-
 // ── v6.32.3（LS3-177）：键盘快捷键 ─────────────────────────────────
 //  /        聚焦搜索框（记忆页）
 //  g 然后 m 跳记忆页 / g 然后 d 跳梦境页 / g 然后 o 回概览 / g 然后 n 跳笔记
@@ -3864,7 +3775,6 @@ setTimeout(() => checkUpdate(true), 1200);
   });
 })();
 
-
 // v6.32.3（LS3-179）：概览页导出按钮——带 token 拉 /api/export 并触发下载
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("#btn-export-md");
@@ -3892,7 +3802,6 @@ document.addEventListener("click", async (e) => {
     btn.textContent = old;
   }
 });
-
 
 // ── v6.32.5（LS3-171）：概览页卡片可折叠 + 记住偏好 ────────────────
 // 做法：给概览页每张 .card 自动插入一个折叠钮（不改 HTML 结构），
@@ -3950,7 +3859,6 @@ document.addEventListener("click", async (e) => {
   setInterval(apply, 2500);
 })();
 
-
 // ── v6.32.5（LS3-174）：日记/笔记正文的轻量 Markdown 渲染 ─────────────
 // 为什么自己做：面板零依赖不引第三方 md 库。只支持日记实际会用到的子集：
 //   标题(#/#) · 无序列表(-/*) · 有序列表(1.) · 粗体(**x**) · 行内代码(`x`) · 代码块(```)
@@ -3992,7 +3900,6 @@ function mdToHtml(src) {
   closeList();
   return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }
-
 
 // ── v6.32.5（LS3-181）：首屏骨架屏 ───────────────────────────────────
 // 首屏数据没回来前，概览页只显示静态骨架（灰块），而不是空白/半截内容，
@@ -4062,7 +3969,6 @@ function mdToHtml(src) {
   }, 250);
 })();
 
-
 // ── v6.32.5（LS3-180）：移动端左右滑切换页签 ─────────────────────────
 // 仅在窄屏（≤980px，即手机/侧栏窄列）启用；只对水平位移明显、垂直位移小的手势生效，
 // 避免和页面滚动/图谱拖拽打架。图谱页与日志页禁用（那里横滑是拖拽/图表交互）。
@@ -4095,9 +4001,6 @@ function mdToHtml(src) {
     if (next) { try { switchTab(next); } catch (_) {} }
   }, { passive: true });
 })();
-
-
-
 
 // ── v6.32.7（LS3-212）：面板 i18n 基础设施 ───────────────────────────
 // 设计取舍：不做全量提取（面板有 1400+ 处中文，一次替换必漏且难回滚），
@@ -4183,7 +4086,6 @@ document.addEventListener("click", (e) => {
   if (b) b.textContent = I18N.lang === "en" ? "中文" : "EN";
 })();
 
-
 // ── v6.32.8（LS3-178）：实体气泡图 ────────────────────────────────────
 // 数据来自 /api/entity-cloud（按提及次数汇总）；气泡直径 = 次数开方（面积可视化），
 // 点击复用已有的实体档案卡（/api/entity）。折叠状态记在 localStorage。
@@ -4249,7 +4151,6 @@ document.addEventListener("click", (e) => {
   }
 })();
 
-
 // ── v6.32.8（LS3-176）：PWA service worker 注册 ───────────────────────
 // 只注册、不缓存内容（sw.js 里明确不拦截 fetch）——面板数据必须实时。
 // 注册成功后浏览器才允许"添加到主屏幕"。失败静默：不支持的环境（file://）无影响。
@@ -4258,7 +4159,6 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
-
 
 // ===== MODAL A11Y（v6.33.0）=====
 // 面板建议 A2：所有 .modal 统一无障碍行为，且**不改任何调用点**。
@@ -4419,7 +4319,6 @@ if ("serviceWorker" in navigator) {
   });
 })();
 
-
 // ── v6.33.2（B4）：弹窗草稿保护 ─────────────────────────────────────
 // 问题：写记忆/知识/笔记时误点遮罩或按 Esc，填的内容直接没了。
 // 做法：所有 .modal 里的 input/textarea 一旦有输入就自动存 sessionStorage，
@@ -4506,7 +4405,6 @@ if ("serviceWorker" in navigator) {
   });
 })();
 
-
 // ── v6.33.2（B2）：骨架屏通用化 ─────────────────────────────────────
 // 原来只有概览页有骨架，其他视图（设置、列表、图谱统计）进入时是空白或一行
 // "加载中…"。这里抽出通用接口：任意容器都能挂骨架，数据到了调 done() 撤掉。
@@ -4561,7 +4459,6 @@ const Skeleton = (function () {
 })();
 window.Skeleton = Skeleton;
 
-
 // ── v6.33.2（B1）：移动端导航抽屉 ────────────────────────────────────
 // ≤980px 时 aside 变成从左侧滑出的抽屉，由汉堡按钮控制。
 // 打开时锁 body 滚动；点遮罩/导航项/Esc 都关闭；关闭时 aria-expanded 复位。
@@ -4596,7 +4493,6 @@ window.Skeleton = Skeleton;
     if (window.innerWidth > 980 && document.body.classList.contains("nav-open")) close();
   });
 })();
-
 
 // ── v6.33.3（D1）：带权限说明的安装确认 ─────────────────────────────
 // 用面板已有的 #confirm-modal（自定义样式、支持危险色），而不是原生 confirm——
@@ -4723,7 +4619,6 @@ async function renderRecommended() {
   }).join("");
 }
 
-
 // ── v6.35.0：手机端配对闸门 ─────────────────────────────────────
 // 服务端在"局域网 + 要求配对"时**不注入真实 token**，只注入 __LS_NEED_PAIR__。
 // 页面没有凭据就什么都拉不到——所以这里必须盖住界面先要码，而不是让用户
@@ -4816,7 +4711,6 @@ function showPairGate(msg){
   });
 }
 
-
 // ── v6.34.0：设备配对（扫码一次，之后免扫）──────────────────────────
 const LS_DEVICE_TOKEN = "lingshu.device.token";
 const LS_DEVICE_NAME  = "lingshu.device.name";
@@ -4898,7 +4792,6 @@ async function redeemPairIfPresent(){
     api = wrap(orig);
   }
 })();
-
 
 // ── v6.33.15：手机访问卡片（局域网模式）────────────────────────────
 // 只负责展示 /api/lan-info 的结果：开了就列地址 + 一键复制，没开就说清怎么开。
@@ -5151,7 +5044,6 @@ async function renderRecommendedPlugins(){
   }
 }
 
-
 // v6.33.7：从 core.js 移回（core-base 里的 switchTab 与 btn-ext-refresh
 // 会直接调用它；跨文件引用在 base 先执行时必然 ReferenceError）。
 async function loadExtensionOllama(){
@@ -5163,7 +5055,6 @@ async function loadExtensionOllama(){
     $("ext-ollama").innerHTML = `<div class="empty">状态获取失败：${esc(err.message)}</div>`;
   }
 }
-
 
 // v6.33.12：从 core.js 移回——base 顶层 `addEventListener("click", doDailyPreview)`
 // 会**立即求值函数引用**，而 views 还没加载 → ReferenceError: doDailyPreview is not defined。
@@ -5180,7 +5071,6 @@ async function doDailyPreview(){
     });
   } catch (e) { console.error("例行预览:", e); toast(e.message, true); }
 }
-
 
 async function doDailyRun(btnTrigger){
   const btns = [btnDailyR, btnDiaryR].filter(Boolean);
