@@ -1,5 +1,55 @@
 # 更新日志
 
+## v6.41.55（2026-12-21）
+
+### 联想图「显示不重要」开关 + 保留率口径修正 + 两个真 bug
+
+用户要求：「联想不是有显示归档那个开关吗？不重要的也弄一个，不重要的太多了有点卡，默认不显示。」
+
+#### ① 联想图新增「显示不重要」开关（默认关）
+实测 **84% 的活跃记忆 importance < 0.5**（p50=0.45 / p75=0.45 / p90=0.75）——
+它们全画进图使联想图又密又卡。
+
+- `assoc_graph(..., min_importance=None)` 新增闸门，低于阈值的记录先剔除
+- `/api/graph` 支持 `min_importance` 查询参数
+- 图谱页新增复选框 **「显示不重要」**（默认不勾），与「显示归档」同款交互
+- 不勾时传 `min_importance=0.5` → **实测节点 301 → 149（隐藏 754 条）**
+- 返回 `stats.hidden_unimportant` / `stats.min_importance`，面板可显示隐藏了多少
+
+#### ② 保留率口径修正（retention-auditor 审查结论）
+审查（只读实测）发现：**没有致命实现 bug，`avg_retention` 数值与面板一致**，
+但这个口径本身误导——**87.7% 的活跃记忆从未被访问**（`access_count==0`，R 只按 created 衰减），
+把它们算进分母把均值系统性拉低约 23 个百分点。
+
+| 口径 | 数值 |
+|---|---|
+| 旧 `avg_retention`（算术平均，含全部） | 0.499 |
+| 中位数 | 0.471 |
+| **只算访问过的** | **0.731** |
+| importance 加权 | 0.531 |
+
+改（纯增量、可回退：**旧字段保留不动**）：
+- `memory.stats()` 新增 `retention_median` / `retention_seen` / `retention_mature` /
+  `retention_samples`（各口径样本数）
+- **修一个真 bug**：`retention()` 对 `last_access == 0` 没兜底（只判 `is None`），
+  `0` 会被当成"1970 年访问过"→ `dt≈now` → R≈0 静默拉低均值（当前 0 条命中，坏数据会中招）
+
+#### ③ 修两个真 bug（improvement-scout 报告）
+**#1 `_DESKTOP_DIR` 未定义 → 面板「修复快捷方式」恒失败**
+`panel_shortcut.py:319` 引用 `_DESKTOP_DIR`（全仓仅此一处，从未定义）→
+`repair_shortcut()` 必抛 NameError，被 `panel_server.py` 捕获后返回 500。
+而它恰恰是"热键把 .lnk 写坏"时的兜底 —— 兜底本身是坏的。
+修：改成与 `find_shortcut()` 一致的推导，并尊重 `LINGSHU_TEST_DESKTOP_DIR` 隔离。
+实测：`repair_shortcut()` 现在返回 `ok: True`。
+
+**#2 `_NEUTRAL_CLOSERS` 未定义 → 零记忆日日记静默降级**
+`diary_voice.py:351` 在"当天零记忆"分支用 `_pick(_NEUTRAL_CLOSERS, ...)`，
+该名字从未定义 → NameError 被 `cli.py:1211` 的 try/except 吞掉 → 回退极简三行，
+该分支**永远失效**（不崩但功能没了）。修：补上 5 条安静短句的常量池。
+
+### 验证
+全量测试 **166/166 通过**；`node --check` 通过；`panel_build` 产物已同步。
+
 ## v6.41.54（2026-12-21）
 
 ### 灵枢可主动触发 DSH 压缩 + 注入预算地板实测回写

@@ -6028,6 +6028,23 @@ def stats() -> dict:
     active = [m for m in records if m.get("layer") != "dust"]
     now = now_ts()
     decays = [retention(m, now) for m in active] or [0]
+    # v6.41.56（retention-auditor 审查结论）：`avg_retention` 是算术平均，
+    # 而实测 87.7% 的活跃记忆**从未被访问过**（access_count==0，R 只按 created 衰减），
+    # 把它们算进分母会把均值系统性拉低约 23 个百分点（0.499 vs 仅访问过 0.731）。
+    # 所以**保留旧 avg_retention 不动**（兼容既有调用），额外给出更诚实的三个口径：
+    #   retention_median  中位数（抗少数高 R 记忆把均值拉高）
+    #   retention_seen    只看访问过的（access_count>0）
+    #   retention_mature  成熟人群（age≥1 天 且 访问过）——**推荐当主指标**
+    _dec_sorted = sorted(decays)
+    _n_dec = len(_dec_sorted)
+    retention_median = round(_dec_sorted[_n_dec // 2], 3) if _n_dec else 0.0
+    _seen = [retention(m, now) for m in active
+             if int(_num(m.get("access_count"), 0)) > 0]
+    _mature = [retention(m, now) for m in active
+               if int(_num(m.get("access_count"), 0)) > 0
+               and (now - _num(m.get("created"), now)) >= DAY]
+    _ret_seen = round(sum(_seen) / len(_seen), 3) if _seen else None
+    _ret_mature = round(sum(_mature) / len(_mature), 3) if _mature else None
     tags = {}
     for m in active:
         for t in m.get("tags", []):
@@ -6050,6 +6067,11 @@ def stats() -> dict:
         "archive": len(load_archive()),
         "pinned": sum(1 for m in active if m.get("pinned")),
         "avg_retention": round(sum(decays) / max(1, len(decays)), 3) if decays else 0.0,
+        # v6.41.56：三个更诚实的口径 + 各自样本数（面板据此显示"基于 N 条"）
+        "retention_median": retention_median,
+        "retention_seen": _ret_seen,
+        "retention_mature": _ret_mature,
+        "retention_samples": {"all": _n_dec, "seen": len(_seen), "mature": len(_mature)},
         "top_tags": sorted(tags.items(), key=lambda x: -x[1])[:10],
         "persona_name": p.get("identity", {}).get("名字", ""),
         # 旧实现读 persona.state.mood（通常没写过，永远是空）；心情是算出来的，不是存出来的

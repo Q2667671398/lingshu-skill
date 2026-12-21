@@ -276,10 +276,16 @@ async function loadGraph(limit){
     const _wantDust = (GRAPH.layerFilter === "dust");
     const _wantArch = !!(document.getElementById("graph-archive")
                          && document.getElementById("graph-archive").checked);
+    // v6.41.57（用户要求）：「显示不重要」默认不勾 → 传 min_importance=0.5 隐藏 84%。
+    // 实测 importance<0.5 占活跃记忆 84%，全画进来又密又卡。
+    const _showUnimp = !!(document.getElementById("graph-unimportant")
+                          && document.getElementById("graph-unimportant").checked);
+    const _minImp = _showUnimp ? "" : "&min_importance=0.5";
     GRAPH.data = await api("/api/graph?limit=" + (limit || 300)
       + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0")
       + (_wantDust ? "&include_dust=1" : "")
-      + (_wantArch ? "&include_archive=1" : ""));
+      + (_wantArch ? "&include_archive=1" : "")
+      + _minImp);
     GRAPH.stats = GRAPH.data.stats || null;
     // 社区色表：id -> hue。按主题簇上色时用
     GRAPH.communities = GRAPH.data.communities || [];
