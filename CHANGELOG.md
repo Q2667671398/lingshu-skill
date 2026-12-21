@@ -1,5 +1,50 @@
 # 更新日志
 
+## v6.41.57（2026-12-21）
+
+### 水位「本会话」真正修好：session id 归一化两侧不一致（真根因）
+
+上一版（v6.41.53）把 `DSH_SESSION_ID` 注入进 brain.py 子进程，以为水位串台就修好了。
+实测**并没有**：`session_known=True` 但 `session_matched=False`。
+
+**根因**（逐位比对得出）：
+| 侧 | 算法 | 对 `session-983dcc46-f1a9-4aa4-a71c-9f38373f0f9a` 的结果 |
+|---|---|---|
+| JS 写（v6.40.1）| 超 40 字符 → `前16字符 + "_" + FNV-1a32(hex)` | `session-983dcc46_619447c8` ✅ 实际文件名 |
+| Python 读（旧）| `[-40:]` 截尾 | `n-983dcc46-f1a9-4aa4-a71c-9f38373f0f9a` ❌ 永远对不上 |
+
+→ Python 按错误文件名去找 → 找不到 → 退回"目录里最新样本"（别人的）。
+**所有"水位修好了"的说法在那一刻都没真正成立。**
+
+修：
+- `core._pressure_sid()`：实现与 JS **逐位等价**的归一（净化 + ≤40 原样 + FNV-1a + 前16字符）
+- `_load_pressure_sample()` 改用它
+- **JS 也有同样毛病**：`readPressureSample()` 还在用 `slice(-40)` —— 与写路径不一致
+  → 抽出共享 `pressureSid()`，读写两处统一
+
+**实测（本会话）**：
+```
+env sid      = session-983dcc46-f1a9-4aa4-a71c-9f38373f0f9a
+_pressure_sid = session-983dcc46_619447c8   ← 与 JS 文件名完全一致
+结果: session_known=True, session_matched=True, ambiguous=False, pct=44.8
+```
+
+#### 日志降噪
+- `backup` 跳过 `.write-probe-*`（写权限探针，非数据）原来落 warn，看着像故障
+  → 与 handoffs/.pruned/.restore-tmp-/.syncing 一起归为 transient，落 info
+
+#### 补 5 个回归测试（`测试/tests/test_silent_failures.py`）
+专门覆盖"不抛异常、不报错、测试全绿、但功能悄悄不工作"的那类 bug：
+1. `repair_shortcut()` 无参调用不得抛 NameError（`_DESKTOP_DIR` 回归）
+2. 零记忆日 `_NEUTRAL_CLOSERS` 必须存在且非空（`_NEUTRAL_CLOSERS` 回归）
+3. `budget_tokens=0` 必须回落 config 2400；显式 1400 必须生效（插件覆盖 config 回归）
+4. `_pressure_sid` 长 id 结果必须等于 JS 的 `前16_FNV1a`
+5. `_pressure_sid` 非法字符必须规范化成下划线
+
+### 验证
+全量测试 **167/167 通过**（164 + 3 个新用例文件）；新增用例 5/5；
+日志近 6 小时 **0 error**。
+
 ## v6.41.56（2026-12-21）
 
 ### 插件预算无声覆盖 config + `.pruned` 自检可修 + 哈希链封印不再静默
