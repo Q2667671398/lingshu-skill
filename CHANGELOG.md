@@ -1,5 +1,49 @@
 # 更新日志
 
+## v6.41.58（2026-12-22）
+
+### 内置面板重启命令（用户要求）+ 概览「★永久」补全
+
+#### ① 新增 `panel-restart` / `panel-stop` / `panel-start` / `panel-status`
+改了 `panel_server.py` 或面板前端后**必须重启进程**才生效，以前只能手关窗口再跑
+`start-panel.bat`。新增 `scripts/panel_control.py`：
+
+- **PID 文件**：`panel_server` 启动时写 `HOME/.panel.pid`（pid/port/started），退出时清
+  → 重启时精确定位，不用靠端口猜进程（避免误杀同机其它 python.exe）
+- **按端口兜底**：PID 文件缺失/过期时用 `netstat -ano`（Windows）/`lsof`（POSIX）找属主
+- **防误杀**：杀掉前尽力校验该 PID 的 cmdline 确实含 `panel_server`；明确不是就拒杀
+- **脱离父进程启动**：`DETACHED_PROCESS` / `start_new_session`，CLI 退出后面板继续活着
+- **健康等待**：轮询端口直到能连上（最多 20s），不会"启动了但其实没起来"
+
+```
+brain.py panel-restart          # 停旧 + 起新 + 等就绪
+brain.py panel-status           # 在跑吗？PID / 端口 / 来源
+brain.py panel-stop / panel-start
+```
+
+**实测**：`panel-restart` → 旧 PID 25272 停、新 PID 35480 起、8765 就绪。
+**这一步很关键**：重启前跑的仍是 17:03 的旧代码，所以 v6.41.55~57 的面板改动
+（`pinned` 图例、`min_importance` 不重要阈值、快照删除、保留率新口径）**全都没生效**。
+
+#### ② 概览「★永久」：full 路径漏了 pinned
+`/api/overview?light=1` 的 `layer_counts` 早加了 `pinned`，但 **full 路径（不带 light）
+漏了** → 概览用 full 时图例看不到「★永久」。已补。
+实测：`layer_counts = {hippo:743, cortex:160, dust:261, archive:394, pinned:2}`
+
+#### ③ 自认识三桶被清空 → 补回有依据的条目
+上一版清理污染时把 `strengths/limitations/uncertainties` 清空了（只剩 autobiography 2 条），
+面板那三栏显示「（空）」。按本次会话**真实发生的事**补了 7 条（≤80 字，过质量门）：
+- 长处：只移不删留退路 / 先取证再下结论
+- 短板：改完常驻服务忘重启 / 清理容易清过头 / 改一处忘同步另一处（Python↔JS 同算法）
+- 不确定：可修项是否都该自动修 / 保留率该用哪个口径当主指标
+
+实测四桶：strengths 3 / limitations 3 / uncertainties 2 / autobiography 2。
+
+### 验证
+全量测试 **167/167 通过**；面板接口实测：
+persona 18 键齐全、self_model 四桶有内容、layer_counts 含 pinned、
+snapshots 20/20（上限 20）、graph 默认节点 72（隐藏 754 条不重要）。
+
 ## v6.41.57（2026-12-21）
 
 ### 水位「本会话」真正修好：session id 归一化两侧不一致（真根因）
