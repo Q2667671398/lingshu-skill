@@ -35,6 +35,23 @@ function memoryHome() {
  * @param ctx Cordis 上下文（需有 tokenMeter 服务）
  * @param agent 当前 agent（用于取 session）
  */
+/**
+ * 会话 id → 压力样本文件名里的那段。**读写两侧必须共用这一个函数**。
+ * v6.41.59：原来读路径用 `slice(-40)`、写路径用「前16字符+FNV-1a」，
+ * 两者对不上 → readPressureSample(sessionId) 永远读不到本会话样本，
+ * 静默退回全局旧文件（多会话并行时就是串味）。
+ */
+export function pressureSid(sessionId) {
+  const raw = String(sessionId ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
+  if (raw.length <= 40) return raw
+  let h = 0x811c9dc5
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return `${raw.slice(0, 16)}_${h.toString(16)}`
+}
+
 export function sampleContextPressure(ctx, agent) {
   // LS2-144（v5.92）：500ms 短效磁盘缓存——一秒内同会话多次采集（多轮 pre-step）
   // 直接复用上次结果，降低重复读 tokenMeter + 写盘的开销。
@@ -57,19 +74,7 @@ export function sampleContextPressure(ctx, agent) {
     // `.context-pressure-ion-3953d6f7-….json`（实测记忆库里堆了 8 个这种残片，
     // 每个会话轮次还在新增，把备份永久文件数一路撑大）。
     // 改成：保留可读前缀 + 稳定短哈希（同一 id 恒定映射同一文件名，不产生新碎片）。
-    const _rawSid = String(session?.id ?? session ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
-    let _sid
-    if (_rawSid.length <= 40) {
-      _sid = _rawSid
-    } else {
-      // 简单稳定的 32 位 FNV-1a，够用且不引入依赖
-      let _h = 0x811c9dc5
-      for (let _i = 0; _i < _rawSid.length; _i++) {
-        _h ^= _rawSid.charCodeAt(_i)
-        _h = Math.imul(_h, 0x01000193) >>> 0
-      }
-      _sid = `${_rawSid.slice(0, 16)}_${_h.toString(16)}`
-    }
+    const _sid = pressureSid(session?.id ?? session ?? 'default')
     file = join(dir, `.context-pressure-${_sid}.json`)
     // LS2-144：短效缓存命中检查（500ms 内的缓存读盘复用）
     try {
@@ -166,7 +171,7 @@ export function readPressureSample(sessionId) {
   try {
     // LS-096: 优先读 per-session 文件，无 sessionId 时读全局旧格式
     if (sessionId) {
-      const _sid = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+      const _sid = pressureSid(sessionId)
       const p = join(memoryHome(), `.context-pressure-${_sid}.json`)
       if (p && existsSync(p)) {
         return JSON.parse(readFileSync(p, 'utf8'))

@@ -515,7 +515,13 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                         raise RuntimeError(f"备份核心记忆文件读取故障（已中止，不生成残缺包）：{rel} ({exc})") from exc
                     vanished += 1
                     if vanished == 1:
-                        _lv = "info" if ("handoffs" in str(rel) or ".pruned" in str(rel)) else "warn"
+                        # v6.41.57：`.write-probe-*` 是 core.py 写的**临时写权限探针**
+                        # （`HOME/.write-probe-<pid>-<ts>`），备份扫描期间被并发删掉属正常，
+                        # 它不是用户数据。原来落 warn，日志里看着像故障（实测 1 条/次备份）。
+                        _transient = any(_k in str(rel) for _k in
+                                         ("handoffs", ".pruned", ".write-probe",
+                                          ".restore-tmp-", ".syncing"))
+                        _lv = "info" if _transient else "warn"
                         log_event("backup",
                                   f"跳过 {rel}（并发写入/移动导致读不到）：{exc}",
                                   level=_lv)

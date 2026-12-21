@@ -2010,6 +2010,30 @@ def _session_id_env() -> str:
     return (os.environ.get("DSH_SESSION_ID") or "").strip()
 
 
+def _pressure_sid(session_id: str) -> str:
+    """把会话 id 归一成压力样本文件名里的那段——**必须与 JS 端逐位等价**。
+
+    JS（cordis-plugin/lingshu-startup/context-pressure.js v6.40.1）：
+        _rawSid = String(id).replace(/[^a-zA-Z0-9_-]/g, '_')
+        if (len(_rawSid) <= 40) _sid = _rawSid
+        else _sid = _rawSid.slice(0,16) + '_' + fnv1a32(_rawSid).toString(16)
+    旧 Python 只用 `[-40:]` 截尾，与 JS 完全对不上 → session_matched 永远 False
+    （即使 DSH_SESSION_ID 传对了，也读不到本会话样本）。
+    """
+    raw = "".join(ch if (ch.isalnum() or ch in "_-") else "_"
+                  for ch in str(session_id or ""))
+    if not raw:
+        return ""
+    if len(raw) <= 40:
+        return raw
+    # FNV-1a 32 位，与 JS 的 imul(0x01000193) >>> 0 等价
+    h = 0x811C9DC5
+    for ch in raw:
+        h ^= ord(ch)
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    return "%s_%s" % (raw[:16], format(h, "x"))
+
+
 def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict | None:
     """挑一份最新且未过期的上下文压力样本（v5.68 的 per-session 优先）。
 
@@ -2030,7 +2054,9 @@ def _load_pressure_sample(max_age_sec: int = 600, session_id: str = "") -> dict 
         cands = []
         sid = ""
         if session_id:
-            sid = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in str(session_id))[-40:]
+            # v6.41.59：改用与 JS 逐位等价的归一（原来是 [-40:] 截尾，与 JS 的
+            # 「前16字符+FNV1a」完全对不上 → session_matched 永远 False）
+            sid = _pressure_sid(session_id)
             p = HOME / f".context-pressure-{sid}.json"
             if p.is_file():
                 cands.append(p)
