@@ -148,6 +148,32 @@ def _memory_pollution() -> list[dict]:
     return out
 
 
+def _pressure_checks() -> list[dict]:
+    """残留水位样本：.context-pressure-*.json 每会话写一个、只增不删（实测 107 个）。
+    堆积本身无害，但会在"本会话样本缺失"时兜底读到别人的 → 串台风险。
+    """
+    out = []
+    try:
+        import core  # noqa
+        home = Path(core.HOME)
+        files = sorted(home.glob(".context-pressure-*.json"))
+        import time as _t
+        now = _t.time()
+        stale = [p for p in files if (now - p.stat().st_mtime) > 2 * 3600]
+        if len(stale) >= 10:
+            out.append({
+                "id": "core:stale-pressure",
+                "name": "残留水位样本堆积",
+                "level": "warn",
+                "detail": "%d 个超过 2 小时的旧样本（共 %d 个）——本会话样本缺失时会兜底读到别人的水位"
+                          % (len(stale), len(files)),
+                "fixable": False,
+            })
+    except Exception:
+        pass
+    return out
+
+
 def _persona_checks() -> list[dict]:
     """人格一致性：结构/取值域/污染（字典混进喜好、长句进自认识）。"""
     import persona  # noqa
@@ -276,7 +302,7 @@ def run_checks(full: bool = True) -> dict:
     """跑全部体检项。返回 {ok, checks, summary, at}。"""
     checks: list[dict] = []
     for fn in (_doctor_checks, _memory_pollution, _persona_checks,
-               _emotion_checks, _panel_checks):
+               _emotion_checks, _panel_checks, _pressure_checks):
         try:
             checks.extend(fn())
         except Exception as exc:

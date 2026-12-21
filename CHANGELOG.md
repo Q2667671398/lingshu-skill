@@ -1,5 +1,82 @@
 # 更新日志
 
+## v6.41.53（2026-12-21）
+
+### 水位检测串台（多开对话）根因修复 + Harness² 借鉴落地
+
+用户：「上下文水位检测还是有问题，多开对话还会检测失误。能不能对话的时候检测
+现在对话的是哪个会话然后检测水位？…能不能让灵枢触发 DSH 的 compaction？」
+
+#### ① 水位串台：机制早就有，断在「session id 没传下去」
+查证链路（不是猜）：
+1. `context-pressure.js` **早就会按会话隔离写** `.context-pressure-<sid>.json`
+   —— 文件头注释原话：「旧实现所有会话共用一个 .context-pressure.json，
+   **A 会话的水位会触发 B 会话自救**」
+2. `core._load_pressure_sample(session_id)` **早就会按 sid 优先读**，
+   `token_context_pressure()` 里 `sid = session_id or _session_id_env()`
+3. **断点在第 3 步**：`_session_id_env()` 读 `DSH_SESSION_ID` 环境变量，
+   而 `plugin.js` spawn `brain.py` 时只设了 `PYTHONIOENCODING` —— **没传 session id**
+   → Python 侧永远取不到 → 退回"目录里最新样本"猜 → 多会话并行时读到别人的水位。
+
+**修**（正是用户提的"检测当前是哪个会话再取水位"，机制已具备、只差接线）：
+- `runBrainText(..., sessionId)` → 两个 spawn 分支都注入 `DSH_SESSION_ID`
+- `runStartup(..., sessionId)` / `runPrior(..., sessionId)` 传 `agent.session?.id`
+- 调用点取 `agent?.session?.id ?? agent?.session ?? ''`
+
+#### ② DSH compaction：**确认存在可调用的服务**
+`cordis_inspect` 查到 host 服务 `compaction`（"Abstract compaction service"）：
+- `compactIfNeeded(agent, trigger, signal): Promise<CompactionResult | null>`
+- `compactNow(agent, signal, sourceCommandId?): Promise<CompactionResult | null>`
+- `compactRegion(start, end, agent, signal?): Promise<CompactionResult>`
+
+**结论**：技术上灵枢插件可以调 `ctx.compaction.compactNow(agent, signal)` ——
+但需要①插件持有当前 `agent` 引用、②一个 `AbortSignal`、③时机选择（不能在
+pre-step 里压自己正在构建的上下文）。本轮先不改（风险高、需实测），
+只把"水位判准"做扎实；压缩仍交给 DSH 自己的阈值。
+
+#### ③ Harness² 借鉴落地：修通「教训 → 技能贴士」通路
+Harness²（arXiv:2610.14224）的核心是 Harnessing-level recursion：
+把任务里**有证据的教训**沉淀进持久 harness。灵枢有骨架（lessons + skill_evolve）但**通路断两处**：
+1. **没落点**：`_skill_dir_of` 只查 `~/.brain-memory/skills`（实测空），
+   真实技能在 `~/.trae-cn/skills` → 贴士永远「技能目录不存在」
+2. **没料**：只认记忆 `tags` 里的 `skill:` 前缀，实测 **0 条**这种标签 → 永不触发
+
+修：
+- `_skill_dir_of` **多根搜索**（`SKILLS_DIR` / `LINGSHU_SKILL_DIR` / `~/.trae-cn/skills` /
+  `~/.dsh/skills`），复用项目原有 `_skill_roots()`
+- `skill_evolve` 加 **lessons 第二数据源**（教训已抽取，门槛 1 条）
+- 新增 **`brain.py skill-tip <技能> "<贴士>"`** —— Harness²「Propose」最小可用版：
+  AI 踩坑后**主动**写进技能 `.lingshu-tips.md`，不再等统计累积
+- 安全边界：技能必须已安装（找到 SKILL.md），**绝不新建技能目录**；重复贴士自动去重
+
+**实测**：`_skill_dir_of("lingshu")` → `~/.trae-cn/skills/lingshu` ✓；
+写入 `.lingshu-tips.md` ✓；重复写入 `written: 0` ✓。
+
+**诚实的缺口**：lessons 12 条里能对上已装技能的 **0 条**（4 条灵枢相关都是聚合摘要，
+属污染）。所以通路是通了，**料要靠 AI 主动 skill-tip 才会积累**。
+
+#### ④ Grokking（顿悟）调研 → 对灵枢的诊断
+用户发的视频讲 grokking：训练准确率千步内满、测试准确率很久后突然跳满。
+机制是模型从「记忆化」切到「结构化算法」（和角公式的旋转表示 + 非线性激活 + weight decay 推向简解决）。
+
+**对灵枢的诊断（重要）**：灵枢实测「**从没被命中过 88%**」正是典型的
+「训练准确率 100%（都存下了）但测试准确率低（检不出来）」——
+**瓶颈在召回质量，不在存储容量**。推论：
+1. 不该继续加存储，该加强检索（embedding + 关键词双路、query 改写）
+2. 不该用「从未被召回」当淡忘判据（等于杀死"还没顿悟"的记忆）——已改为按重要度给 stability 下限
+3. 具体事件(episode)应逐步沉淀为抽象规律(insight/lesson)，对应"记忆化→算法化"
+
+（两条调研已存入灵枢长期记忆，未入仓库）
+
+#### ⑤ 顺带：104 个残留水位样本清进垃圾桶
+实测 `~/.brain-memory/.context-pressure-*.json` **堆了 106 个**（每个会话写一个，从不清理，
+最旧 6.2 天）。虽无害，但"本会话样本缺失"时会兜底读到别人的 → 串台隐患。
+已清 104 个（保留 2 小时内 2 个）→ `垃圾桶/20261221-152725__context_pressure_stale/`。
+自检新增一项 `core:stale-pressure`：旧样本 ≥10 个就 WARN，避免再堆积到 100+。
+
+### 验证
+全量测试 **166/166 通过**。
+
 ## v6.41.52（2026-12-21）
 
 ### 快照治理（删除按钮 + 数量上限）+ 永久记忆进图例 + 自认识门收紧
