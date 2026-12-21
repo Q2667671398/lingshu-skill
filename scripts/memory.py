@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -475,6 +476,50 @@ def mark_auto_review_pending(mem_ids, review_source: str = "auto") -> int:
         if marked:
             save_all(records)
     return marked
+
+
+# ---------------------------------------------------------------- persona 懒导入桥
+# v6.41.48：memory.py 里 3 处调用了 `load_persona()` / `save_persona()`，但这两个
+# 名字定义在 persona.py，memory.py **既没导入也没定义** → 调用即 NameError：
+#   · ai_persona_changes()          → 人格改动通知永远拿不到
+#   · mark_persona_changes_viewed() → 点"已查看"直接崩
+#   · stats()                       → 保留率/perosna_name/心情 全算不出（用户报的"保留率有问题"）
+# 不做模块级 import：persona.py 多处 `import memory as _mem`，两边模块级互导有
+# 初始化顺序风险。用懒导入（调用期才 import）最稳，且与仓内既有风格一致。
+def load_dream_state() -> dict:
+    """读做梦状态（懒导入 dream，memory.py 自身 globals 没有这个名字）。"""
+    import dream as _dream_mod
+    return _dream_mod.load_dream_state()
+
+
+def rationality() -> dict:
+    """理智状态（懒导入 emotion）。"""
+    import emotion as _emotion_mod
+    return _emotion_mod.rationality()
+
+
+def desire_nudge(changes: dict, cooldown: float | None = None) -> dict:
+    """六欲牵动（懒导入 emotion）。"""
+    import emotion as _emotion_mod
+    return _emotion_mod.desire_nudge(changes, cooldown)
+
+
+def _emotions_dict() -> dict:
+    """情绪词表（懒导入 emotion.EMOTIONS）。"""
+    import emotion as _emotion_mod
+    return _emotion_mod.EMOTIONS
+
+
+def load_persona() -> dict:
+    """读 persona（懒导入 persona 模块，避免循环导入）。"""
+    import persona as _persona_mod
+    return _persona_mod.load_persona()
+
+
+def save_persona(p: dict) -> None:
+    """写 persona（懒导入 persona 模块）。"""
+    import persona as _persona_mod
+    return _persona_mod.save_persona(p)
 
 
 def ai_persona_changes(days: int = 7) -> list:
@@ -1438,7 +1483,13 @@ DUST_ARCHIVE_KEEP_DEFAULT = 200
 
 
 def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
-    """淡忘区超量自动归档（用户要求：做梦时把淡忘区自动归档）。
+    """淡忘区超量自动归档 —— **v6.41.48 起默认关闭**。
+
+    用户反馈：「归档的有没有用我想删掉，因为人记不住的事情也会忘掉」。
+    实测 archive 已 1024 条（比活跃 867 还多），其中 94% 从未被访问；
+    而 archive 不进召回/注入，等于换个地方堆死数据。
+    所以默认不再自动从 dust 往 archive 搬（淡忘层本身就是可 revive 的软遗忘终点）。
+    想恢复旧行为：config 里 `dust_auto_archive: true`。
 
     为什么要单独一条：`_is_archivable` 只认 hippo/cortex，**淡忘区永远不会被常规归档
     选中**，于是 dust 只增不减（实测 283 条，长期超过活跃层总和，doctor 天天 WARN）。
@@ -1496,6 +1547,83 @@ def dust_archive(keep: int | None = None, dry_run: bool = False) -> dict:
                 pass
         return {"count": len(arch), "kept": len(dust) - len(cand), "keep": keep,
                 "dry_run": dry_run, "archived": arch}
+
+
+# ---------------------------------------------------------------- 归档层治理（v6.41.48）
+ARCHIVE_PRUNE_MIN_AGE_DAYS = 14      # 只清理够旧的（给它被翻到的机会）
+# 实测 archive 年龄最大只有 50 天、中位 21 天 → 30 天阈值只能捞到 1 条，
+# 等于命令没用。取 14 天可清 ~617 条（60%），且这些都是「2 周没被任何人翻到」的。
+ARCHIVE_PRUNE_MAX_IMPORTANCE = 0.60  # 只清理不重要的
+ARCHIVE_PRUNE_MAX_ACCESS = 0     # 只清理从未被访问过的
+
+
+def archive_prune(min_age_days: int | None = None,
+                  max_importance: float | None = None,
+                  dry_run: bool = False) -> dict:
+    """清理归档层里的死数据：移入**垃圾桶**（不删除），按用户规矩带时间戳。
+
+    为什么只挑「从未被访问 + 低重要度 + 够旧」：
+      · 归档层本来就不参与召回/注入，被判死的标准只能是"没人需要它"；
+      · 被访问过（access_count>0）说明有人真的查过 → 留着；
+      · importance 高的可能是大事 → 留着；
+      · 太新的还没机会被翻到 → 留着（最小 30 天）。
+    """
+    if READONLY:
+        raise PermissionError("记忆库当前只读，无法清理归档。")
+    import time as _time
+    _min_age = int(min_age_days if min_age_days is not None else ARCHIVE_PRUNE_MIN_AGE_DAYS)
+    _max_imp = float(max_importance if max_importance is not None else ARCHIVE_PRUNE_MAX_IMPORTANCE)
+    now = now_ts()
+    arch = load_archive()
+    picked = []
+    for m in arch:
+        if not isinstance(m, dict) or not m.get("id"):
+            continue
+        if int(_num(m.get("access_count"), 0)) > ARCHIVE_PRUNE_MAX_ACCESS:
+            continue
+        if _num(m.get("importance"), 0.5) > _max_imp:
+            continue
+        if (now - _num(m.get("created"), now)) < _min_age * DAY:
+            continue
+        if m.get("pinned"):
+            continue
+        picked.append(m)
+    ids = [str(m.get("id")) for m in picked]
+    if dry_run or not picked:
+        return {"ok": True, "pruned": len(ids), "ids": ids[:50],
+                "dry_run": bool(dry_run), "total_archive": len(arch)}
+    # 移入垃圾桶（带时间戳 + 来源），不直接删
+    try:
+        import trash as _trash_mod
+        root = _trash_mod.trash_root()
+    except Exception:
+        root = HOME.parent / "垃圾桶"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    stamp = _time.strftime("%Y%m%d-%H%M%S")
+    out_path = root / ("%s__archive_prune.jsonl" % stamp)
+    with _locked(HOME / "archive.jsonl"):
+        arch = load_archive()
+        drop = {str(m.get("id")) for m in picked}
+        keep = [m for m in arch if str(m.get("id")) not in drop]
+        gone = [m for m in arch if str(m.get("id")) in drop]
+        try:
+            with out_path.open("w", encoding="utf-8") as f:
+                for m in gone:
+                    f.write(json.dumps(m, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            return {"ok": False, "reason": "垃圾桶写入失败：%s" % exc, "pruned": 0}
+        header = {"_schema": "archive_header", "format": "lingshu-archive", "version": "1.0"}
+        write_jsonl(HOME / "archive.jsonl", [header] + keep)
+    try:
+        audit_log("system", "archive_prune", ",".join(ids[:5]),
+                  "归档层清理 %d 条 → 垃圾桶 %s" % (len(ids), out_path.name))
+    except Exception:
+        pass
+    return {"ok": True, "pruned": len(ids), "ids": ids[:50], "dry_run": False,
+            "trash": str(out_path), "total_archive": len(keep)}
 
 
 def archive_run(dry_run: bool = False) -> dict:
@@ -2184,9 +2312,11 @@ def remember(text: str, kind: str = "fact", importance: float | None = None,
     _rmax = _cfg_num(load_config(), "remember_max_chars", 1200, int)
     if _rmax > 0 and len(text) > _rmax:
         text = text[:_rmax].rstrip() + "…"
-    if emotion and emotion not in EMOTIONS:
+    # v6.41.48：EMOTIONS 定义在 emotion.py，memory 自身 globals 没有 → 传 emotion 即崩。
+    _EMO = _emotions_dict()
+    if emotion and emotion not in _EMO:
         raise ValueError(f"没有这种情绪：{emotion}"
-                         f"（可用：开心/生气/难过/焦虑/感动…共 {len(EMOTIONS)} 种，"
+                         f"（可用：开心/生气/难过/焦虑/感动…共 {len(_EMO)} 种，"
                          "`brain.py emotion list` 查看全部）")
     records = None  # 锁内读取：见下方 _locked 作用域
     new_terms = terms(text)

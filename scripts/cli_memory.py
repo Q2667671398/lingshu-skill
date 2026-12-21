@@ -185,6 +185,28 @@ def _cmd_memory(args) -> int:
         return 0
     # LS3-170（v6.28.1）：置顶 = 永久记忆。
     # 底层 pinned 早已受保护（不归档/不丢弃/不合并/不计可回收），这里补 CLI 出口。
+    if mem_cmd == "archive-prune":
+        import memory as _mem_ap
+        try:
+            r = _mem_ap.archive_prune(
+                min_age_days=getattr(args, "min_age_days", None),
+                max_importance=getattr(args, "max_importance", None),
+                dry_run=bool(getattr(args, "dry_run", False)))
+        except (PermissionError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not r.get("ok"):
+            print("清理失败：%s" % r.get("reason"), file=sys.stderr)
+            return 1
+        verb = "会清理" if r.get("dry_run") else "已清理"
+        print(f"{verb} {r.get('pruned', 0)} 条（归档层原有 {r.get('total_archive', '?')} 条）")
+        if r.get("dry_run"):
+            print("  · 这是 dry-run，没写盘；去掉 --dry-run 才真清理")
+        elif r.get("trash"):
+            print(f"  · 已移入垃圾桶：{r.get('trash')}（可恢复，不是删除）")
+        print("  · 判定：从未被访问 + 重要度<=阈值 + 够旧（默认 14 天），置顶不碰")
+        return 0
+
     if mem_cmd == "demote":
         import memory as _mem_dm
         try:
