@@ -862,6 +862,21 @@
 
     <!-- 自诊断 -->
     <section class="view" id="view-diag">
+      <!-- v6.41.49：灵枢自检（用户要的「自检按钮」） -->
+      <div class="card mb14">
+        <div class="row" style="flex-wrap:wrap;align-items:center">
+          <div>
+            <h2 class="mb4">灵枢自检</h2>
+            <div class="sub" id="sc-hint">检查记忆 / 人格 / 感情 / 面板 / 垃圾数据，发现问题可选择性打补丁。</div>
+          </div>
+          <div class="row mla" style="gap:8px;flex-wrap:wrap">
+            <span class="sub" id="sc-due"></span>
+            <button type="button" class="btn" id="sc-run">运行自检</button>
+            <button type="button" class="ghost" id="sc-fix" style="display:none">打补丁</button>
+          </div>
+        </div>
+        <div id="sc-result" class="mt12"></div>
+      </div>
       <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>

@@ -593,6 +593,24 @@ def cmd_startup(query: str = "", budget: int | None = None,
                           level="info")
         except Exception as _e:  # noqa: BLE001
             log_event("persona", f"静默异常: {_e}", level="warn")  # LS3-OBS
+        # v6.41.49（用户要求）：**自检到期提醒**——让 AI 定期自己想起来做体检。
+        # 周期由 config `self_check_days` 控制（默认 15 天），面板设置里可调。
+        # 这里只做"提醒"：不改数据、不自动打补丁（补丁要 AI/用户显式选择）。
+        try:
+            import self_check as _sc_mod
+            _due = _sc_mod.due_for_check()
+            if _due.get("due") and os.environ.get("LINGSHU_NO_SELFCHECK_HINT") != "1":
+                _sc_hint = (
+                    "\n[自检] 距上次自检 %s，按设定每 %d 天该做一次："
+                    "`python scripts/brain.py self-check`（只报告）；"
+                    "发现问题想修就加 `--fix`（清理类一律移入垃圾桶，不改代码/人格数值）。"
+                    % (_due.get("elapsed_days") if _due.get("elapsed_days") is not None
+                       else "从未", _due.get("days")))
+                # 挂到输出末尾的提醒段（startup 的 print 在下面统一发生，这里先存）
+                globals()["_SELFCHECK_HINT"] = _sc_hint
+        except Exception as _e:  # noqa: BLE001
+            log_event("self_check", f"自检到期检查跳过: {_e}", level="debug")
+
         # v6.41.33：**唤醒时也把「强度已很低」的长期记忆退回短期**。
         # 用户原话：「记忆老是标的长期，记忆强度都变了说明这个事情不重要了，
         # 就不需要标长期了」——原来 layer 只升不降，长期变成永久标签。
@@ -677,7 +695,13 @@ def cmd_startup(query: str = "", budget: int | None = None,
     if _packet:
         print(_packet)
     else:
-        print(build_injection(query, budget, report=_ab_report, minimal=minimal))
+        _inj_text = build_injection(query, budget, report=_ab_report, minimal=minimal)
+        print(_inj_text)
+        # v6.41.49：自检到期提醒（上面 try 块算好的），排在注入包**之后**，
+        # 让 AI 一定看得到；不改任何数据，只提醒。
+        _sc_hint = globals().pop("_SELFCHECK_HINT", None)
+        if _sc_hint:
+            print(_sc_hint)
     # 水位提醒块：与 status 同一实现（memory._water_level），别两套口径。
     try:
         wl = memory._water_level()
@@ -2081,6 +2105,14 @@ def _main(argv=None) -> int:
     p_hk.add_argument("--yes", "-y", action="store_true", help="确认归档到垃圾桶（默认只演练并报告可回收体积）")
     p_hk.add_argument("--json", action="store_true")
 
+    # v6.41.49：灵枢自检（定期体检自己 + 可选打补丁）
+    p_sc = sub.add_parser(
+        "self-check", help="灵枢自检：记忆/人格/感情/面板/垃圾数据体检，可选打补丁")
+    p_sc.add_argument("--json", action="store_true", help="机器可读输出")
+    p_sc.add_argument("--fix", action="store_true", help="对可安全自动修的问题打补丁")
+    p_sc.add_argument("--dry-run", action="store_true", help="补丁只预览不落盘")
+    p_sc.add_argument("--due", action="store_true", help="只问：到期该自检了吗")
+    p_sc.add_argument("--only", default="", help="只跑指定补丁 id（逗号分隔）")
     p_doc = sub.add_parser("doctor", help="六合一体检：audit / persona / diagnose / 写权限 / 备份对账 / 日志异常计数")
     p_doc.add_argument("--json", action="store_true")
 
@@ -4628,6 +4660,50 @@ def _main(argv=None) -> int:
             if wl.get("action"):
                 print(f"  建议：{wl['action']}")
         return wl["exit_code"] if args.exit_code else 0
+
+    # v6.41.49：灵枢自检（体检自己 + 可选打补丁）
+    if args.cmd == "self-check":
+        import self_check as _sc
+        if getattr(args, "due", False):
+            _d = _sc.due_for_check()
+            if getattr(args, "json", False):
+                print(json.dumps(_d, ensure_ascii=False, indent=2))
+            else:
+                print(("到期，该自检了：" if _d["due"] else "未到期：") + str(_d.get("reason")))
+                print("  间隔 config self_check_days = %d 天" % _d["days"])
+            return 0
+        _rep = _sc.run_checks()
+        _sc.mark_checked()
+        if getattr(args, "json", False):
+            print(json.dumps(_rep, ensure_ascii=False, indent=2))
+        else:
+            print("灵枢自检（%d 项）：" % _rep["summary"]["total"])
+            for _c in _rep["checks"]:
+                if _c["level"] == "ok":
+                    continue
+                _tag = "FAIL" if _c["level"] == "error" else "WARN"
+                _fx = " [可修]" if _c.get("fixable") else ""
+                print("  [%s] %-26s %s%s" % (_tag, _c["name"], _c["detail"][:90], _fx))
+            _s0 = _rep["summary"]
+            print("\n汇总：%d OK / %d WARN / %d FAIL / 可修 %d 项"
+                  % (_s0["ok"], _s0["warn"], _s0["error"], _s0["fixable"]))
+        if getattr(args, "fix", False):
+            _only = [x.strip() for x in
+                     str(getattr(args, "only", "") or "").split(",") if x.strip()]
+            _r = _sc.apply_patches(_rep.get("checks"), only=_only or None,
+                                   dry_run=bool(getattr(args, "dry_run", False)))
+            print("\n打补丁：%d 项%s" % (len(_r["applied"]),
+                                       "（dry-run，未落盘）" if _r.get("dry_run") else ""))
+            for _x in _r["applied"]:
+                print("  ✓ %s %s" % (_x.get("id"),
+                                     str({k: v for k, v in _x.items() if k != "id"})[:100]))
+            for _x in _r["skipped"]:
+                print("  - %s 跳过：%s" % (_x.get("id"), _x.get("why")))
+            print("  自愈记录：~/.brain-memory/self_repair.jsonl（更新出问题时可回溯）")
+        elif _rep["summary"]["fixable"]:
+            print("\n有 %d 项可自动修（清理类移入垃圾桶，不删除）："
+                  "brain.py self-check --fix" % _rep["summary"]["fixable"])
+        return 0 if _rep["summary"]["error"] == 0 else 1
 
     if args.cmd == "doctor":
         return _cmd_doctor(args)

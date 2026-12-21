@@ -97,6 +97,15 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     {"key": "emotion_label_gate_enabled", "group": "情绪与人格", "label": "心情标签防跳变",
      "kind": "bool", "hint": "标签需 ≥2 条情绪事件支撑才切换，避免单句话横跳"},
     # v6.41.25（LS3-252）：稳态回归——用户明确要求"设置里要有开关，默认开"
+    # v6.41.49：自检周期（用户要求：设置里能调自检天数）
+    {"key": "self_check_days", "group": "自动更新与备份", "label": "自检间隔（天）",
+     "kind": "int", "min": 1, "max": 365, "step": 1, "default": 15,
+     "hint": "每隔多少天提醒做一次灵枢自检（检查记忆/人格/感情/面板/垃圾数据）。"
+             "默认 15 天；0 不允许，想关掉自检就设很大的天数"},
+    {"key": "self_check_fix_mode", "group": "自动更新与备份", "label": "自检自动打补丁",
+     "kind": "enum", "options": ["off", "safe"], "default": "off",
+     "hint": "off=只报告不自动改（默认）；safe=只对可安全自动修的问题打补丁"
+             "（清理类一律移入垃圾桶，不改代码、不改人格数值）"},
     {"key": "homeostasis_enabled", "group": "情绪与人格", "label": "数值稳态回归",
      "kind": "bool", "default": True,
      "hint": "好奇/理智/内驱会以「默认值为设定点」缓慢回归：离设定点越远回落越快，"
