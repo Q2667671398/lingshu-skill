@@ -1866,6 +1866,30 @@ class Handler(BaseHTTPRequestHandler):
             ))
             return
         # v6.41.49：灵枢自检（用户要的「自检按钮」）
+        # v6.41.50：垃圾桶（灵枢自带功能）——列清单 / 打开文件夹
+        if path == "/api/trash":
+            try:
+                import trash as _trash_mod
+                _act = str((data or {}).get("action") or "").strip().lower()
+                _root = _trash_mod.trash_root()
+                if _act == "open":
+                    _p = panels.open_folder("trash")
+                    self._json({"ok": True, "path": _p})
+                    return
+                # list_trash() 返回 dict：{dir, exists, items:[{name,is_dir,size,mtime}], count}
+                try:
+                    _info = _trash_mod.list_trash() or {}
+                except Exception:
+                    _info = {}
+                self._json({"ok": True,
+                            "path": str(_info.get("dir") or _root),
+                            "exists": bool(_info.get("exists", _root.exists())),
+                            "count": int(_info.get("count") or 0),
+                            "items": (_info.get("items") or [])[:50]})
+                return
+            except Exception as _e:  # noqa: BLE001
+                self._json({"ok": False, "error": str(_e)[:200]}, 500)
+                return
         if path == "/api/self-check":
             try:
                 import self_check as _sc

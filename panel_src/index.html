@@ -1079,6 +1079,21 @@
         <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
         <div id="dust-governance-wrap"></div>
       </div>
+      <!-- v6.41.50：垃圾桶（灵枢自带 trash.py）——被清理的东西都在这儿，可找回 -->
+      <div class="card mb14">
+        <div class="row" style="flex-wrap:wrap">
+          <div>
+            <h2 class="mb4">垃圾桶</h2>
+            <div class="sub">灵枢「只移不删」的落点：记忆清理、归档裁剪、日志清噪都移到这里，
+              确认没用后由你自己清空。路径：<code id="trash-path">—</code></div>
+          </div>
+          <div class="row mla" style="gap:8px">
+            <span class="badge" id="trash-count">—</span>
+            <button type="button" class="ghost" id="btn-trash-refresh">刷新</button>
+            <button type="button" id="btn-trash-open">打开垃圾桶</button>
+          </div>
+        </div>
+      </div>
       <div class="card">
         <h2 style="margin-bottom:2px">备份历史</h2>
         <div class="sub" id="data-dir" style="margin-bottom:10px"></div>

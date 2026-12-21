@@ -719,6 +719,12 @@ def open_folder(which: str) -> str:
         d = market_dir()
     elif which == "extensions":
         d = brain.HOME / "extensions" / "installed"
+    elif which == "trash":
+        # v6.41.50（用户要求）：面板一键打开垃圾桶（灵枢自带 trash.py 的位置）
+        import trash as _trash_mod
+        d = _trash_mod.trash_root()
+    elif which == "home":
+        d = Path(str(brain.HOME))
     else:
         d = panels_dir()
     d.mkdir(parents=True, exist_ok=True)

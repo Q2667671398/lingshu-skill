@@ -87,7 +87,10 @@ def _memory_pollution() -> list[dict]:
     out = []
     try:
         r = memory.scan_degenerate()
-        hits = r.get("hits") or []
+        # 只算活跃层：补丁把退化的移进 dust 后，不该再被算作"污染"（否则永远修不完）
+        _ids_dust = {m.get("id") for m in memory.load_all()
+                     if str(m.get("layer") or "") == "dust"}
+        hits = [h for h in (r.get("hits") or []) if h.get("id") not in _ids_dust]
         if hits:
             out.append({"id": "mem:degenerate", "name": "记忆退化（正文重复）",
                         "level": "warn",

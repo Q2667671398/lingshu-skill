@@ -3265,6 +3265,36 @@ setInterval(() => {
 // 用户正在编辑状态输入时跳过应用，避免滑块被推送拽走。
 // pf-*（人格编辑器）同等待遇：否则正在打的字被后台数据整段抹掉。
 let _sseActive = false;   // SSE 通道是否活着（活者则跳过 30s 轮询）
+// ---------------------------------------------------------------- 垃圾桶（v6.41.50）
+// 灵枢自带 trash.py 的落点：被清理的东西都移到这里（只移不删）。
+// 用户要的「一键打开垃圾桶文件夹」，用后端 panels.open_folder("trash") 实现。
+async function loadTrashInfo() {
+  try {
+    const r = await api("/api/trash", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    const pe = $("trash-path"), ce = $("trash-count");
+    if (pe) pe.textContent = r.path || "—";
+    if (ce) ce.textContent = r.exists === false
+      ? "还没用过" : `${Number(r.count) || 0} 项`;
+  } catch (e) {
+    const pe = $("trash-path");
+    if (pe) pe.textContent = "读取失败：" + (e.message || e);
+  }
+}
+async function openTrashFolder() {
+  try {
+    const r = await api("/api/trash", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "open" }) });
+    if (typeof toast === "function") toast("已打开：" + (r.path || "垃圾桶"));
+    loadTrashInfo();
+  } catch (e) {
+    if (typeof toast === "function") toast("打开失败：" + (e.message || e));
+  }
+}
+if ($("btn-trash-open")) $("btn-trash-open").addEventListener("click", openTrashFolder);
+if ($("btn-trash-refresh")) $("btn-trash-refresh").addEventListener("click", loadTrashInfo);
+
 function _applyLightUpdate(lightData){
   const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
                    "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]
