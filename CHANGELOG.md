@@ -1,5 +1,50 @@
 # 更新日志
 
+## v6.41.56（2026-12-21）
+
+### 插件预算无声覆盖 config + `.pruned` 自检可修 + 哈希链封印不再静默
+
+improvement-scout 全面体检后的三项收尾。
+
+#### ① 插件硬编码 `budget: 1400` 把用户 config 的 2400 无声覆盖掉
+- 插件 DEFAULTS `budget: 1400` → 每次 spawn 都传 `startup --budget 1400`
+- Python 侧 `budget = budget_tokens if >0 else _cfg_num(cfg,"budget_tokens",2400)`
+  → 传正数就用传入值 → **config `budget_tokens=2400` 完全失效**
+- 后果：实测每轮 `注入包超 char_budget（5413>2520）…丢弃 dynamic、mistakes、recent、skills`
+  —— 4 个可丢段每轮被整段丢弃（实时状态/我犯过的错/最近的记忆/技能库）
+- 修：DEFAULTS `budget: 1400` → **0（= 用 config）**。传 0 时 Python 侧
+  `budget_tokens > 0` 判否 → 自然回落 config。
+- 实测：`budget=0` → 实际 budget **2400**（char_budget 4320，原 1400→2520）
+
+#### ② `.pruned` 归档区 423MB 无界增长 → 变成自检可修项
+- 实测 `.safety/.pruned` 282MB/1128 文件 + 备份 `.pruned` 141MB/48 = **423MB**
+- 根因：`safety_net` / 备份裁剪只**移入** `.pruned`，从不清理（设计如此：只移不删）
+  → 长期无界增长，只能手动跑 `housekeeping`
+- 修：自检新增 `core:pruned-bloat`（≥200MB 告警、`fixable=True`）；
+  补丁调 `brain.py housekeeping --older-than 14d --yes`（移到程序垃圾桶，不删除）
+- 实测：`self-check --fix` **释放 423MB**，两处 `.pruned` 归零；自检 WARN 6→3
+
+#### ③ `except NameError: pass` 包住了哈希链封印
+`core.write_jsonl()` 里：
+```python
+try:
+    if path.name in (记忆层文件):
+        _seal_chain(rows)      # 纯副作用：给 rows 补 h/p_h
+except NameError:
+    pass
+```
+`_seal_chain` 缺失是预期情况（桥接前），但把**真正的 NameError 也一起吞了** ——
+唯一后果是"记忆写出去却没有哈希链"，且毫无痕迹。改成显式判存在：
+`if "_seal_chain" in globals(): _seal_chain(rows)`。
+
+#### 顺带
+`brain.py self-check --fix` 清掉存量自认识污染（limitations 里的旧复盘），
+自检可修项 **2 → 0**。
+
+### 验证
+全量测试 **166/166 通过**；自检 21 OK / 3 WARN / 0 可修；
+剩余 WARN 为环境类（副本漂移、插件未加载、备份 sha 失效条目）。
+
 ## v6.41.55（2026-12-21）
 
 ### 联想图「显示不重要」开关 + 保留率口径修正 + 两个真 bug
