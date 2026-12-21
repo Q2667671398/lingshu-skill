@@ -2106,6 +2106,10 @@ def _main(argv=None) -> int:
     p_hk.add_argument("--json", action="store_true")
 
     # v6.41.49：灵枢自检（定期体检自己 + 可选打补丁）
+    p_tip = sub.add_parser(
+        "skill-tip", help="给已安装技能写一条贴士（AI 踩坑后主动沉淀，Harness² Propose 最小版）")
+    p_tip.add_argument("skill", help="技能名（如 lingshu / git-commit）")
+    p_tip.add_argument("text", help="贴士内容（一句话，≤300 字）")
     p_sc = sub.add_parser(
         "self-check", help="灵枢自检：记忆/人格/感情/面板/垃圾数据体检，可选打补丁")
     p_sc.add_argument("--json", action="store_true", help="机器可读输出")
@@ -4662,6 +4666,18 @@ def _main(argv=None) -> int:
         return wl["exit_code"] if args.exit_code else 0
 
     # v6.41.49：灵枢自检（体检自己 + 可选打补丁）
+    if args.cmd == "skill-tip":
+        import growth_skills as _gs_tip
+        _r = _gs_tip.add_skill_tip(args.skill, args.text, source="ai")
+        if not _r.get("ok"):
+            print("失败：%s" % _r.get("reason"), file=sys.stderr)
+            _av = _r.get("available")
+            if _av:
+                print("  已安装技能：%s" % "、".join(_av), file=sys.stderr)
+            return 1
+        print("已写入 %s 的贴士（%s）" % (_r["skill"], _r["path"]))
+        return 0
+
     if args.cmd == "self-check":
         import self_check as _sc
         if getattr(args, "due", False):

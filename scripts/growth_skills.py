@@ -2578,14 +2578,27 @@ def _skill_tags_of(m: dict) -> list:
     return out
 
 
+
 def _skill_dir_of(name: str) -> Path | None:
-    """已安装的技能目录；不存在返回 None（绝不新建）。"""
+    """已安装的技能目录；**多根搜索**（用项目原有的 _skill_roots，它返回 (标签, Path)）。
+    v6.41.53：原来只查 SKILLS_DIR（~/.brain-memory/skills，实测空的），
+    真实技能装在 ~/.trae-cn/skills —— 于是贴士永远「技能目录不存在」。
+    """
+    nm = str(name).strip()
+    if not nm:
+        return None
     try:
-        d = _g('SKILLS_DIR') / str(name)
-        if (d / "SKILL.md").is_file():
-            return d
-    except OSError:
-        pass
+        roots = _skill_roots()
+    except Exception:
+        roots = []
+    for item in roots:
+        try:
+            d = (item[1] if isinstance(item, (tuple, list)) and len(item) >= 2 else item)
+            d = Path(d) / nm
+            if (d / "SKILL.md").is_file():
+                return d
+        except (OSError, TypeError):
+            continue
     return None
 
 
@@ -2650,6 +2663,37 @@ def _tips_append(skill_dir: Path, lines: list, stamp: str) -> int:
     return len(fresh)
 
 
+def add_skill_tip(skill: str, text: str, source: str = "ai") -> dict:
+    """给某个**已安装**技能追加一条贴士（TIPS.md）。
+
+    Harness² 的「Propose」最小可用版：AI 执行完任务、踩过坑，主动把教训写进 harness，
+    而不是等"同类记忆攒够 2 条"才自动生成（实测那个统计永远攒不够）。
+
+    安全边界：技能必须已安装（_skill_dir_of 找到 SKILL.md）——绝不新建技能目录。
+    """
+    nm = str(skill or "").strip()
+    tx = str(text or "").strip()
+    if not nm:
+        return {"ok": False, "reason": "缺少技能名"}
+    if not tx:
+        return {"ok": False, "reason": "缺少贴士内容"}
+    if len(tx) > 300:
+        tx = tx[:300] + "…"
+    d = _skill_dir_of(nm)
+    if d is None:
+        try:
+            avail = [p.parent.name for item in _skill_roots()
+                     for p in Path(item[1] if isinstance(item, (tuple, list)) else item)
+                     .glob("*/SKILL.md")]
+        except Exception:
+            avail = []
+        return {"ok": False, "reason": "技能未安装：%s" % nm,
+                "available": avail[:20]}
+    line = "· %s（%s）" % (tx, source)
+    written = _tips_append(d, [line], time.strftime("%Y-%m-%d"))
+    return {"ok": True, "skill": nm, "written": written,
+            "path": str(d / TIPS_FILENAME), "line": line}
+
 def skill_evolve(days: int = 7, dry_run: bool = False) -> dict:
     """扫描最近记忆里的 `skill:` 标记，给对应技能追加贴士（P2-2）。
 
@@ -2673,8 +2717,48 @@ def skill_evolve(days: int = 7, dry_run: bool = False) -> dict:
         for name in _skill_tags_of(m):
             by_skill.setdefault(name, []).append(m)
 
+    # v6.41.53（Harness² 借鉴）：**第二数据源 lessons**。
+    # 实测 skill: 标签机制从未被使用 → 贴士永不生成；而 lessons 库已有沉淀好的教训
+    # （tags 常带技能名如 laneai / DSH / provider）。让它们也能变成技能贴士。
+    _lesson_skill: dict = {}
+    try:
+        import memory as _mem2
+        for _les in (_mem2.load_lessons() or []):
+            if not isinstance(_les, dict):
+                continue
+            for _tg in (_les.get("tags") or []):
+                _nm = str(_tg).strip()
+                if not _nm or len(_nm) > 40:
+                    continue
+                if _skill_dir_of(_nm) is None:
+                    continue        # 不是已安装的技能名
+                _lesson_skill.setdefault(_nm, []).append(_les)
+    except Exception:
+        pass
+
     stamp = time.strftime("%Y-%m-%d")
     out, total = [], 0
+    # lessons 源单独处理（门槛 1 条：教训已被抽取过，不需要再凑两次）
+    for _nm, _les_list in sorted(_lesson_skill.items()):
+        _d = _skill_dir_of(_nm)
+        if _d is None:
+            continue
+        _lines = []
+        for _l in _les_list[:3]:
+            _t = str(_l.get("text") or "").strip()
+            if not _t:
+                continue
+            if len(_t) > 160:
+                _t = _t[:160] + "…"
+            _lines.append("· " + _t)
+        if not _lines:
+            continue
+        _written = 0 if dry_run else _tips_append(_d, _lines, stamp)
+        total += _written
+        out.append({"name": _nm, "memories": len(_les_list), "tips": len(_lines),
+                    "written": _written, "path": str(_d / TIPS_FILENAME),
+                    "source": "lessons"})
+
     for name, mems in sorted(by_skill.items()):
         if len(mems) < TIPS_MIN_MEMORIES:
             continue
@@ -3580,14 +3664,43 @@ def repair_dsh_lingshu_copy(profile_name: str | None = None,
 
 
 def _skill_roots() -> list:
-    """(来源标签, 目录) 列表：自己写的在最前，其余按宿主名标注。"""
-    roots = [("自己", _g('SKILLS_DIR'))]
-    seen = {str(_g('SKILLS_DIR'))}
-    for r in _g('_global_roots')():
-        if str(r) in seen:
-            continue
-        seen.add(str(r))
-        roots.append((_g('_root_label')(r), r))
+    """(来源标签, 目录) 列表：自己写的在最前，其余按宿主名标注。
+
+    v6.41.53：补 `LINGSHU_SKILL_DIR` 环境变量根（便于测试与自定义装机位置）。
+    注意 `_g()` 可能返回 (标签, Path) 元组 —— 统一取 Path。
+    """
+    def _p(v):
+        if isinstance(v, Path):
+            return v
+        if isinstance(v, (tuple, list)):
+            if len(v) == 2 and isinstance(v[1], Path):
+                return v[1]
+            for el in v:
+                r = _p(el)
+                if r is not None:
+                    return r
+        return None
+
+    _base = _p(_g('SKILLS_DIR'))
+    roots = [("自己", _base)] if _base is not None else []
+    seen = {str(_base)} if _base is not None else set()
+
+    # 环境变量优先（测试/自定义）
+    _env = (os.environ.get("LINGSHU_SKILL_DIR") or "").strip()
+    if _env:
+        ep = Path(_env)
+        if str(ep) not in seen:
+            seen.add(str(ep))
+            roots.append(("环境变量", ep))
+
+    try:
+        for r in _g('_global_roots')():
+            if str(r) in seen:
+                continue
+            seen.add(str(r))
+            roots.append((_g('_root_label')(r), r))
+    except Exception:
+        pass
     return roots
 
 

@@ -203,7 +203,14 @@ function findPythonExe(configured) {
  * 跑 brain.py startup，返回注入文本；失败返回 null（绝不抛异常、绝不阻塞会话）。
  * 找不到 python.exe 时退回 ComSpec 让 cmd 解析 PATHEXT（python.cmd 也能跑）。
  */
-function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutMs) {
+function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutMs, sessionId) {
+  // v6.41.53（用户报「多开对话水位检测失误」的根因修复）：
+  // Python 侧 `_session_id_env()` 读 DSH_SESSION_ID 来挑**本会话**的
+  // `.context-pressure-<sid>.json`；原来 spawn 时只传了 PYTHONIOENCODING，
+  // 于是永远取不到 sid → 退回"目录里最新样本" → 多会话并行时读到别人的水位。
+  // 这里把当前 agent 的 session id 显式带下去。
+  const _sid = String(sessionId ?? '').trim()
+  const _extraEnv = _sid ? { DSH_SESSION_ID: _sid } : {}
   return new Promise((resolve) => {
     let settled = false
     const done = (v) => { if (!settled) { settled = true; resolve(v) } }
@@ -213,7 +220,7 @@ function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutM
       if (pythonExe) {
         child = spawn(pythonExe, args, {
           windowsHide: true,
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', ..._extraEnv },
           // 显式把工作目录挪到用户主目录：绝不继承宿主 cwd。宿主 cwd 若在插件
           // 目录内，Windows 会因"目录被进程占用"拒绝 pnpm 的目录 rename，
           // 导致市场更新（remove+add）报"文件被占用、请退出 DSH"。
@@ -230,7 +237,7 @@ function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutM
         child = spawn(comspec, ['/d', '/s', '/c', cmdline], {
           windowsHide: true,
           windowsVerbatimArguments: true, // 命令行已手工加引号，阻止 Node 再转义一层
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', ..._extraEnv },
           cwd: homedir(), // 同上：不把宿主 cwd（可能在插件目录内）占给子进程
         })
       }
@@ -264,9 +271,9 @@ function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutM
 }
 
 /** 启动注入：brain.py startup --budget N */
-function runStartup(pythonExe, pythonCmdFallback, brainPy, budget, timeoutMs) {
+function runStartup(pythonExe, pythonCmdFallback, brainPy, budget, timeoutMs, sessionId) {
   return runBrainText(pythonExe, pythonCmdFallback, brainPy,
-    ['startup', '--budget', String(budget)], timeoutMs)
+    ['startup', '--budget', String(budget)], timeoutMs, sessionId)
 }
 
 /**
@@ -276,7 +283,7 @@ function runStartup(pythonExe, pythonCmdFallback, brainPy, budget, timeoutMs) {
  * 在 cmd 兜底分支就是命令注入（lingshu-im 那边踩过同款坑）。这里写临时文件、
  * 只传路径，python 侧读完即删。
  */
-function runPrior(pythonExe, pythonCmdFallback, brainPy, taskText, budget, timeoutMs) {
+function runPrior(pythonExe, pythonCmdFallback, brainPy, taskText, budget, timeoutMs, sessionId) {
   let taskFile = ''
   try {
     const dir = join(tmpdir(), 'lingshu-prior')
@@ -288,7 +295,7 @@ function runPrior(pythonExe, pythonCmdFallback, brainPy, taskText, budget, timeo
   }
   return runBrainText(pythonExe, pythonCmdFallback, brainPy,
     ['prior', '--task-file', taskFile, '--render', '--budget', String(budget)],
-    timeoutMs).finally(() => {
+    timeoutMs, sessionId).finally(() => {
     // python 侧正常会删；异常/超时时这里兜底清理，避免临时文件堆积
     try { rmSync(taskFile, { force: true }) } catch {}
   })
@@ -386,7 +393,9 @@ export function apply(ctx, config) {
       const budget = source === 'resume'
         ? (Number(cfg.resumeBudget) > 0 ? Number(cfg.resumeBudget) : cfg.budget)
         : cfg.budget
-      const text = await runStartup(pythonExe, cfg.python, brainPy, budget, cfg.timeoutMs)
+      // v6.41.53：把当前会话 id 传下去，让 Python 读**本会话**的压力样本
+      const sessionId = agent?.session?.id ?? agent?.session ?? ''
+      const text = await runStartup(pythonExe, cfg.python, brainPy, budget, cfg.timeoutMs, sessionId)
       if (!text) {
         writeDiag('startup-no-output', {
           brainPy,
