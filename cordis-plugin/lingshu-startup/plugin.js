@@ -98,6 +98,12 @@ const DEFAULTS = {
   // DSH 每轮注入的 time-context 消息在历史里无引用价值且打断 KV 缓存；
   // 归并成一条占位（保留首末时间），最近 2 轮保留原样。
   timeCtxFold: true,
+  // —— 自动压缩（v6.41.55，默认关）——
+  // 水位 ≥ autoCompactPct 时由灵枢调 DSH 的 compaction 服务
+  // （compactIfNeeded + trigger='pressure'）= DSH 自己自动压缩那条路径，安全。
+  // 不是"注入 /compact 文本"（斜杠命令由 UI 解析，不是消息内容，没用）。
+  autoCompact: false,
+  autoCompactPct: 88,
 }
 
 /** 合并用户配置与默认值（用户值非空/存在才覆盖） */
@@ -268,6 +274,81 @@ function runBrainText(pythonExe, pythonCmdFallback, brainPy, extraArgs, timeoutM
       done(code === 0 || code === 10 ? out.trim() : null)
     })
   })
+}
+
+// ---------------------------------------------------------------- 自动压缩（v6.41.55）
+// 用户问：「能不能让灵枢触发 DSH 的 compaction 来压缩上下文？」
+// 答案：能，但不是"注入 /compact 文本"（斜杠命令由 UI 解析，不是消息内容），
+// 而是直接调 host 的 compaction 服务：
+//   ctx.get("compaction").compactIfNeeded({session, options}, 'pressure', signal)
+// 契约来自 cordis_inspect：
+//   CompactionAgentContext = { session: Session; options: { provider?, model? } }
+//   CompactionTrigger = 'pressure' | 'context-overflow'
+//   compactIfNeeded -> CompactionResult | null（无可压缩区间就 null，安全）
+// 保守策略：默认关闭、阈值 88%、每会话冷却 5 分钟、任何异常都不冒泡。
+const compactCooldown = new Map() // sessionKey -> lastAttemptMs
+const COMPACT_MIN_INTERVAL_MS = 5 * 60 * 1000
+
+function maybeAutoCompact(hostCtx, agent, cfg) {
+  try {
+    if (!cfg.autoCompact) return
+    const threshold = Number(cfg.autoCompactPct) > 0 ? Number(cfg.autoCompactPct) : 88
+    const session = agent?.session
+    if (!session) return
+    const key = String(session.id ?? agent?.id ?? 'default')
+    const now = Date.now()
+    const last = compactCooldown.get(key) || 0
+    if (now - last < COMPACT_MIN_INTERVAL_MS) return
+
+    // 先读压力：不够高就不打扰
+    let pct = 0
+    try {
+      const meter = hostCtx.tokenMeter
+      if (meter && typeof meter.contextPressure === 'function') {
+        const snap = meter.contextPressure(session) || {}
+        const pt = Number(snap.pressureTokens) || 0
+        const cw = Number(snap.contextWindow) || 0
+        if (cw > 0) pct = (pt / cw) * 100
+      }
+    } catch { return }
+    if (!(pct >= threshold)) return
+
+    // 取服务（可选依赖，必须判 undefined）
+    let svc = null
+    try { svc = hostCtx.get ? hostCtx.get('compaction') : null } catch { svc = null }
+    if (!svc || typeof svc.compactIfNeeded !== 'function') {
+      try { hostCtx.logger?.debug?.('[lingshu-startup] compaction 服务不可用，跳过自动压缩') } catch {}
+      return
+    }
+
+    compactCooldown.set(key, now)
+    const agentCtx = {
+      session,
+      options: {
+        provider: agent?.options?.provider,
+        model: agent?.options?.model,
+      },
+    }
+    const ac = new AbortController()
+    // 不 await：压缩是慢操作，绝不能拖住这一步请求
+    Promise.resolve()
+      .then(() => svc.compactIfNeeded(agentCtx, 'pressure', ac.signal))
+      .then((r) => {
+        try {
+          if (r && r.compactionId) {
+            hostCtx.logger?.info?.(
+              `[lingshu-startup] 自动压缩完成：水位 ${pct.toFixed(1)}% ≥ ${threshold}%，` +
+              `省 ${Number(r.shadowedTokenCount) || 0} token（compactionId=${r.compactionId}）`)
+          } else {
+            hostCtx.logger?.debug?.(
+              `[lingshu-startup] 水位 ${pct.toFixed(1)}% 超阈值但无可压缩区间，跳过`)
+          }
+        } catch {}
+      })
+      .catch((e) => {
+        try { hostCtx.logger?.warn?.('[lingshu-startup] 自动压缩失败（已忽略）', e) } catch {}
+      })
+  } catch { /* 绝不冒泡 */ }
 }
 
 /** 启动注入：brain.py startup --budget N */
@@ -452,6 +533,10 @@ export function apply(ctx, config) {
         if (pa) {
           const key = pa.id || pa.name || 'default'
           if (pressureThrottle.shouldSample(key)) sampleContextPressure(ctx, pa)
+          // v6.41.55（用户要求）：水位过高时**灵枢主动触发 DSH 的 compaction**。
+          // 默认关闭（cfg.autoCompact），阈值 cfg.autoCompactPct（默认 88）。
+          // 走 compactIfNeeded + 'pressure' = DSH 自己的自动压缩路径，安全。
+          maybeAutoCompact(ctx, pa, cfg)
         }
       } catch { /* 采集失败不影响请求/注入 */ }
       if (!decision || decision.kind !== 'enter') return decision

@@ -1,5 +1,48 @@
 # 更新日志
 
+## v6.41.54（2026-12-21）
+
+### 灵枢可主动触发 DSH 压缩 + 注入预算地板实测回写
+
+用户问：「能不能让灵枢触发 DSH 的 compaction 来压缩上下文？研究研究。」
+
+#### ① `/compact` 是斜杠命令，注入文本无效 —— 但插件能直接调服务
+用 `cordis_inspect` 拿到 host 的 `compaction` 服务**权威契约**：
+```
+ctx.compaction            // 可选服务，ctx.get("compaction")，必须判 undefined
+compactIfNeeded(agent: CompactionAgentContext, trigger, signal) -> CompactionResult|null
+compactNow(agent: ManualCompactAgentContext, signal, sourceCommandId?)   // 手动 /compact 用
+CompactionAgentContext = { session: Session; options: { provider?; model? } }
+CompactionTrigger = 'pressure' | 'context-overflow'
+```
+**结论**：
+- 往对话里注入文本 `/compact` **没用**（斜杠命令由 UI 解析，不是消息内容）
+- 正确做法是插件直接调 **`compactIfNeeded(agentCtx, 'pressure', signal)`**
+  —— 这正是 DSH 自己自动压缩走的同一条路径，**安全**（无可压缩区间就返回 null）
+
+**实现**（`lingshu-startup/plugin.js` `maybeAutoCompact`）：
+- 默认**关闭**：config `autoCompact: false`，阈值 `autoCompactPct: 88`
+- 每会话冷却 5 分钟，避免反复触发
+- 只在 `agent/pre-step` 采样压力后**异步**触发（不 await，绝不拖住本轮请求）
+- 全程 `ctx.get("compaction")` + `typeof` 检查 + try/catch 吞异常
+- 成功/跳过/失败都打日志（含水位、省下的 token、compactionId）
+
+#### ② 注入预算地板「只读不写」——地板永远用错默认值
+`_IMMUTABLE_FLOOR`（预算地板）依赖 config 的 `inject_immutable_chars`，
+注释写着「上一次成功注入时实测到的不可丢段体积（存 config）」，
+但**全仓库没有任何地方写入它** → 地板永远是硬编码 **1600**，
+而不可丢段实测已到 **1641+** → 每轮判「丢光可丢段仍超」。
+
+修：在 `build_injection()` 返回前**无条件**实测并写回（带 5% 节流，避免每轮刷 config）。
+> 踩坑记录：第一版把回写放在 `if _drop and _budget_left > _target:` 分支里
+> → 没超预算时永不执行；第二版加了 `if report is None:` 闸
+> → 而 startup **恰恰会传 report**（账单）→ 仍然不写。最终改成无条件。
+
+实测：写回后 `inject_immutable_chars = 1311`，地板从此按实测值算。
+
+### 验证
+全量测试 **166/166 通过**；`node --check` 通过。
+
 ## v6.41.53（2026-12-21）
 
 ### 水位检测串台（多开对话）根因修复 + Harness² 借鉴落地

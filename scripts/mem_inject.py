@@ -1070,14 +1070,13 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     # 提示行本身也占字符：预留它的上限，否则"刚好达标"再补一行又超预算。
     _NOTICE_MAX = 160
     _target = max(0, char_budget - _NOTICE_MAX)
+    # v6.41.55：**分段体积无条件先算**——后面"实测不可丢段体积"要写回 config
+    # （v6.41.54 把它放在 if 分支里，没超预算时永不执行 → 地板一直是错的 1600）。
+    _sec_sizes: dict = {}
+    for _i0 in range(len(out)):
+        _s0 = _sec_of(_i0)
+        _sec_sizes[_s0] = _sec_sizes.get(_s0, 0) + len(out[_i0])
     if _before > char_budget:
-        # ⚠ 必须**累计递减**：之前写成循环里反复问 _size()，而 out 在循环里没变，
-        # 结果每个可丢段都被判"还超"→ 全丢光（实测 mistakes/recent/rules 一起清空，
-        # 注入只剩 persona+water，比超预算更糟）。
-        _sec_sizes: dict = {}
-        for i in range(len(out)):
-            _s = _sec_of(i)
-            _sec_sizes[_s] = _sec_sizes.get(_s, 0) + len(out[i])
         _budget_left = _before
         _drop = set()
         for sec in _DROP_PRIORITY:
@@ -1103,6 +1102,7 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             # 仍然丢弃可丢段；差距更大时（如 minimal 封存档）才保持"不丢"。
             _immutable = max(0, _before - sum(
                 _sec_sizes.get(x, 0) for x in _DROP_PRIORITY))
+
             _gap = _budget_left - _target
             _near_enough = _gap <= max(200, int(_immutable * 0.15))
             try:
@@ -1287,6 +1287,27 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         _save_key = _inject_cache_key(query, budget, _save_cfg, _p_tier)
         if _save_key:
             _inject_cache_save(_save_cfg, _save_key, _result)
+
+    # v6.41.55：**实测不可丢段体积 → 写回 config**（每轮都算，不受"是否超预算"影响）。
+    # 为什么必须写：`_IMMUTABLE_FLOOR`（预算地板）靠 config 的 `inject_immutable_chars`，
+    # 而实测这个键**从来没被写入过** → 地板永远用硬编码 1600，
+    # 而不可丢段已涨到 1641+ → 每轮判「丢光可丢段仍超」。
+    # 节流：与旧值差 >5% 才写盘（避免每轮刷 config）。
+    try:
+        if True:      # v6.41.55：**无条件**（startup 会传 report 账单，不能因此跳过）
+            _imm_now = max(0, _before - sum(_sec_sizes.get(x, 0) for x in _DROP_PRIORITY))
+            _old_imm = _cfg_num(cfg, "inject_immutable_chars", 0, int)
+            if _imm_now > 0 and abs(_imm_now - _old_imm) > max(40, int(_old_imm * 0.05)):
+                _c2 = load_config() or {}
+                _c2["inject_immutable_chars"] = int(_imm_now)
+                atomic_json(HOME / "config.json", _c2)
+                try:
+                    invalidate_config_cache()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
     return _result
 
 
