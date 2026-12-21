@@ -1085,7 +1085,8 @@ function switchTab(tab){
   if (tab === "logs") loadLogs();
   // 诊断页有两张随时间变化的卡：体检结果 + 数据目录位置，进页面时一起刷（以前只刷体检，
   // 数据目录卡靠一段 class 判断写错的 MutationObserver，永远停在「加载中…」）
-  if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey(); loadIcon(); }
+  if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey();
+      if (typeof _scLoadDue === "function") _scLoadDue(); loadIcon(); }
   if (tab === "persona") { loadSnapshots(); loadPersonaSuggest(); }  // 切到人格页时顺手刷快照列表与画像归纳建议
   // 概览/心情/梦 三页的数据都在 overview 里（心情与六欲是按时间衰减的活数值）。
   // 以前只靠 30 秒轮询 + document.hidden 跳过，切过去可能看到最多 30 秒前的旧值。

@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-21 10:32";</script>
+<script>window.__LS_BUILD__ = "12-21 12:46";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -1345,6 +1345,21 @@
 
     <!-- 自诊断 -->
     <section class="view" id="view-diag">
+      <!-- v6.41.49：灵枢自检（用户要的「自检按钮」） -->
+      <div class="card mb14">
+        <div class="row" style="flex-wrap:wrap;align-items:center">
+          <div>
+            <h2 class="mb4">灵枢自检</h2>
+            <div class="sub" id="sc-hint">检查记忆 / 人格 / 感情 / 面板 / 垃圾数据，发现问题可选择性打补丁。</div>
+          </div>
+          <div class="row mla" style="gap:8px;flex-wrap:wrap">
+            <span class="sub" id="sc-due"></span>
+            <button type="button" class="btn" id="sc-run">运行自检</button>
+            <button type="button" class="ghost" id="sc-fix" style="display:none">打补丁</button>
+          </div>
+        </div>
+        <div id="sc-result" class="mt12"></div>
+      </div>
       <div class="card mb14" >
         <div class="row" style="flex-wrap:wrap">
           <div>
@@ -3841,7 +3856,8 @@ function switchTab(tab){
   if (tab === "logs") loadLogs();
   // 诊断页有两张随时间变化的卡：体检结果 + 数据目录位置，进页面时一起刷（以前只刷体检，
   // 数据目录卡靠一段 class 判断写错的 MutationObserver，永远停在「加载中…」）
-  if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey(); loadIcon(); }
+  if (tab === "diag") { loadDiagnostics(); loadHomeInfo(); renderDoctorHistory(); loadHotkey();
+      if (typeof _scLoadDue === "function") _scLoadDue(); loadIcon(); }
   if (tab === "persona") { loadSnapshots(); loadPersonaSuggest(); }  // 切到人格页时顺手刷快照列表与画像归纳建议
   // 概览/心情/梦 三页的数据都在 overview 里（心情与六欲是按时间衰减的活数值）。
   // 以前只靠 30 秒轮询 + document.hidden 跳过，切过去可能看到最多 30 秒前的旧值。
@@ -9721,7 +9737,79 @@ function logFingerprint(x){
 }
 // ── v6.32.5（LS3-158）：内驱演化折线（数据在 persona.history 的 drives.*）────
 // 把 history 里 drives.curiosity / drives.reason 等从→到记录按时间画成折线，
-// 让人一眼看出"好奇心/理智这一路是怎么涨的"。纯 SVG，无第三方库。
+// 让人一眼看出"好奇心/理智这一路是怎么涨的"。纯 SVG，无第三方库。// ---------------------------------------------------------------- 灵枢自检（v6.41.49）
+// 用户要的「自检按钮」：点一下体检记忆/人格/感情/面板/垃圾数据，
+// 有问题时可以选择性打补丁（补丁只做安全动作：清理类一律移入垃圾桶）。
+let _scLast = null;
+async function _scRun(fix) {
+  const box = $("sc-result");
+  if (box) box.innerHTML = `<div class="sub">${fix ? "正在打补丁…" : "正在体检（约 3~5 秒）…"}</div>`;
+  try {
+    const body = fix
+      ? { action: "fix", dry_run: false }
+      : {};
+    const r = await api("/api/self-check", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (fix) {
+      const p = r.patches || {};
+      const lines = [];
+      lines.push(`<div class="sub" style="margin-bottom:8px">补丁：${(p.applied || []).length} 项已处理`
+        + ((p.skipped || []).length ? `，${p.skipped.length} 项跳过` : "") + `</div>`);
+      for (const x of (p.applied || [])) {
+        lines.push(`<div class="sub">✓ ${esc(x.id)} ${esc(JSON.stringify(Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"))).slice(0, 90))}</div>`);
+      }
+      for (const x of (p.skipped || [])) {
+        lines.push(`<div class="sub">- ${esc(x.id)} 跳过：${esc(x.why || "")}</div>`);
+      }
+      lines.push(`<div class="sub" style="margin-top:6px;opacity:.7">自愈记录已写 ~/.brain-memory/self_repair.jsonl，更新后出问题可回溯</div>`);
+      if (box) box.innerHTML = lines.join("");
+      if (typeof toast === "function") toast("补丁已完成");
+      return;
+    }
+    _scLast = r;
+    const sum = r.summary || {};
+    const rows = (r.checks || []).filter(c => c.level !== "ok");
+    const head = `<div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <span class="chip good">OK ${sum.ok || 0}</span>
+      <span class="chip warn">WARN ${sum.warn || 0}</span>
+      <span class="chip bad">FAIL ${sum.error || 0}</span>
+      ${sum.fixable ? `<span class="chip">可修 ${sum.fixable}</span>` : ""}
+    </div>`;
+    const list = rows.length
+      ? rows.map(c => `<div class="sub" style="padding:4px 0">
+          <b style="color:${c.level === "error" ? "var(--red)" : "var(--amber)"}">${c.level === "error" ? "FAIL" : "WARN"}</b>
+          · ${esc(c.name)}：${esc(String(c.detail || "").slice(0, 140))}
+          ${c.fixable ? `<span class="badge" style="margin-left:6px">可修</span>` : ""}
+        </div>`).join("")
+      : `<div class="empty">全部通过，没有发现问题。</div>`;
+    if (box) box.innerHTML = head + list;
+    const fb = $("sc-fix");
+    if (fb) fb.style.display = (sum.fixable ? "" : "none");
+    _scRenderDue(r.due);
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="empty" style="color:var(--red)">自检失败：${esc(e.message || e)}</div>`;
+  }
+}
+function _scRenderDue(d) {
+  const el = $("sc-due");
+  if (!el || !d) return;
+  el.textContent = d.due
+    ? `距上次 ${d.elapsed_days == null ? "从未" : d.elapsed_days + " 天"}，该自检了（每 ${d.days} 天）`
+    : `上次 ${d.elapsed_days} 天前，每 ${d.days} 天一次`;
+}
+async function _scLoadDue() {
+  try {
+    const d = await api("/api/self-check", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "due" }) });
+    _scRenderDue(d);
+  } catch (_) {}
+}
+if ($("sc-run")) $("sc-run").addEventListener("click", () => _scRun(false));
+if ($("sc-fix")) $("sc-fix").addEventListener("click", () => _scRun(true));
+
+
 function renderDrivesHistory(hist) {
   // LS3-243：软上限后，撞在边界/余量没凑满 1 点的调整也会记一条 history（from==to，
   // why 里写明"软上限吸收"）——那是审计留痕，不是"变化"，不进折线、不计数。

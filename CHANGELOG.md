@@ -1,5 +1,62 @@
 # 更新日志
 
+## v6.41.49（2026-12-21）
+
+### 自检系统（用户要的「自检按钮」+ 定期自检 + 可选打补丁）
+
+用户原话：「给灵枢加一个自检的按钮，能让 AI 定期一个月或者半个月自检，
+设置里能调自检天数…看自己的记忆人格感情还有面板显示有没有问题，有没有被垃圾数据污染…
+检测有问题可以选择给不给自己的灵枢打补丁，打完补丁下次更新如果出现干扰或有问题，它可以自己修。」
+
+#### ① 诊断（doctor）本来就很好使 —— 问题是藏得太深
+实测 `brain.py doctor` 有 **22 项检查**（audit/persona/diagnose/backup-sha/
+engine-sync/plugin-loaded/host-heartbeat/disk-usage/runtime-liveness…）——
+但**只在 CLI 里**，面板诊断页看不到。
+顺带修了上次暴露的 `memory.stats()` NameError（保留率/人格名都算不出来）。
+
+#### ② 新增 `scripts/self_check.py`：29 项体检 + 4 项可修
+`run_checks()` 复用 doctor 的 22 项 JSON，再加 **5 项灵枢特有**：
+- **记忆污染**：`scan_degenerate()` 正文重复；**浏览器控制台日志被当记忆**
+  （实测 5~6 条：`dsh-app://… Failed to load resource: status of 404`）
+- **人格一致性**：traits 越界 / 喜恶列表脏数据（字典无 text、超 20 字句子）/
+  自认识四桶污染（聚合摘要混进 limitations/uncertainties）/ 缺回归基线
+- **情绪数据**：坏行 / 长期单一（最近 40 条里同一种占 ≥30 就说"情绪未被真实事件驱动"）
+- **面板可达**：读 config `panel_port`，首页 HTTP 是否 200
+- **归档/淡忘膨胀**：archive > 活跃、dust > 活跃一半、avg_retention < 0.25
+
+#### ③ 打补丁 `apply_patches()`（安全、可回溯、可选）
+- 白名单 `_FIXABLE_IDS`（8 项）；**只做安全动作**
+  · 清理类（退化/浏览器噪音/归档膨胀/自认识污染/喜恶脏数据）**一律移入垃圾桶**
+    （`<程序>/垃圾桶/<时间戳>__selfcheck_*.jsonl`，不删除）
+  · **不改代码、不改人格数值、不改感情记录**
+- 默认 `self_check_fix_mode = off`（只报告）；设 `safe` 才自动打
+- 每次补丁写 `~/.brain-memory/self_repair.jsonl` —— **更新后出问题可回溯哪次补丁改了什么**
+- 隔离库实测：造"浏览器日志记忆"+"自认识污染" → 体检发现 2 项可修 →
+  dry-run 预览 → 真打补丁 → 1 条进垃圾桶 + 自认识清干净 → 复查少 1 项
+
+#### ④ 定期自检 + 设置项（用户要的「设置里能调自检天数」）
+- `config.self_check_days` **默认 15 天**（面板设置「自动更新与备份」组可调 1~365）
+- `config.self_check_fix_mode`：`off`（默认）/ `safe`
+- **`startup` 到期提醒**：距上次自检 ≥ N 天就在注入包**之后**追加一行
+  `[自检] 距上次自检 X 天，按设定每 N 天该做一次：brain.py self-check`
+- `self_check_last_at` 记录上次时间；`due_for_check()` 给出 `due/elapsed_days`
+
+#### ⑤ 面板
+- 诊断页新增 **「灵枢自检」卡片**：`运行自检` 按钮 + 结果（OK/WARN/FAIL 计数 + 明细）
+  + 可修项标 `[可修]` + **「打补丁」按钮**（只在有可修项时出现）
+  + 到期提示（"上次 X 天前，每 N 天一次"）
+- 新 API `POST /api/self-check`：`{}` 跑体检 / `{action:"fix"}` 打补丁 / `{action:"due"}` 查到期
+- 切到诊断页时自动刷新到期状态
+
+#### ⑥ 检查「进化」系统：正常
+实测解除疑虑：`history` 117 条，来源 `drift 88 / trait_relax 11 / 初识 7`；
+traits 纯演化 27 条 + 回归 11 条；最近 12-20 好奇 86→87、12-21 85→86
+（**演化 +1 与回归 -1 达到平衡** —— 上次调的 k=0.0016 生效）。
+`daily_drift` / `self_model_autosink` / `monthly_drift_selfcheck` / `skill self-review` 全存在可用。
+
+### 验证
+全量测试 **166/166 通过**（含 `test_panel_build` 5/5、`test_p23_panel_linkage` 7/7、`test_mem_score` 6/6）。
+
 ## v6.41.48（2026-12-21）
 
 ### 记忆层治理：保留率修复 + 淡忘/归档关系 + 隐私闸

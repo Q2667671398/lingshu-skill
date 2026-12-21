@@ -1865,6 +1865,33 @@ class Handler(BaseHTTPRequestHandler):
                 include_archive=_flag("include_archive", False),
             ))
             return
+        # v6.41.49：灵枢自检（用户要的「自检按钮」）
+        if path == "/api/self-check":
+            try:
+                import self_check as _sc
+                _act = str((data or {}).get("action") or "").strip().lower()
+                if _act == "due":
+                    self._json(_sc.due_for_check())
+                    return
+                if _act == "fix":
+                    _rep = _sc.run_checks()
+                    _only = (data or {}).get("only")
+                    _r = _sc.apply_patches(
+                        _rep.get("checks"),
+                        only=[str(x) for x in _only] if isinstance(_only, list) and _only else None,
+                        dry_run=bool((data or {}).get("dry_run")))
+                    _sc.mark_checked()
+                    self._json({"ok": True, "patches": _r,
+                                "summary": _sc.run_checks().get("summary")})
+                    return
+                _rep = _sc.run_checks()
+                _rep["due"] = _sc.due_for_check()
+                _sc.mark_checked()
+                self._json(_rep)
+                return
+            except Exception as _e:  # noqa: BLE001
+                self._json({"ok": False, "error": str(_e)[:200]}, 500)
+                return
         if path == "/api/diagnostics":
             # 自诊断：死链 / 冲突未裁决 / 数据膨胀 / 淡忘可逆状态 / 来源归属完整率
             self._json(brain.diagnose())
