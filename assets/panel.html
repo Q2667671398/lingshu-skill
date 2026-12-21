@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-21 12:46";</script>
+<script>window.__LS_BUILD__ = "12-21 13:12";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -1561,6 +1561,21 @@
         <h2 class="mb4">淡忘区治理与磁盘空间分析 (Dust Governance)</h2>
         <div class="sub" style="margin-bottom:10px">分析淡忘层（dust.jsonl）的文本占位、折叠收起率与可深度治理彻底释放的空间。</div>
         <div id="dust-governance-wrap"></div>
+      </div>
+      <!-- v6.41.50：垃圾桶（灵枢自带 trash.py）——被清理的东西都在这儿，可找回 -->
+      <div class="card mb14">
+        <div class="row" style="flex-wrap:wrap">
+          <div>
+            <h2 class="mb4">垃圾桶</h2>
+            <div class="sub">灵枢「只移不删」的落点：记忆清理、归档裁剪、日志清噪都移到这里，
+              确认没用后由你自己清空。路径：<code id="trash-path">—</code></div>
+          </div>
+          <div class="row mla" style="gap:8px">
+            <span class="badge" id="trash-count">—</span>
+            <button type="button" class="ghost" id="btn-trash-refresh">刷新</button>
+            <button type="button" id="btn-trash-open">打开垃圾桶</button>
+          </div>
+        </div>
       </div>
       <div class="card">
         <h2 style="margin-bottom:2px">备份历史</h2>
@@ -6036,6 +6051,36 @@ setInterval(() => {
 // 用户正在编辑状态输入时跳过应用，避免滑块被推送拽走。
 // pf-*（人格编辑器）同等待遇：否则正在打的字被后台数据整段抹掉。
 let _sseActive = false;   // SSE 通道是否活着（活者则跳过 30s 轮询）
+// ---------------------------------------------------------------- 垃圾桶（v6.41.50）
+// 灵枢自带 trash.py 的落点：被清理的东西都移到这里（只移不删）。
+// 用户要的「一键打开垃圾桶文件夹」，用后端 panels.open_folder("trash") 实现。
+async function loadTrashInfo() {
+  try {
+    const r = await api("/api/trash", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    const pe = $("trash-path"), ce = $("trash-count");
+    if (pe) pe.textContent = r.path || "—";
+    if (ce) ce.textContent = r.exists === false
+      ? "还没用过" : `${Number(r.count) || 0} 项`;
+  } catch (e) {
+    const pe = $("trash-path");
+    if (pe) pe.textContent = "读取失败：" + (e.message || e);
+  }
+}
+async function openTrashFolder() {
+  try {
+    const r = await api("/api/trash", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "open" }) });
+    if (typeof toast === "function") toast("已打开：" + (r.path || "垃圾桶"));
+    loadTrashInfo();
+  } catch (e) {
+    if (typeof toast === "function") toast("打开失败：" + (e.message || e));
+  }
+}
+if ($("btn-trash-open")) $("btn-trash-open").addEventListener("click", openTrashFolder);
+if ($("btn-trash-refresh")) $("btn-trash-refresh").addEventListener("click", loadTrashInfo);
+
 function _applyLightUpdate(lightData){
   const editing = ["st-mood", "st-note", "st-energy", "st-closeness",
                    "pf-name", "pf-role", "pf-callme", "pf-traits", "pf-likes", "pf-dislikes", "pf-cur", "pf-reason"]

@@ -25,7 +25,18 @@ def trash_root() -> Path:
     env = os.environ.get("BRAIN_TRASH_DIR", "").strip()
     if env:
         return Path(env).expanduser()
-    return Path(__file__).resolve().parent.parent / TRASH_DIRNAME
+    # v6.41.50：**默认放到"程序目录"而不是仓库内部**（用户规矩：
+    # 「要删的文件一律放进程序目录的垃圾桶」）。
+    # 本文件在 <程序>/灵枢-skill/scripts/trash.py：
+    #   parents[0]=scripts, [1]=灵枢-skill, [2]=程序  → 垃圾桶在程序下。
+    # 放仓库外的好处：不会被 git/打包碰到，也不会跟着仓库迁移丢文件。
+    # 若 <程序>/垃圾桶 不可写（比如灵枢装在别处），退回仓库内垃圾桶。
+    _prog = Path(__file__).resolve().parent.parent.parent / TRASH_DIRNAME
+    try:
+        _prog.parent.mkdir(parents=True, exist_ok=True)
+        return _prog
+    except OSError:
+        return Path(__file__).resolve().parent.parent / TRASH_DIRNAME
 
 
 def _safe_target(p: Path) -> Path:
