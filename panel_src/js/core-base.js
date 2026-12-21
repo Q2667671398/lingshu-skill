@@ -3286,6 +3286,12 @@ function _applyLightUpdate(lightData){
   const _inc = (lightData && lightData.persona) || {};
   lightData = Object.assign({}, lightData);
   lightData.persona = Object.assign({}, _prev, _inc);
+  // v6.41.47（用户反馈「人格前端有的地方不显示」）：**必须剥掉 `_light`**。
+  // light 载荷带 `_light: true` 表示"这一份是瘦身版"，但它不该被合进缓存：
+  // 一旦 `S.ov.persona._light === true`，前端 `_pfIsStub()` 就永远判 stub，
+  // 于是 `personaMerged()` 里 `_pfFullCache = p` 那段永不执行 → 全量人格拉不到
+  // → self_model / history / style / values / relationship / notes 全空着。
+  delete lightData.persona._light;
   Object.assign(S.ov, lightData);
   renderOverview();
 }
