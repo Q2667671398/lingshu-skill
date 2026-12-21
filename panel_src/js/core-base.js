@@ -1936,6 +1936,14 @@ $("graph-layer").addEventListener("change", graphLayerFilter);
     if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
   });
 }
+// v6.41.57（用户要求）：「显示不重要」默认不勾 → 请求带 min_importance=0.5，
+// 隐藏 84% 的低重要度记忆（实测占活跃 84%，全画进来又密又卡）。
+{
+  const _gu = document.getElementById("graph-unimportant");
+  if (_gu) _gu.addEventListener("change", () => {
+    if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
+  });
+}
 // 关联路径查找：在当前已加载子图上 BFS，路径渲染成可点节点链 + 边高亮
 $("btn-graph-path").addEventListener("click", () => {
   if (!GRAPH.loaded || !GRAPH.data){ toast("图谱还没加载完", true); return; }

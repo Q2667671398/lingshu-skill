@@ -1867,6 +1867,8 @@ class Handler(BaseHTTPRequestHandler):
                 # v6.41.36：层分类补齐（淡忘可选）+ 归档默认隐藏、手动打开
                 include_dust=_flag("include_dust", False),
                 include_archive=_flag("include_archive", False),
+                # v6.41.57：不重要记忆闸门（面板「显示不重要」不勾时传 0.5）
+                min_importance=_num("min_importance", None),
             ))
             return
         # v6.41.49：灵枢自检（用户要的「自检按钮」）

@@ -316,7 +316,14 @@ def repair_shortcut(lnk: Path | None = None) -> dict:
     真实事故：热键写入把 .lnk 清空 → 桌面图标变白、双击没反应。
     这里的值来自灵枢自己生成的启动器约定（wscript + 启动器.vbs + lingshu.ico）。
     """
-    lk = lnk or (_DESKTOP_DIR / "灵枢面板.lnk")
+    # v6.41.57：`_DESKTOP_DIR` **从未定义**（全仓仅此一处引用）→ 面板「修复快捷方式」
+    # 必然抛 NameError，被 panel_server.py 捕获后返回 500（恰恰是热键写坏 .lnk 时的兜底）。
+    # 改成和 find_shortcut() 一致的推导，并尊重 LINGSHU_TEST_DESKTOP_DIR 隔离。
+    if lnk:
+        lk = lnk
+    else:
+        _ov = (os.environ.get("LINGSHU_TEST_DESKTOP_DIR") or "").strip()
+        lk = (Path(_ov) if _ov else (Path.home() / "Desktop")) / "灵枢面板.lnk"
     home = Path.home()
     vbs = home / ".brain-memory" / "灵枢面板启动器.vbs"
     ico = home / ".brain-memory" / "lingshu.ico"

@@ -615,6 +615,11 @@
               <input type="checkbox" id="graph-archive" style="accent-color:var(--amber)">
               <span>显示归档</span>
             </label>
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"
+                   title="不重要（重要度 &lt; 0.5）的记忆默认隐藏——实测占活跃记忆 84%，全画进来又密又卡。想看全量时勾上。">
+              <input type="checkbox" id="graph-unimportant" style="accent-color:var(--teal)">
+              <span>显示不重要</span>
+            </label>
             <select id="graph-limit" style="width:110px">
               <option value="120">120 节点</option>
               <option value="300" selected>300 节点</option>

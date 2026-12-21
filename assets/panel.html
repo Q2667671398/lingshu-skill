@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-21 14:45";</script>
+<script>window.__LS_BUILD__ = "12-21 17:51";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -1097,6 +1097,11 @@
                    title="归档层默认隐藏（实测 900+ 条，全部入图会明显变卡）。想看时勾上。">
               <input type="checkbox" id="graph-archive" style="accent-color:var(--amber)">
               <span>显示归档</span>
+            </label>
+            <label class="sub" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"
+                   title="不重要（重要度 &lt; 0.5）的记忆默认隐藏——实测占活跃记忆 84%，全画进来又密又卡。想看全量时勾上。">
+              <input type="checkbox" id="graph-unimportant" style="accent-color:var(--teal)">
+              <span>显示不重要</span>
             </label>
             <select id="graph-limit" style="width:110px">
               <option value="120">120 节点</option>
@@ -2093,10 +2098,16 @@ async function loadGraph(limit){
     const _wantDust = (GRAPH.layerFilter === "dust");
     const _wantArch = !!(document.getElementById("graph-archive")
                          && document.getElementById("graph-archive").checked);
+    // v6.41.57（用户要求）：「显示不重要」默认不勾 → 传 min_importance=0.5 隐藏 84%。
+    // 实测 importance<0.5 占活跃记忆 84%，全画进来又密又卡。
+    const _showUnimp = !!(document.getElementById("graph-unimportant")
+                          && document.getElementById("graph-unimportant").checked);
+    const _minImp = _showUnimp ? "" : "&min_importance=0.5";
     GRAPH.data = await api("/api/graph?limit=" + (limit || 300)
       + (GRAPH.hideIsolated ? "&hide_isolated=1" : "&hide_isolated=0")
       + (_wantDust ? "&include_dust=1" : "")
-      + (_wantArch ? "&include_archive=1" : ""));
+      + (_wantArch ? "&include_archive=1" : "")
+      + _minImp);
     GRAPH.stats = GRAPH.data.stats || null;
     // 社区色表：id -> hue。按主题簇上色时用
     GRAPH.communities = GRAPH.data.communities || [];
@@ -4719,6 +4730,14 @@ $("graph-layer").addEventListener("change", graphLayerFilter);
 {
   const _ga = document.getElementById("graph-archive");
   if (_ga) _ga.addEventListener("change", () => {
+    if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
+  });
+}
+// v6.41.57（用户要求）：「显示不重要」默认不勾 → 请求带 min_importance=0.5，
+// 隐藏 84% 的低重要度记忆（实测占活跃 84%，全画进来又密又卡）。
+{
+  const _gu = document.getElementById("graph-unimportant");
+  if (_gu) _gu.addEventListener("change", () => {
     if (typeof loadGraph === "function") loadGraph(Number(($("graph-limit") || {}).value) || 300);
   });
 }

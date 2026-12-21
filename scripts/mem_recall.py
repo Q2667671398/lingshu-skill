@@ -986,7 +986,8 @@ def _eff_imp(m: dict) -> float:
 
 def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                 max_degree: int | None = None, hide_isolated: bool = False,
-                include_dust: bool = False, include_archive: bool = False) -> dict:
+                include_dust: bool = False, include_archive: bool = False,
+                min_importance: float | None = None) -> dict:
     # v6.41.36（用户反馈「联想的层数分类有问题」）：原来 `records` 里**永远排除 dust**，
     # 而前端下拉却有「淡忘」这一档 → 选了必然空白（分类对不上）。
     # 现在按需纳入；另外 archive 一直进不来（load_all 不含它），现在可显式打开
@@ -1073,6 +1074,16 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
                                 if isinstance(m, dict) and m.get("id")]
         except Exception as _e:  # noqa: BLE001
             log_event("graph", f"读归档层失败（忽略）：{_e}", level="warn")
+    # v6.41.57（用户要求「不重要的太多了有点卡，默认不显示」）：
+    # 实测 84% 的活跃记忆 importance < 0.5（p50=0.45/p75=0.45/p90=0.75），
+    # 全进图又密又卡。给一个 min_importance 闸门，默认由调用方决定（面板默认隐藏）。
+    _hidden_unimportant = 0
+    if min_importance is not None:
+        _th = float(min_importance)
+        _before_n = len(records)
+        records = [m for m in records
+                   if _num(m.get("importance"), 0.5) >= _th]
+        _hidden_unimportant = max(0, _before_n - len(records))
     records.sort(key=lambda m: (_num(m.get("importance"), 0.5),
                                 float(retention(m))), reverse=True)
     nodes = records[:limit]
@@ -1661,6 +1672,9 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
             "generic_bucket_count": len(generic_buckets),
             "hide_isolated": bool(hide_isolated),
             "isolated_hidden": isolated_hidden,
+            # v6.41.57：因 min_importance 闸门被隐藏的条数（面板显示"已隐藏 N 条不重要"）
+            "hidden_unimportant": _hidden_unimportant,
+            "min_importance": (None if min_importance is None else float(min_importance)),
             # 自举边 = 孤立记忆靠"稀有词重叠"接进网的边；anchor = 人格接入点
             "boot_edges": len(boot_edges),
             "boot_orphans": len(orphan_ids),

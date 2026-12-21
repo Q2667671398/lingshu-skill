@@ -276,7 +276,9 @@ def retention(m: dict, now: int | None = None) -> float:
     """艾宾浩斯遗忘曲线：R = exp(-Δt / S)"""
     now = now or now_ts()
     last = m.get("last_access")
-    if last is None:
+    # v6.41.56：`0` 也要兜底！原来只判 is None，存量的 last_access=0（老数据/坏数据）
+    # 会被当成"1970 年访问过"→ dt≈now → R≈0，静默把平均保留率拉低。
+    if last is None or _num(last, 0) <= 0:
         last = m.get("created", now)
     dt = max(0.0, now - _num(last, now))
     stability = max(HOUR, _num(m.get("stability"), DEFAULT_STABILITY))
