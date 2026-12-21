@@ -1,5 +1,49 @@
 # 更新日志
 
+## v6.41.47（2026-12-21）
+
+### 修「人格前端有的地方不显示」+ 注入超预算每轮刷 warn
+
+用户反馈：「灵枢前端面板，人格和记忆的前端，有的地方它不显示不变；还有日志又报错了」。
+
+#### ① `_light` 标记污染 stub 判定 → 全量人格永远拉不到（**"不显示"的根因**）
+- `/api/overview?light=1` 的 persona 带 `_light: true`（8 个键的瘦身版）；
+  不带参数才返回完整 18 键（含 `self_model`/`history`/`style`/`values`/
+  `relationship`/`notes`/`background`/`locked`/`onboarding`/`traits_baseline`）。
+- `_applyLightUpdate()` 做 `persona = Object.assign({}, 旧, 增量)` ——
+  **`_light: true` 被永久合进 `S.ov.persona`**。
+- 而 `_pfIsStub(p)` 判 `p._light === true` 为 stub，于是首屏 light 之后
+  `S.ov.persona` 永远是 stub → `personaMerged()` 里 `_pfFullCache = p` 那段
+  **永不执行** → `_pfFullCache` 恒为 null → 只能返回 8 键瘦身 persona
+  → 人格页那些只存在于全量里的字段**整块空着**。
+- 修：合并时 `delete lightData.persona._light`（它只描述"这份载荷是瘦身的"，
+  不代表合并结果）。
+- 证据：实测 `/api/overview` 完整 18 键、`self_model` 四桶齐全、`history` 116 条；
+  `/api/overview?light=1` 只有 8 键 + `_light:true`。
+
+#### ② 注入预算地板余量被"提示行预留"吃掉 → 每轮刷两条 warn
+日志实测：
+```
+[warn] 注入包超 char_budget（4996>1600），但丢光可丢段仍会超（1539>1440）
+[warn] 丢弃可丢段后仍超 char_budget（5484>1600）——persona/water/other 属不可丢段
+```
+算术：`char_budget = budget*1.8`，高压档压到地板；`_target = char_budget - 160`
+（给提示行预留）；旧地板 `imm * 1.10` → 1539*1.10 = 1693 → target **1533 < 1539**
+→ 丢光可丢段还是超。
+修：地板改成 `imm + 300`（160 预留 + 140 余量），保证 `target = imm + 140 > imm`。
+实测（隔离库，`inject_immutable_chars=1539`、budget 888）：地板从 1600 → **1839**，
+本次注入 1109 字，**装得下、不再 warn**。
+
+#### ③ 顺带确认：那条 `TypeError: unhashable type: 'dict'` 是历史错误
+日志里 2 条 error 的 ts 是 **12-20 10:10 / 10:11**，v6.41.45 已给 `_dedupe()`
+加了 dict 的 JSON 签名兜底。实测当前 `persona_brief()` 正常返回 491 字符，不崩。
+
+### 验证
+- `node --check panel_src/js/core-base.js` + `mem_inject.py` compile 通过
+- `panel_build --check` 源码与产物一致
+- 全量 **165/166**；唯一失败 `test_p24_update_npm` 是**网络不可用**导致
+  （`URLError WinError 10054`，用例自己也打印「网络不可用，跳过」）
+
 ## v6.41.46（2026-12-21）
 
 ### 修「心情人格有问题」：三处污染 + 一处漏收 + 仓库瘦身

@@ -185,7 +185,13 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     try:
         _last_imm = _cfg_num(cfg, "inject_immutable_chars", 0, int)
         if _last_imm > 0:
-            _IMMUTABLE_FLOOR = max(1500, int(_last_imm * 1.10))
+            # v6.41.47：**余量必须覆盖"提示行预留"**。
+            # 裁剪时 `_target = char_budget - 160`（_NOTICE_MAX），而旧地板是
+            # `imm * 1.10` —— 1539 * 1.10 = 1693 → target 1533 **仍小于** imm 1539，
+            # 于是丢光可丢段还是超，每轮必刷
+            #   「注入包超 char_budget（4996>1600）…（1539>1440）」
+            # 改成 imm + 300（160 提示行 + 140 余量），保证 target = imm + 140 > imm。
+            _IMMUTABLE_FLOOR = max(1500, int(_last_imm) + 300)
     except Exception:
         pass
     if char_budget < _IMMUTABLE_FLOOR:
