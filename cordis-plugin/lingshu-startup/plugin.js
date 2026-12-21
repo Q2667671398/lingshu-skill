@@ -68,7 +68,12 @@ export function writeDiag(kind, detail) {
 const DEFAULTS = {
   brainPy: '',     // brain.py 绝对路径；留空自动探测 ~/.dsh/skills/lingshu、~/.trae-cn/skills/lingshu
   python: '',      // python.exe 绝对路径；留空自动探测 DSH 自带运行时等位置（spawn 不解析 PATHEXT）
-  budget: 1400,    // startup 注入 token 预算
+  // v6.41.58：**0 = 用灵枢 config 的 budget_tokens**（默认 2400）。
+  // 原来写死 1400，把用户 config 无声覆盖掉，于是每轮都超预算、
+  // 4 个可丢段（dynamic/mistakes/recent/skills）被整段丢弃。
+  // 传 0 时 Python 侧 `budget_tokens > 0` 判否 → 回落 config。
+  // 想强制固定值就在 DSH 插件配置里填个正数。
+  budget: 0,
   timeoutMs: 3000, // startup 子进程超时；agent/created 是串行事件，超时太久拖慢新会话
   resumeBudget: 400,  // v3.59：resume 用极简版预算（人格+待办+水位，约 640 字符）。
                       // 为什么：会话历史里已有一份完整记忆块，resume 再注入一整份

@@ -174,6 +174,57 @@ def _pressure_checks() -> list[dict]:
     return out
 
 
+def _storage_checks() -> list[dict]:
+    """存储膨胀：`.safety/.pruned` 与备份 `.pruned` 只增不减（用户规矩「只移不删」）。
+
+    实测：.safety/.pruned 约 282MB/1128 文件 + 备份 .pruned 约 141MB/48 文件 ≈ 423MB。
+    这两处是 safety_net / 备份裁剪的归档区，设计上不会自动清 → 会一直涨。
+    可修：调 housekeeping（移到程序垃圾桶，不删除）。
+    """
+    out = []
+    try:
+        import core  # noqa
+        home = Path(core.HOME)
+        targets = [home / ".safety" / ".pruned"]
+        try:
+            import cli as _cli  # noqa
+            targets.append(Path(_cli._default_backup_dir()) / ".pruned")
+        except Exception:
+            pass
+        total_mb = 0.0
+        total_n = 0
+        details = []
+        for t in targets:
+            if not t.exists():
+                continue
+            n = 0
+            sz = 0
+            for f in t.rglob("*"):
+                try:
+                    if f.is_file():
+                        n += 1
+                        sz += f.stat().st_size
+                except OSError:
+                    pass
+            mb = sz / 1024 / 1024
+            total_mb += mb
+            total_n += n
+            if mb >= 1:
+                details.append("%s %.0fMB/%d" % (t.parent.name, mb, n))
+        if total_mb >= 200:
+            out.append({
+                "id": "core:pruned-bloat",
+                "name": "裁剪归档区膨胀",
+                "level": "warn",
+                "detail": "共 %.0fMB / %d 文件（%s）——safety/备份裁剪归档区，只增不减。"
+                          "可修：移到程序垃圾桶（不删除）" % (total_mb, total_n, "；".join(details)),
+                "fixable": True,
+            })
+    except Exception:
+        pass
+    return out
+
+
 def _persona_checks() -> list[dict]:
     """人格一致性：结构/取值域/污染（字典混进喜好、长句进自认识）。"""
     import persona  # noqa
@@ -302,7 +353,8 @@ def run_checks(full: bool = True) -> dict:
     """跑全部体检项。返回 {ok, checks, summary, at}。"""
     checks: list[dict] = []
     for fn in (_doctor_checks, _memory_pollution, _persona_checks,
-               _emotion_checks, _panel_checks, _pressure_checks):
+               _emotion_checks, _panel_checks, _pressure_checks,
+               _storage_checks):
         try:
             checks.extend(fn())
         except Exception as exc:
@@ -362,6 +414,7 @@ _FIXABLE_IDS = {
     "mem:degenerate", "mem:browser-noise", "mem:archive-bloat",
     "persona:selfmodel-pollution", "persona:pref-dirty",
     "persona:traits-range", "persona:no-baseline", "emo:badlines",
+    "core:pruned-bloat",
 }
 
 
@@ -410,6 +463,18 @@ def apply_patches(checks: list[dict] | None = None,
                         except Exception:
                             pass
                 done.append({"id": cid, "moved": len(rows), "trash": path})
+            elif cid == "core:pruned-bloat":
+                # 调项目自带的 housekeeping（只移不删，移到程序垃圾桶）
+                import subprocess as _sp
+                _cmd = [sys.executable, str(SCRIPTS / "brain.py"), "housekeeping",
+                        "--older-than", "14d", "--json"]
+                if not dry_run:
+                    _cmd.append("--yes")
+                _r = _sp.run(_cmd, cwd=str(ROOT), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=300)
+                done.append({"id": cid, "dry_run": dry_run,
+                             "rc": _r.returncode,
+                             "out": (str(_r.stdout or "") + str(_r.stderr or ""))[-300:]})
             elif cid == "mem:archive-bloat":
                 if dry_run:
                     r = memory.archive_prune(dry_run=True)

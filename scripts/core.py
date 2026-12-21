@@ -2484,13 +2484,16 @@ def _replace_retry(tmp: Path, path: Path) -> None:
 def write_jsonl(path: Path, rows: list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp_path(path)
-    try:
-        # v3.02 #25：只有记忆层文件封哈希链——write_jsonl 还服务 history/knowledge 等，
-        # 无差别封链会往别的文件里塞 h/p_h。非记忆文件、桥接前（无 _seal_chain）都跳过。
-        if path.name in ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl", "archive.jsonl"):
+    # v3.02 #25：只有记忆层文件封哈希链——write_jsonl 还服务 history/knowledge 等，
+    # 无差别封链会往别的文件里塞 h/p_h。非记忆文件、桥接前（无 _seal_chain）都跳过。
+    # v6.41.58（improvement-scout 审查）：原来写成 `try: _seal_chain(rows)
+    # except NameError: pass` —— **把真正的 NameError 也一起吞了**。
+    # `_seal_chain` 是纯副作用调用（给 rows 补 h/p_h），吞掉它唯一的后果是
+    # "记忆写出去却没有哈希链"，而且没有任何痕迹。改成显式判存在：
+    # 桥接缺失是预期情况（跳过），而 _seal_chain 内部真报 NameError 会正常冒泡。
+    if path.name in ("hippocampus.jsonl", "cortex.jsonl", "dust.jsonl", "archive.jsonl"):
+        if "_seal_chain" in globals():
             _seal_chain(rows)
-    except NameError:
-        pass
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
