@@ -2411,12 +2411,45 @@ def daily_drift(days: int = 1) -> dict:
             # ⚠ 字符类**不能**排除 \s：中英混排里 "喜欢用 Python 写脚本" 的空格
             #   会把匹配截断在「用」（1 字，过不了 2 字门槛），实测就是这么漏的。
             #   改为只以标点/换行为终止符，允许短语内部有空格。
+            # v6.41.46：**偏好对象质量门**。正则能把整句吞下来（"设置完网站之后"），
+            # 所以候选词必须像个"偏好对象"：短、不是句子碎片。
+            # 只留**高精度**的句子碎片标记：时间/体貌、连词、指示/疑问词。
+            # 不列动词——"拿猜测当结论""用 Python"都是真实偏好，列进去就误杀了。
+            # "项目文档设置完网站之后"靠「之后」+ 长度>8 双重拒掉。
+            _PREF_BAD = (
+                # 时间/体貌
+                "之后", "以后", "之前", "的时候", "时候", "完了", "起来", "下去", "过来",
+                # 连词/副词
+                "因为", "所以", "但是", "然后", "还是", "或者", "而且", "并且", "不过",
+                "只是", "就是", "一直", "已经", "刚才", "现在", "马上", "立刻",
+                # 指示代词 / 疑问词
+                "这个", "那个", "这样", "那样", "这些", "那些", "什么", "怎么", "为什么",
+            )
+
+            def _pref_ok(w: str) -> bool:
+                """这个候选词像不像一个真正的"偏好对象"（而不是被正则吞下的句子碎片）。"""
+                w = str(w or "").strip()
+                if len(w) < 2 or len(w) > 8:
+                    return False
+                if any(t in w for t in _PREF_BAD):
+                    return False
+                if not _re2.search(r"[\u4e00-\u9fffA-Za-z]", w):
+                    return False
+                return True
+
+            # v6.41.46：前置符补上全角/半角冒号——记忆文本常是「user：我讨厌…」，
+            # 原来 : 不在集合里 → 真实偏好全部漏收（实测）。
             _LIKE_PAT = _re2.compile(
-                r"(?:^|[，。；！\s])(?:我|俺|咱)?(?:比较|特别|很|超|挺)?喜欢\s*"
+                r"(?:^|[，。；！：:\s])(?:我|俺|咱)?(?:比较|特别|很|超|挺)?喜欢\s*"
                 r"([^，。；！、,\n]{2,20})")
+            # v6.41.46（用户反馈「我讨厌 里混进了用户消息碎片」）：
+            # **去掉 别用 / 不要用 / 别让我 / 烦** —— 中文里它们是祈使/感叹，不是偏好声明。
+            # 实测误判：原文「…了吗？别用项目文档设置完网站之后，那个群组信息没有」
+            # 被抽成 dislikes["项目文档设置完网站之后"]（12 字，还过了旧的 2..14 闸）。
+            # 只保留真正的喜恶表达。
             _DISLIKE_PAT = _re2.compile(
-                r"(?:^|[，。；！\s])(?:我|俺|咱)?(?:比较|特别|很|超)?"
-                r"(?:不喜欢|讨厌|烦|受不了|别用|不要用)\s*([^，。；！、,\n]{2,20})")
+                r"(?:^|[，。；！：:\s])(?:我|俺|咱)?(?:比较|特别|很|超)?"
+                r"(?:不喜欢|讨厌|反感|受不了)\s*([^，。；！、,\n]{2,20})")
             _neg_spans = []
             for _t in texts:
                 for _m in _DISLIKE_PAT.finditer(_t):
@@ -2429,7 +2462,7 @@ def daily_drift(days: int = 1) -> dict:
                     if any(_a <= _s[0] and _s[1] <= _b for _a, _b in _neg_spans):
                         continue
                     _w = _m.group(1).strip()
-                    if 2 <= len(_w) <= 14:
+                    if _pref_ok(_w):          # v6.41.46：likes 也过同一道门
                         _likes_seen.append(_w)
                 for _m in _DISLIKE_PAT.finditer(_t):
                     _w = _m.group(1).strip()
@@ -2466,6 +2499,8 @@ def daily_drift(days: int = 1) -> dict:
                     if _re2.fullmatch(r"[#＃]?[0-9a-fA-F]{3,8}[）)\s]*", w):
                         continue
                     if not _re2.search(r"[\u4e00-\u9fffA-Za-z]", w):
+                        continue
+                    if not _pref_ok(w):       # v6.41.46：句子碎片不收
                         continue
                     if len(cur) >= 12:        # 列表上限，防无限膨胀
                         break
@@ -3901,6 +3936,58 @@ def self_model_add(kind: str, text: str) -> dict:
     return {"ok": True, "bucket": bucket, "text": text, "count": len(b)}
 
 
+def _sm_quality_ok(text: str) -> bool:
+    """自认识候选的质量门（v6.41.46）。
+
+    用户反馈「人格有问题」——实测 self_model 四桶里混进了任务日志、
+    聚合摘要、带附件的用户消息原文。自认识应该是**关于我自己能力/边界的一句话**，
+    不是工作流水账，也不是别人说的话。这里统一把关，四条路共用。
+    """
+    t = str(text or "").strip()
+    if not t:
+        return False
+    # 剥掉外部前缀再判：strengths 带「（被召回 N 次）」，
+    # uncertainties 存量带「曾经以为：」（否则 startswith("user：") 判不出来）。
+    t = re.sub(r"^（被召回\s*\d+\s*次）", "", t).strip()
+    if t.startswith("曾经以为："):
+        t = t[len("曾经以为："):].strip()
+    # 上限放宽到 200：真实短板（如"Gitee API v5 没有删 tag 端点…"）本身就长；
+    # 任务日志那种则另有「项缺陷修复/待办·第/①…」等形态判据拦着，不靠长度。
+    if len(t) < 6 or len(t) > 200:
+        return False
+    # 对话原文
+    for _p in ("user：", "assistant：", "user:", "assistant:", "system："):
+        if t.startswith(_p):
+            return False
+    # 聚合摘要
+    if "的一组事情" in t or "最近关于「" in t:
+        return False
+    # 文件/截图/附件碎片
+    if "@C:\\" in t or ".jpg" in t.lower() or "Screenshot_" in t or ".png" in t.lower():
+        return False
+    # 任务日志 / 发布记录（不是"我擅长什么"，是"我那天干了什么"）
+    _loggy = ("项缺陷修复", "LS-0", "LS-1", "LS4", "v6.4", "commit ", "闭环", "批次",
+              "待办·第", "第几批", "发布(", "发布（", "第三批", "第四批", "第五批",
+              "第六批", "第七批", "第三期", "第四期")
+    if sum(1 for x in _loggy if x in t) >= 1:
+        return False
+    # 浏览器/服务端报错日志、调试输出（更不可能是"我擅长/我短板"）
+    for _bad in ("Failed to load resource", "dsh-app://", "status of 404",
+                 "status of 500", "db-init:", "[INFO ]", "[ERROR]", "Traceback",
+                 "http://www.", "ssh ", "PS C:\\"):
+        if _bad in t:
+            return False
+    # 测试用记忆（人工造的验证数据，不该进自认识）
+    if "测试pin记忆" in t or "测试身份记忆" in t or t.startswith("测试"):
+        return False
+    # 收尾报告（"任务收尾：…项目：…最后提交：…"）
+    if "任务收尾" in t or "最后提交：" in t or t.startswith("项目："):
+        return False
+    # 纯日志形态：一堆 ①②③ + 分号
+    if t.count("①") + t.count("；") >= 2:
+        return False
+    return True
+
 def self_model_autosink() -> dict:
     """做梦后自动沉淀自认识：四条来源汇入，全部去重、封顶。
 
@@ -3943,6 +4030,8 @@ def self_model_autosink() -> dict:
             wrong.sort(key=lambda x: x[0], reverse=True)
             seen = set()
             for _, t in wrong[:10]:
+                if not _sm_quality_ok(t):
+                    continue
                 _lk = _sm_key(t)
                 if _lk in seen or _lk in {_sm_key(x) for x in sm["limitations"]}:
                     continue
@@ -4022,6 +4111,8 @@ def self_model_autosink() -> dict:
                 t0 = str(r.get("text") or r.get("summary") or "").strip()
                 if not t0:
                     continue
+                if not _sm_quality_ok(t0):      # v6.41.46
+                    continue
                 uncer.append((ts_r, "曾经以为：" + t0[:140]))
             uncer.sort(key=lambda e: e[0], reverse=True)
             existing_u = set(sm["uncertainties"])
@@ -4056,7 +4147,7 @@ def self_model_autosink() -> dict:
                 if _acc < 3:
                     continue
                 t0 = str(r.get("text") or r.get("summary") or "").strip()
-                if not t0:
+                if not t0 or not _sm_quality_ok(t0):    # v6.41.46
                     continue
                 strengths_cand.append((_num(r.get("created"), 0),
                                        f"（被召回 {_acc} 次）" + t0[:130]))
