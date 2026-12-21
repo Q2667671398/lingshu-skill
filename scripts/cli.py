@@ -2333,6 +2333,15 @@ def _main(argv=None) -> int:
     # LS3-170（v6.28.1）：置顶 = 永久记忆。pinned 记忆不随时间衰减、不被归档、
     # 不被淡忘、不被合并、不被回收。适合约定、重大决定、用户明确要求长记的事。
     # v6.41.33：长期记忆降级（强度掉了就退回短期，不再永久标"长期"）
+    # v6.41.48：清理归档层死数据（移入垃圾桶，不删除）
+    p_mem_aprune = mem_sub.add_parser(
+        "archive-prune",
+        help="清理归档层里「从未被访问+低重要度+够旧」的死数据（移入垃圾桶，可恢复）")
+    p_mem_aprune.add_argument("--dry-run", action="store_true", help="只报会清理多少，不写盘")
+    p_mem_aprune.add_argument("--min-age-days", type=int, default=None,
+                              help="只清理创建满 N 天的（默认 30）")
+    p_mem_aprune.add_argument("--max-importance", type=float, default=None,
+                              help="只清理重要度不超过该值的（默认 0.60）")
     p_mem_demote = mem_sub.add_parser(
         "demote", help="把强度已很低且长期未访问的「长期」记忆退回短期（cortex→hippo）")
     p_mem_demote.add_argument("--limit", type=int, default=200, help="本次最多降几条（默认 200）")
@@ -3190,7 +3199,12 @@ def _main(argv=None) -> int:
     if args.cmd == "optimize":
         assume_yes = bool(args.yes)
         # 1. 记忆冷热归档演练/执行
-        d_res = dust_archive(dry_run=not assume_yes)
+        # v6.41.48：默认关闭自动"淡忘→归档"（config dust_auto_archive，默认 false）
+        # 用户：归档没用；archive 不进召回/注入，1024 条里 94% 从未被访问。
+        if (load_config() or {}).get("dust_auto_archive") is True:
+            d_res = dust_archive(dry_run=not assume_yes)
+        else:
+            d_res = {"count": 0, "kept": 0, "skipped": "dust_auto_archive=false"}
         # 2. 空间管家统计
         safety_pruned = HOME / ".safety" / ".pruned"
         backup_pruned = _default_backup_dir() / ".pruned"
@@ -3892,7 +3906,7 @@ def _main(argv=None) -> int:
             # 只挪"超出 keep 的最旧部分"，封存原文不动；失败绝不影响做梦本身。
             if not args.dry_run:
                 try:
-                    _d = dust_archive()
+                    _d = dust_archive() if (load_config() or {}).get("dust_auto_archive") is True else {"count": 0}
                     if _d.get("count"):
                         print(f"（顺带）淡忘区超量归档 {_d['count']} 条 → 归档层，"
                               f"保留 {_d['kept']}/{_d['keep']} 条；原文保真，可 archive restore。")
@@ -4517,8 +4531,13 @@ def _main(argv=None) -> int:
             if not _drop:
                 print("没有匹配「%s」的日志行。" % _pat)
                 return 0
-            # 本仓没有 ROOT 变量；垃圾桶固定在这个位置（用户规则：只移不删）
-            _bak = Path(r"E:\丁厚同\文档\程序\垃圾桶")
+            # v6.41.48：**不要写死个人路径**（含用户姓名，且换机就失效）。
+            # 从本文件位置推导：<程序>/灵枢-skill/scripts/cli.py
+            #   → parents[1] = 灵枢-skill，parents[2] = 程序（垃圾桶就在它下面）
+            # 可用环境变量 LINGSHU_TRASH_DIR 覆盖。
+            _repo_root = Path(__file__).resolve().parent.parent
+            _trash_env = (os.environ.get("LINGSHU_TRASH_DIR") or "").strip()
+            _bak = Path(_trash_env) if _trash_env else (_repo_root.parent / "垃圾桶")
             try:
                 _bak.mkdir(parents=True, exist_ok=True)
                 _stamp = __import__("time").strftime("%Y%m%d-%H%M%S")

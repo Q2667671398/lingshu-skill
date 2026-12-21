@@ -282,6 +282,18 @@ def retention(m: dict, now: int | None = None) -> float:
     stability = max(HOUR, _num(m.get("stability"), DEFAULT_STABILITY))
     # v3.01 遗忘可纠正（借鉴 fish-soul 艾宾浩斯）：mistake/relationship 这类
     # 成长型记忆默认更抗遗忘——稳定度乘一个大于 1 的系数（等效半衰期更长）。
+    # v6.41.48：**按重要度给"有效 stability 下限"**（只改计算，不动存量字段）。
+    # 实测根因：763/867 条活跃记忆的 stability 字段就是默认 2 天，两周不召回 R≈0，
+    # 于是 importance 0.5 的记忆 7 天前访问过 R 只有 0.03 → activation 跌破阈值
+    # → 成批进淡忘（用户报的「近期的记忆也会标记成淡忘」）。
+    # 改 DEFAULT_STABILITY 只影响新记录、救不了存量，所以用计算侧下限：
+    #   imp>=0.75 → 14 天；imp>=0.50 → 7 天；其余 → 3 天。
+    _imp = _num(m.get("importance"), 0.5)
+    _floor_days = 14.0 if _imp >= 0.75 else (7.0 if _imp >= 0.50 else 3.0)
+    stability = max(stability, _floor_days * 86400.0)
+    # ⚠ v6.41.48 修正：kind 系数必须在**下限之后**乘。
+    # 放在前面会被 max(stability, floor) 盖掉：mistake 2天×1.5=3天 < 7天下限 →
+    # 被抬成 7 天，和普通 fact 一样 → 「成长型记忆更抗遗忘」这个不变量就断了（测试挂）。
     kind = str(m.get("kind") or "")
     stability *= _KIND_STABILITY_FACTOR.get(kind, 1.0)
     return math.exp(-dt / stability)
@@ -443,6 +455,14 @@ def activation(m: dict, now: int | None = None) -> float:
 # 不是删除——dust 层可 revive 复活，被意外召回（recall 触碰）后 R 回升即自然"复活"。
 ACTIVATION_FORGET_THRESHOLD = 0.06
 
+# v6.41.48（用户反馈「近期的记忆也会标记成淡忘」）：**遗忘闸补两道保护**。
+#  · 最小年龄：刚记下不满 14 天的一律不淡忘——人不会两周就忘掉上周的事，
+#    "刚写就被忘"违背记忆本意。原来完全没有年龄判断，新记忆只要没被召回就成批进 dust。
+#  · 高重要度豁免：importance ≥ 0.80 的是"大事"，该由 dream 显式决定，不该被自动扫掉。
+# 两条都只**收窄**遗忘面，不会多忘任何记忆，纯安全。
+FORGET_MIN_AGE_DAYS = 14
+FORGET_IMPORTANCE_EXEMPT = 0.80
+
 
 def activation_forget(records: list, now: int | None = None,
                       threshold: float = ACTIVATION_FORGET_THRESHOLD) -> list:
@@ -458,6 +478,11 @@ def activation_forget(records: list, now: int | None = None,
         if m.get("layer") not in ("hippo", "cortex") or m.get("pinned"):
             continue
         if m.get("correction") or m.get("kind") == "identity" or m.get("review") == "pending":
+            continue
+        # v6.41.48：年龄保护 + 高重要度豁免（见常量处注释）
+        if (now - _num(m.get("created"), now)) < FORGET_MIN_AGE_DAYS * DAY:
+            continue
+        if _num(m.get("importance"), 0.5) >= FORGET_IMPORTANCE_EXEMPT:
             continue
         if activation(m, now) < threshold:
             m["layer"] = "dust"

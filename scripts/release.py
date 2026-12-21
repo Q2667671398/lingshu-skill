@@ -232,6 +232,21 @@ def main(argv=None) -> int:
     else:
         print("[OK] manifest 与文件一致")
     _run(["git", "add", "-A"])
+    # ⓪d v6.41.48：**隐私闸（用户要求）**——提交/推送前先扫待提交内容，
+    # 发现用户姓名/个人路径/凭据/不该入库的文件就**中止发版**（fail-closed）。
+    # 实测历史泄漏：cli.py 里写死 `E:\<用户>\文档\程序\垃圾桶`、CHANGELOG 3 处
+    # 个人路径 —— 推到上游就永久留存。显式放行：`--allow-privacy`（会打警告）。
+    _privacy_ok = True
+    if "--allow-privacy" in sys.argv:
+        print("[隐私闸] ⚠ 已用 --allow-privacy 显式放行（跳过检查）", file=sys.stderr)
+    else:
+        _pg = _run([sys.executable, "scripts/privacy_guard.py"])
+        if _pg[0] != 0:
+            for _line in ((_pg[1] or "") + (_pg[2] or "")).strip().splitlines()[-6:]:
+                print("   " + _line[:110], file=sys.stderr)
+            print("[中止] 隐私检查未通过，**不提交/不推送**", file=sys.stderr)
+            return 1
+        print("[OK] 隐私检查通过（无姓名/个人路径/凭据泄漏）")
     rc, _, _ = _run(["git", "diff", "--cached", "--quiet"])
     if rc != 0:
         _run(["git", "commit", "-m", "release: v%s" % ver])

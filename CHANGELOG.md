@@ -1,5 +1,91 @@
 # 更新日志
 
+## v6.41.48（2026-12-21）
+
+### 记忆层治理：保留率修复 + 淡忘/归档关系 + 隐私闸
+
+用户四问：保留率是不是有问题？归档和淡忘什么关系？归档要不要删？推送前先查隐私。
+
+#### ① 保留率低（38%）——根因是 stability 默认只有 2 天
+实测：**763/867 条活跃记忆的 `stability` 字段就是默认 172800 秒 = 2 天**。
+两周不召回 `R = exp(-7) ≈ 0.0009`，于是 importance 0.5 的记忆 7 天前访问过 R 只有 0.03
+→ `activation` 跌破 0.06 阈值 → **成批进淡忘**。
+
+修：`retention()` 按重要度给**有效 stability 下限**（纯计算，不动存量字段）：
+| importance | 下限 |
+|---|---|
+| ≥ 0.75 | 14 天 |
+| ≥ 0.50 | 7 天 |
+| 其余 | 3 天 |
+
+**效果：avg_retention 38% → 52%；濒临淡忘的记忆 17 条 → 0 条。**
+
+> 修正踩坑：把 kind 系数（mistake 1.5×）放在下限**之前**会被 `max()` 盖掉，
+> 导致"成长型记忆更抗遗忘"不变量断裂（测试挂）。改为**下限之后再乘** kind 系数。
+
+#### ② 「近期的记忆也会标记成淡忘」——遗忘闸不看年龄
+`activation_forget()` 只判 `activation < 0.06`，**完全没有年龄与重要度判断**：
+新写的、没被召回过的记忆（`access_count=0`）就成批进 dust。
+实测 dust 255 条 **100% 从未被召回**，`forgotten_at` 成簇（一次 95/38/31 条）。
+
+修：补两道保护（只收窄遗忘面，不多忘任何记忆）：
+- **最小年龄 14 天**（`FORGET_MIN_AGE_DAYS`）：刚记下不满两周不淡忘
+- **高重要度豁免**（`importance ≥ 0.80`）：大事不该被自动扫掉
+
+#### ③ 归档 vs 淡忘：归档是「只进不出的死数据堆」
+实测：**活跃 867 / 淡忘 255 / 归档 1024（比活跃还多）**，
+`archive` 里 **94% 从未被访问**，且 `load_all()` 不含 archive → **既不参与召回也不参与注入**。
+
+设计结论（对齐业界）：Mem0/Zep/Letta 都只有两三层，**没有"归档"这第四层**；
+人的遗忘是真的消失。所以 archive 不该是自动堆积层。
+
+修：
+- **默认停止自动 `dust → archive` 搬迁**（config `dust_auto_archive`，默认 false）。
+  淡忘层本身就是可 revive 的软遗忘终点，再搬进 archive 只是换个地方堆死数据。
+- **新增 `memory archive-prune`**：把「从未被访问 + 重要度 ≤0.60 + 创建满 14 天」的
+  归档记录**移入垃圾桶**（不是删除，带时间戳可恢复）。实测真实库会清 617 条（60%）。
+  置顶永久不碰。
+
+#### ④ memory.py 里 5 个未定义名（`stats()` 一直崩）
+AST 扫描 + 实测发现 memory 模块自身 globals 缺 5 个名字，而 `brain.py` 的命名空间合并
+**只解决 brain 自己的 globals**，memory 里的函数执行时照样 NameError：
+
+| 名字 | 影响 |
+|---|---|
+| `load_persona` / `save_persona` | `stats()`、`ai_persona_changes()`、`mark_persona_changes_viewed()` 全崩 |
+| `load_dream_state` / `rationality` | `stats()` 紧随其后崩（**保留率根本算不出来**）|
+| `EMOTIONS` | `remember(emotion=…)` 崩 |
+| `desire_nudge` | 六欲牵动**一直静默失败**（在 try/except 里）|
+| `subprocess` | **连 import 都没有** → git 分支永远探测不到 |
+
+修：全部改成懒导入包装/补 import。`stats()` 现在能返回
+`total/hippo/cortex/dust/archive/avg_retention/persona_name/mood/never_recalled_pct…`。
+
+#### ⑤ 隐私闸（用户要求「推送前先查隐私」）+ 真实泄漏修复
+**实测仓库里已有泄漏**：
+- `scripts/cli.py:4535` 写死 `Path(r"E:\\<用户>\\文档\\程序\\垃圾桶")` —— 含用户姓名
+- `CHANGELOG.md` 3 处历史记录含个人绝对路径
+
+修：
+1. cli.py 改为**从文件位置推导** `<程序>/垃圾桶` + `LINGSHU_TRASH_DIR` 环境变量覆盖，
+   不再写死个人路径
+2. CHANGELOG 3 处脱敏为 `<用户目录>`
+3. **新增 `scripts/privacy_guard.py`**：扫待提交内容，拦四类
+   · 身份类（姓名/含姓名的绝对路径/拼音）
+   · 凭据类（api key / 密码 / 私钥）
+   · 不该入库的文件（调研/借鉴类文档、测试目录、备份、证书）
+   · 自定义敏感词（`LINGSHU_PRIVACY_EXTRA` 环境变量）
+4. **接进 `release.py`**：`git add -A` 之后、`commit` 之前跑，**失败即中止发版**
+   （fail-closed）。显式放行：`--allow-privacy`（打警告）
+5. **装 `.git/hooks/pre-push`**：直接 `git push` 也会先过一次闸（第二道防线）
+6. 可单独体检历史：`python scripts/privacy_guard.py --all`
+
+**负面测试**：故意暂存一个含姓名的文件 → 闸返回 1 并点名文件与规则；
+清掉后 → 返回 0。真实库全量 187 个跟踪文件 → ✅ 干净。
+
+### 验证
+全量测试 **166/166 通过**（含 `test_mem_score` 6/6、`test_dust_archive` 4/4）。
+
 ## v6.41.47（2026-12-21）
 
 ### 修「人格前端有的地方不显示」+ 注入超预算每轮刷 warn
@@ -214,7 +300,7 @@ uncertainties(20) 「曾经以为：user：@C:\…Screenshot_20261213_184657.jpg
 `docs/记忆与日记改进调研-2026-12-17.md`、`docs/记忆数据完整性核查-2026-12-17.md`、
 `docs/设置项真实性核查-2026-12-17.md`、`docs/面板数据口径核查-2026-12-17.md`、
 `docs/v7设计文档借鉴评估-2026-12-17.md`，以及 `docs/_site/` 下它们的网页渲染版
-（含 `拆分施工图-LS3-190-192.html`）。这些含**个人绝对路径（E:\丁厚同\…、C:\Users\Administrator\…）
+（含 `拆分施工图-LS3-190-192.html`）。这些含**个人绝对路径（<用户目录>\…、C:\Users\Administrator\…）
 与内部排查过程**。
 
 **修法（三处同步）**：
@@ -2776,7 +2862,7 @@ failures_7d=40 → 健康公式 `100 - fail*10 - warn*3 - failures_7d//5` 扣分
 现在卡点：self-review 还差 15 次。
 
 **附带**：profile 的 node_modules 被 pnpm 还原成 registry 6.33.2（第二次了），
-按记忆里的铁律改成 `lingshu-skill: link:E:/丁厚同/文档/程序/灵枢-skill` 的
+按记忆里的铁律改成 `lingshu-skill: link:<用户目录>/文档/程序/灵枢-skill` 的
 junction 软链——以后 pnpm 不再覆盖本地修复。pnpm 本体也损坏了
 （corepack 缓存被清），link 方案绕开了它。
 
@@ -4301,7 +4387,7 @@ ote tidy\：报表体旧日记改判 log、
   情绪名表里 → ValueError「没有这种情绪：愉快」，快照在这三档上必失败。
   现按坐标就近映射：愉快→开心、平和→满足、低落→失落。
 - 双副本同步：`C:\Users\Administrator\.dsh\...\lingshu-skill` 与
-  `E:\丁厚同\文档\程序\灵枢-skill`（开发副本）同一补丁，node --check + py_compile 均过。
+  `<用户目录>\文档\程序\灵枢-skill`（开发副本）同一补丁，node --check + py_compile 均过。
 
 ## v6.30.0（2026-12-09）
 
