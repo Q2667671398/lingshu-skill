@@ -403,7 +403,12 @@ def apply_patches(checks: list[dict] | None = None,
                         for x in (sm.get(b) or []):
                             t = x.get("text") if isinstance(x, dict) else x
                             t = str(t or "")
-                            ok = (6 <= len(t) <= 200) and ("的一组事情" not in t)
+                            # v6.41.52：改用 persona 统一质量门（80 字 + 版本号/日期/复盘判据），
+                            # 这里硬写 len<=200 会漏掉长复盘（上次清了又长回来）
+                            try:
+                                ok = persona._sm_quality_ok(t)
+                            except Exception:
+                                ok = (6 <= len(t) <= 200) and ("的一组事情" not in t)
                             if ok:
                                 keep.append(x)
                         if len(keep) != len(sm.get(b) or []):

@@ -1059,6 +1059,116 @@ def _archive_old_snapshots(keep_days: float = 30.0) -> int:
         return 0
 
 
+# ---------------------------------------------------------------- 快照治理（v6.41.52）
+SNAPSHOT_KEEP_DEFAULT = 20      # 默认只留最近 20 条（每条含完整 persona ~33KB）
+
+
+def _snapshot_keep() -> int:
+    """快照保留上限：config persona_snapshot_keep（默认 20，0=不限）。"""
+    try:
+        import core as _core
+        n = int(_core.load_config().get("persona_snapshot_keep") or 0)
+        return n if n > 0 else SNAPSHOT_KEEP_DEFAULT
+    except Exception:
+        return SNAPSHOT_KEEP_DEFAULT
+
+
+def _snapshot_trash_write(rows: list, tag: str) -> str:
+    """把要删的快照写进程序垃圾桶（用户规矩：只移不删）。"""
+    try:
+        import trash as _trash_mod
+        root = _trash_mod.trash_root()
+    except Exception:
+        from pathlib import Path as _P
+        root = _P(__file__).resolve().parent.parent.parent / "垃圾桶"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    p = root / ("%s__persona_snapshots_%s.jsonl" % (stamp, tag))
+    try:
+        with p.open("w", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        return str(p)
+    except OSError:
+        return ""
+
+
+def _snapshot_read_all() -> list:
+    path = _snapshot_path()
+    if not path.exists():
+        return []
+    rows = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue          # 坏行跳过（不阻断）
+    except OSError:
+        return []
+    return rows
+
+
+def delete_persona_snapshot(version: int | str) -> dict:
+    """删除指定 version 的人格快照（**先写垃圾桶再摘除**，可恢复）。"""
+    if READONLY:
+        raise PermissionError("人格当前只读，无法删除快照。")
+    try:
+        ver = int(version)
+    except (TypeError, ValueError):
+        raise ValueError("version 必须是整数")
+    path = _snapshot_path()
+    rows = _snapshot_read_all()
+    hit = [r for r in rows if int(r.get("version") or -1) == ver]
+    if not hit:
+        return {"ok": False, "reason": "没有 version=%d 的快照" % ver}
+    tp = _snapshot_trash_write(hit, "delete_v%d" % ver)
+    keep = [r for r in rows if int(r.get("version") or -1) != ver]
+    with _locked(path):
+        tmp = path.with_suffix(".jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            for r in keep:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        tmp.replace(path)
+    return {"ok": True, "deleted": len(hit), "version": ver,
+            "remain": len(keep), "trash": tp}
+
+
+def trim_persona_snapshots(keep: int | None = None, dry_run: bool = False) -> dict:
+    """只留最近 keep 条快照，更旧的移入垃圾桶（不删除）。"""
+    if READONLY and not dry_run:
+        raise PermissionError("人格当前只读，无法裁剪快照。")
+    k = int(keep if keep is not None else _snapshot_keep())
+    if k <= 0:
+        return {"ok": True, "trimmed": 0, "remain": len(_snapshot_read_all()),
+                "keep": 0, "skipped": "keep=0 表示不限"}
+    rows = _snapshot_read_all()
+    if len(rows) <= k:
+        return {"ok": True, "trimmed": 0, "remain": len(rows), "keep": k}
+    rows.sort(key=lambda r: int(r.get("version") or 0))
+    drop = rows[:-k] if k else rows
+    keep_rows = rows[-k:] if k else []
+    if dry_run:
+        return {"ok": True, "trimmed": len(drop), "remain": len(keep_rows),
+                "keep": k, "dry_run": True,
+                "dropping": [int(r.get("version") or 0) for r in drop[:20]]}
+    tp = _snapshot_trash_write(drop, "trim_keep%d" % k)
+    path = _snapshot_path()
+    with _locked(path):
+        tmp = path.with_suffix(".jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            for r in keep_rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        tmp.replace(path)
+    return {"ok": True, "trimmed": len(drop), "remain": len(keep_rows),
+            "keep": k, "trash": tp}
+
 def _next_snapshot_version() -> int:
     """快照版本号：读 jsonl 最后一行 + 1；空文件从 1 开始。
 
@@ -1104,14 +1214,27 @@ def save_persona_snapshot(p_before: dict, action: str = "update",
         with _locked(path):
             with open(path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            # 快照滚修（SPEED 隐藏项修复）：每条含完整人格，60+ 条已 216KB；
-            # 保留最近 60 条（回滚窗口足够），旧的截掉——文件不再无限膨胀。
+            # v6.41.52（用户要求）：**快照数量上限改成可配置**（config persona_snapshot_keep）。
+            # 原来硬编码 60 条 —— 每条含完整人格约 33KB，60 条 ≈ 2MB；
+            # 而且用户反馈"数量太多"（面板上无法删/看不到总数）。
+            # 现在默认只留最近 20 条（config 可调），旧的先写垃圾桶再摘掉。
             try:
+                _keep = _snapshot_keep()
                 with open(path, "r", encoding="utf-8") as rf:
                     _lines = [ln for ln in rf if ln.strip()]
-                if len(_lines) > 60:
+                if _keep > 0 and len(_lines) > _keep:
+                    _old = _lines[:-_keep]
+                    try:
+                        _rows = [json.loads(x) for x in _old if x.strip()]
+                    except Exception:
+                        _rows = []
+                    if _rows:
+                        try:
+                            _snapshot_trash_write(_rows, "autotrim")
+                        except Exception:
+                            pass
                     with open(path, "w", encoding="utf-8", newline="\n") as wf:
-                        wf.writelines(_lines[-60:])
+                        wf.writelines(_lines[-_keep:])
             except OSError:
                 pass   # 修剪失败不影响主流程
         return version
@@ -3951,9 +4074,21 @@ def _sm_quality_ok(text: str) -> bool:
     t = re.sub(r"^（被召回\s*\d+\s*次）", "", t).strip()
     if t.startswith("曾经以为："):
         t = t[len("曾经以为："):].strip()
-    # 上限放宽到 200：真实短板（如"Gitee API v5 没有删 tag 端点…"）本身就长；
-    # 任务日志那种则另有「项缺陷修复/待办·第/①…」等形态判据拦着，不靠长度。
-    if len(t) < 6 or len(t) > 200:
+    # v6.41.52：上限从 200 收紧到 **80**。200 字足够装一整个复盘段落，
+    # 实测漏网 8 条 limitations 全是长复盘（"【npm 发布判据·实测更正】…"
+    # "灵枢 v6.35.5 完成（2026-12-14，已推 8ba1614）：①…"）。
+    # 自认识应该是**一句话**（"我不会 X" / "我在 Y 上容易出错"），不是任务日志。
+    # 真实短板（"Gitee API v5 没有删 tag 端点…"）约 60 字，仍过得去。
+    if len(t) < 6 or len(t) > 80:
+        return False
+    # 形态判据：版本号 / 日期 / commit 这类是"哪天做了什么"，不是能力边界
+    if re.search(r"\bv\d+\.\d+", t) or re.search(r"20\d\d-\d\d-\d\d", t):
+        return False
+    if "commit " in t or "已推 " in t or "实测更正" in t:
+        return False
+    # 复盘味太浓：出现 2 个以上"做完什么"的词
+    _log_words = ("实测", "排查", "完成", "修复", "根因", "结论", "①", "②", "③")
+    if sum(1 for x in _log_words if x in t) >= 2:
         return False
     # 对话原文
     for _p in ("user：", "assistant：", "user:", "assistant:", "system："):

@@ -385,7 +385,11 @@ def overview(light: bool = False) -> dict:
             "emotion_timeline": _safe("emotion_timeline",
                                       lambda: getattr(brain, "emotion_timeline", lambda: [])(), []),
             "layer_counts": {"hippo": st.get("hippo", 0), "cortex": st.get("cortex", 0),
-                             "dust": st.get("dust", 0), "archive": st.get("archive", 0)},
+                             "dust": st.get("dust", 0), "archive": st.get("archive", 0),
+                             # v6.41.52（用户反馈「永久记忆没在进度条显示」）：
+                             # pinned 是跨层标记（同时属于 cortex/hippo），单独计数给图例用，
+                             # **不进进度条分段**（否则重复计数、百分比超 100%）
+                             "pinned": st.get("pinned", 0)},
             "dreams": _safe("dreams", _light_dreams, []),
             "memories": _safe("memories", _light_recent_memories, []),
             # 收尾：把 core.js 还会读、但体积同样很小的最后几项也带上，
@@ -2004,7 +2008,40 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/persona/snapshots":
             limit = _int_param(url, "limit", 50, 1, 200)
-            self._json(brain.list_persona_snapshots(limit=limit))
+            _rows = brain.list_persona_snapshots(limit=limit)
+            # v6.41.52：带上总数与保留上限 → 面板可显示「已用 N / 上限 M」并给删除按钮
+            try:
+                _count = len(brain.list_persona_snapshots(limit=10_000))
+            except Exception:
+                _count = len(_rows)
+            _keep = brain._snapshot_keep() if hasattr(brain, "_snapshot_keep") else 0
+            self._json({"ok": True, "items": _rows, "count": _count, "keep": _keep})
+            return
+        # v6.41.52（用户要求）：快照删除 / 裁剪 / 数量上限
+        if path == "/api/persona/snapshots/delete":
+            try:
+                _ver = (data or {}).get("version")
+                _r = brain.delete_persona_snapshot(_ver)
+                _r["snapshots"] = brain.list_persona_snapshots(50)
+                _r["keep"] = brain._snapshot_keep() if hasattr(brain, "_snapshot_keep") else 0
+                self._json(_r)
+            except (ValueError, PermissionError) as _e:
+                self._json({"ok": False, "error": str(_e)}, 400)
+            except Exception as _e:  # noqa: BLE001
+                self._json({"ok": False, "error": str(_e)[:200]}, 500)
+            return
+        if path == "/api/persona/snapshots/trim":
+            try:
+                _keep = (data or {}).get("keep")
+                _dry = bool((data or {}).get("dry_run"))
+                _r = brain.trim_persona_snapshots(
+                    int(_keep) if _keep not in (None, "") else None, dry_run=_dry)
+                _r["snapshots"] = brain.list_persona_snapshots(50)
+                self._json(_r)
+            except (ValueError, PermissionError) as _e:
+                self._json({"ok": False, "error": str(_e)}, 400)
+            except Exception as _e:  # noqa: BLE001
+                self._json({"ok": False, "error": str(_e)[:200]}, 500)
             return
         if path == "/api/persona/snapshots/diff":
             ver = _int_param(url, "version", 0, 1, 100000)
