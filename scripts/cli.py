@@ -2106,6 +2106,22 @@ def _main(argv=None) -> int:
     p_hk.add_argument("--json", action="store_true")
 
     # v6.41.49：灵枢自检（定期体检自己 + 可选打补丁）
+    # v6.41.58（用户要求）：内置面板重启命令
+    p_pr = sub.add_parser(
+        "panel-restart",
+        help="重启灵枢面板（改了 panel_server/前端后用它生效；自动停旧进程并等新端口就绪）")
+    p_pr.add_argument("--port", type=int, default=0,
+                      help="端口（默认读 config panel_port，再退回 8765）")
+    p_pr.add_argument("--json", action="store_true", help="机器可读输出")
+    p_ps = sub.add_parser("panel-stop", help="停止灵枢面板")
+    p_ps.add_argument("--port", type=int, default=0)
+    p_ps.add_argument("--json", action="store_true")
+    p_pst = sub.add_parser("panel-start", help="启动灵枢面板（后台常驻）")
+    p_pst.add_argument("--port", type=int, default=0)
+    p_pst.add_argument("--json", action="store_true")
+    p_psts = sub.add_parser("panel-status", help="看灵枢面板是否在跑（PID/端口）")
+    p_psts.add_argument("--port", type=int, default=0)
+    p_psts.add_argument("--json", action="store_true")
     p_tip = sub.add_parser(
         "skill-tip", help="给已安装技能写一条贴士（AI 踩坑后主动沉淀，Harness² Propose 最小版）")
     p_tip.add_argument("skill", help="技能名（如 lingshu / git-commit）")
@@ -4666,6 +4682,45 @@ def _main(argv=None) -> int:
         return wl["exit_code"] if args.exit_code else 0
 
     # v6.41.49：灵枢自检（体检自己 + 可选打补丁）
+    if args.cmd in ("panel-restart", "panel-stop", "panel-start", "panel-status"):
+        import panel_control as _pc
+        _port = int(getattr(args, "port", 0) or 0)
+        if args.cmd == "panel-restart":
+            _r = _pc.restart_panel(_port)
+        elif args.cmd == "panel-stop":
+            _r = _pc.stop_panel(_port)
+        elif args.cmd == "panel-start":
+            _r = _pc.start_panel(_port)
+        else:
+            _i = _pc.find_panel(_port)
+            _r = {"ok": True, "running": bool(_i.get("found")),
+                  "pid": _i.get("pid"), "port": _i.get("port"),
+                  "source": _i.get("source")}
+        if getattr(args, "json", False):
+            print(json.dumps(_r, ensure_ascii=False, indent=2))
+        else:
+            if args.cmd == "panel-status":
+                if _r.get("running"):
+                    print("面板在跑：PID %s，端口 %s（来源 %s）"
+                          % (_r.get("pid"), _r.get("port"), _r.get("source") or "-"))
+                else:
+                    print("面板没在跑（端口 %s）" % (_r.get("port") or "-"))
+            elif _r.get("ok"):
+                if args.cmd == "panel-restart":
+                    print("已重启：新 PID %s，端口 %s%s"
+                          % (_r.get("pid"), _r.get("port"),
+                             "（旧 PID %s 已停）" % _r["old_pid"] if _r.get("old_pid") else ""))
+                elif args.cmd == "panel-stop":
+                    print("已停止" + ("（PID %s）" % _r["pid"] if _r.get("pid") else ""))
+                else:
+                    print("已启动：PID %s，端口 %s" % (_r.get("pid"), _r.get("port")))
+                print("  地址：http://127.0.0.1:%s" % _r.get("port"))
+            else:
+                _d = _r.get("detail") or {}
+                print("失败（%s）：%s" % (_r.get("stage") or "", _r.get("reason")
+                                        or _d.get("reason") or _r), file=sys.stderr)
+        return 0 if _r.get("ok") or args.cmd == "panel-status" else 1
+
     if args.cmd == "skill-tip":
         import growth_skills as _gs_tip
         _r = _gs_tip.add_skill_tip(args.skill, args.text, source="ai")

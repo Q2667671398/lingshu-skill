@@ -440,8 +440,11 @@ def overview(light: bool = False) -> dict:
         "stage": _stage,
         "stats": st,
         # 层分布统计条用：各层记忆数（含归档），纯计数不做降级分支
+        # v6.41.58：补 pinned —— light 路径早加了、full 路径漏了，
+        # 于是概览用 full 时图例看不到「★永久」（用户反馈过"永久记忆没在进度条显示"）。
         "layer_counts": {"hippo": st.get("hippo", 0), "cortex": st.get("cortex", 0),
-                         "dust": st.get("dust", 0), "archive": st.get("archive", 0)},
+                         "dust": st.get("dust", 0), "archive": st.get("archive", 0),
+                         "pinned": st.get("pinned", 0)},
         "persona": _safe("persona", lambda: _persona_view(), {}),
         "memories": memories,
         "dreams": dreams,
@@ -4628,6 +4631,13 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
                   file=sys.stderr)
         raise SystemExit(1) from exc
     httpd.daemon_threads = True   # 退出时不等挂住的请求线程，防止 Ctrl+C 后进程残留
+    # v6.41.58：写 PID 文件，供 `brain.py panel-restart` 精确定位本进程。
+    # 没有它就只能靠端口猜进程，容易误杀（同一个 python.exe 可能在跑别的东西）。
+    try:
+        import panel_control as _pc
+        _pc.write_pid(os.getpid(), int(port))
+    except Exception:
+        pass
     url = f"http://127.0.0.1:{port}"
     print(f"灵枢 · 记忆面板：{url}")
     print(f"记忆库：{brain.HOME}")
@@ -4701,8 +4711,18 @@ def _ensure_utf8_stdout() -> None:
             pass
 
 
+def _clear_pid_on_exit() -> None:
+    try:
+        import panel_control as _pc
+        _pc.clear_pid()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     _ensure_utf8_stdout()
+    import atexit as _atexit
+    _atexit.register(_clear_pid_on_exit)
     import argparse
     ap = argparse.ArgumentParser()
     # 端口优先取 config.json 的 panel_port（设置页可改），再退回 8765。
