@@ -1092,16 +1092,37 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         # 降噪：高压 minimal 档（如水位 >= 90% 封存期）预算极度收缩（仅 45%），不可丢段超预算属常态，
         # 不属于程序 bug，记录 info 避免反复刷屏产生假警报。
         if _drop and _budget_left > _target:
+            # v6.41.51：**分开处理"差一点点"和"真的装不下"**。
+            #
+            # 实测踩到的坑：不可丢段 1581 / 目标 1602，只差 21 字符，
+            # 旧逻辑直接 `_drop = set()` 放弃裁剪 → 保留 3412 字符的可丢段
+            # → 注入 4993 字符（超预算 2.8 倍），AI 每轮白吃 ~1600 token 还刷 warn。
+            # 为 21 字符牺牲 3412 字符的裁剪，明显不划算。
+            #
+            # 判定：差距 ≤ 不可丢段的 15%（约 237 字符 ≈ 120 token）就算"几乎达标"，
+            # 仍然丢弃可丢段；差距更大时（如 minimal 封存档）才保持"不丢"。
+            _immutable = max(0, _before - sum(
+                _sec_sizes.get(x, 0) for x in _DROP_PRIORITY))
+            _gap = _budget_left - _target
+            _near_enough = _gap <= max(200, int(_immutable * 0.15))
             try:
-                _lv = "info" if _p_tier == "minimal" else "warn"
-                log_event("inject",
-                          f"注入包超 char_budget（{_before}>{char_budget}），但丢光可丢段"
-                          f"仍会超（{_budget_left}>{_target}）——主体在不可丢段，本次不丢",
-                          level=_lv)
+                if _near_enough:
+                    log_event("inject",
+                              f"注入包超 char_budget（{_before}>{char_budget}），"
+                              f"丢光可丢段后仍差 {_gap} 字符（接近达标）→ "
+                              f"仍按优先级丢弃（省 {sum(_sec_sizes.get(x, 0) for x in _drop)} 字符）",
+                              level="info")
+                else:
+                    _lv = "info" if _p_tier == "minimal" else "warn"
+                    log_event("inject",
+                              f"注入包超 char_budget（{_before}>{char_budget}），但丢光可丢段"
+                              f"仍会超（{_budget_left}>{_target}）——主体在不可丢段，本次不丢",
+                              level=_lv)
             except Exception as _e:
                 log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
-            _drop = set()
+            if not _near_enough:
+                _drop = set()
         if _drop:
             _parts, _secs = [], []
             for i in range(len(out)):
