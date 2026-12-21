@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-21 13:12";</script>
+<script>window.__LS_BUILD__ = "12-21 14:45";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -3632,7 +3632,21 @@ function renderLayerBar(){
     const activeStyle = isActive ? "font-weight:bold;color:var(--text);border-bottom:2px solid " + color : "opacity:.85";
     return `<span data-click-layer="${k}" style="cursor:pointer;padding:2px 4px;${activeStyle}" title="点击一键只看【${label}】"><span class="dot" style="background:${color}"></span>${label} <b>${n}</b>（${Math.round(n / total * 100)}%）</span>`;
   }).join("");
-  bar.innerHTML = `<div class="layer-bar-track">${segs}</div><div class="layer-bar-legend" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:12px">${legend}</div>`;
+  // v6.41.52（用户反馈「永久记忆没在进度条显示」）：
+  // pinned 是**跨层标记**（同一条 ★永久 记忆也属于 cortex/hippo），
+  // 直接加进 defs 会重复计数、百分比超 100%。所以：
+  // 进度条仍按 4 层分段（合计 100%），**图例末尾单独显示「★永久 N 条」**，
+  // 点击可一键筛出全部置顶（layerFilter=pin）。
+  const _pinnedN = Number(
+    (lc && (lc.pinned ?? lc.pin)) ??
+    (S.ov && (S.ov.pinned_count ?? (S.ov.memory && S.ov.memory.pinned))) ?? 0) || 0;
+  const _pinSeg = _pinnedN
+    ? `<span data-click-layer="pin" style="cursor:pointer;padding:2px 6px;border-radius:10px;`
+      + `background:rgba(217,164,65,.16);color:var(--amber);font-weight:bold"`
+      + ` title="跨层标记：这 ${_pinnedN} 条同时属于上面某一层（不占进度条段，避免重复计数）。点一下只看置顶">`
+      + `★永久 <b>${_pinnedN}</b> 条</span>`
+    : "";
+  bar.innerHTML = `<div class="layer-bar-track">${segs}</div><div class="layer-bar-legend" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:12px">${legend}${_pinSeg}</div>`;
 
   // 点击分布条图例直接快捷筛选层级
   bar.querySelectorAll("[data-click-layer]").forEach(el => {
@@ -4378,9 +4392,19 @@ async function loadSnapshots(){
   const box = $("snapshots");
   if (!box) return;
   try {
-    const rows = await api("/api/persona/snapshots?limit=50");
+    // v6.41.52：接口现在返回 {ok, items, count, keep}（带总数与保留上限）
+    const r = await api("/api/persona/snapshots?limit=100");
+    const rows = Array.isArray(r) ? r : (r.items || []);
+    const total = Array.isArray(r) ? rows.length : (r.count != null ? r.count : rows.length);
+    const keep = Array.isArray(r) ? 0 : (Number(r.keep) || 0);
     if (!rows.length){ box.innerHTML = `<div class="sub">还没有快照——改一次人格就会有了</div>`; return; }
-    box.innerHTML = rows.map(s => `
+    const head = `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <span class="sub">共 <b>${total}</b> 条</span>
+      ${keep ? `<span class="sub">上限 <b>${keep}</b> 条（超出的自动移入垃圾桶）
+        ${total > keep ? `<b style="color:var(--amber)">· 当前超 ${total - keep}</b>` : ""}</span>` : ""}
+      ${total > keep ? `<button type="button" class="ghost" id="snap-trim" style="padding:2px 8px;font-size:11.5px">清理到上限</button>` : ""}
+    </div>`;
+    box.innerHTML = head + rows.map(s => `
       <div class="mem" style="padding:9px 12px">
         <div class="mem-body">
           <div class="mem-top">
@@ -4391,8 +4415,37 @@ async function loadSnapshots(){
           </div>
           ${s.why ? `<p style="font-size:12.5px;color:var(--muted)">${esc(s.why)}</p>` : ""}
         </div>
-        <button class="ghost" style="padding:3px 10px;font-size:11.5px;flex-shrink:0" data-snap-rollback="${esc(s.version)}">回滚到此</button>
+        <div class="row" style="gap:6px;flex-shrink:0">
+          <button class="ghost" style="padding:3px 10px;font-size:11.5px" data-snap-rollback="${esc(s.version)}">回滚到此</button>
+          <button class="ghost" style="padding:3px 10px;font-size:11.5px;color:var(--red)" data-snap-del="${esc(s.version)}" title="删除这条快照（先移入垃圾桶，可恢复）">删除</button>
+        </div>
       </div>`).join("");
+    // 删除单条
+    box.querySelectorAll("[data-snap-del]").forEach(btn => {
+      btn.onclick = async () => {
+        if (!(await confirmDialog("删除快照", `删除快照 v${btn.dataset.snapDel}？\n\n会先移入垃圾桶，可恢复。`))) return;
+        try {
+          const res = await api("/api/persona/snapshots/delete", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ version: Number(btn.dataset.snapDel) }) });
+          if (!res.ok) throw new Error(res.reason || res.error || "删除失败");
+          toast(`已删除 v${res.version}，剩 ${res.remain} 条`);
+          loadSnapshots();
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+    // 一键裁剪到上限
+    const trimBtn = box.querySelector("#snap-trim");
+    if (trimBtn) trimBtn.onclick = async () => {
+      if (!(await confirmDialog("裁剪快照", `把快照裁到上限 ${keep} 条？\n\n更旧的移入垃圾桶，可恢复。`))) return;
+      try {
+        const res = await api("/api/persona/snapshots/trim", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}) });
+        toast(`已清理 ${res.trimmed} 条，剩 ${res.remain} 条`);
+        loadSnapshots();
+      } catch (err) { toast(err.message, true); }
+    };
   } catch (e) { box.innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
 }
 const snapBtn = $("btn-snapshots");
