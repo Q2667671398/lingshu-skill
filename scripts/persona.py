@@ -4334,6 +4334,11 @@ def self_model_autosink() -> dict:
             for _ts, t0 in mist[:8]:
                 if t0 in existing_l:
                     continue
+                # v6.41.60：**这条路径原来漏了质量门**——把 mistake 记忆原文
+                # （往往是整段复盘）直接灌进 limitations，导致自认识污染反复复发
+                # （实测清空后 40 分钟内又涨回 8 条长复盘）。与其他三路一致过闸。
+                if not _sm_quality_ok(t0):
+                    continue
                 sm["limitations"].append(t0)
                 added["limitations"].append(t0)
             if len(sm["limitations"]) > _SELF_MODEL_MAX:
