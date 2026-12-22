@@ -83,7 +83,14 @@ function renderOverview(){
   $("p-role").textContent = [ident["身份"], ident["年龄感"] && ident["年龄感"] + "岁"].filter(Boolean).join(" · ");
   const mood = ov.mood || {};
   const actTop = (mood.active && mood.active[0]) || null;
-  const moodLabel = mood.active && mood.active.length ? mood.label : ((p.state && p.state.mood) || "平静");
+  // v6.41.60：**不再回退到 p.state.mood**。
+  // 那个字段是历史存值（实测 '愉快'，每日盘点写入），与 mood_now() 算出来的
+  // '平静' 不一致 → 面板显示打架、用户体感"心情要很久才正常"。
+  // mood_now() 永远返回有效 label（无情绪时就是"平静"），直接用它；
+  // 只有整个 ov.mood 缺失时才退回 state.mood 兜底。
+  const moodLabel = (mood && mood.label)
+    ? mood.label
+    : ((p.state && p.state.mood) || "平静");
   const mBadge = $("p-mood");
   mBadge.textContent = moodLabel;
   mBadge.style.background = moodColor(mood);

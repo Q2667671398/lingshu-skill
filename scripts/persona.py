@@ -1505,6 +1505,20 @@ def persona_brief(p: dict, mood: bool = True) -> str:
         except Exception as _e:
             log_event("persona", f"心情简报读取失败（降级）：{_e}", level="warn")
             mb = ""
+    # v6.41.60：**心情标签必须无条件输出**（只要 mood=True）。
+    # 原来标签输出被包在 `if mb:` 里，而 `mood_brief()` 有每日注入额度，
+    # 额度用完后返回 ''→ 整块跳过 → 落到 elif 用 stale 的 st['mood']（实测"愉快"），
+    # 与 mood_now() 算出的"平静"打架 —— 这就是"心情显示要很久才正常"的根因。
+    _cur_label = ""
+    if mood:
+        try:
+            import emotion as _emo_lbl
+            _cur_label = str((_emo_lbl.mood_now() or {}).get("label") or "")
+        except Exception:
+            _cur_label = ""
+    if mood and (_cur_label or st.get("mood")):
+        _lbl = _cur_label or str(st.get("mood") or "")
+        lines.append(f"我此刻情绪：{_lbl}。")
     if mb:
         try:
             tone = _mb_mod.mood_tone_hint() if _mb_mod else ""
@@ -1517,21 +1531,20 @@ def persona_brief(p: dict, mood: bool = True) -> str:
         # 补上"它在提示什么"（功能视角）和"它想保护我什么"（动机视角），
         # 情绪才真的能影响判断，而不只是装饰。
         # 参照 Psyche 的做法：情绪是**行为偏置**，不是标签。
+        # v6.41.60：行为提示（情绪的功能/保护视角）。标签已在上面无条件输出。
         try:
             import emotion as _emo_h
-            # 注意：本函数的 mood 参数是 **bool**（要不要包含心情），不是心情字典——
-            # 第一版我写成 mood.get("label") 会 AttributeError，被 except 静默吞掉，
-            # 表面"没报错"其实完全没接线。心情标签要从 mood_now() 现取。
-            _cur = str((_emo_h.mood_now() or {}).get("label") or "")
-            _how = _emo_h.emotion_function(_cur) if _cur else ""
-            _prot = _emo_h.emotion_protect(_cur) if _cur else ""
-            _bits = [x for x in (_how, _prot) if x]
-            if _bits:
-                lines.append("这个情绪在提示：" + "；".join(_bits) + "。")
+            if _cur_label:
+                _how = _emo_h.emotion_function(_cur_label)
+                _prot = _emo_h.emotion_protect(_cur_label)
+                _bits = [x for x in (_how, _prot) if x]
+                if _bits:
+                    lines.append("这个情绪在提示：" + "；".join(_bits) + "。")
         except Exception:
             pass
-    elif mood and st.get("mood"):
-        lines.append(f"我此刻情绪：{st['mood']}" + (f"（{st['mood_note']}）" if st.get("mood_note") else "") + "。")
+    # v6.41.60：删掉旧的 `elif mood and st.get("mood")`——
+    # 它挂在 `if mb:` 上，mb 为空（额度用完）时会用 stale 的 st['mood'] 再输出一次
+    # "愉快"，与上面的计算值"平静"重复且矛盾。兜底已合并到上面的 `_lbl = _cur_label or st.get("mood")`。
     habits = p.get("evolved", {}).get("habits", [])
     if habits:
         lines.append("我养成的习惯：" + "；".join(h["name"] if isinstance(h, dict) else str(h) for h in habits[-4:]) + "。")
