@@ -270,7 +270,10 @@ TOPIC_SPAWN_THRESHOLD = 0.30 # 权重低于此 + 用户敷衍 → 满足自发�
 TOPIC_TTL = 7 * 24 * HOUR    # 7 天没被重提的话题彻底退栈
 
 DEFAULT_CONFIG = {
-    "budget_tokens": 2400,
+    # v6.41.62：默认 2400 → **3200**。实测完整注入 6707 字符（≈3726 token 等效），
+    # 2400 的 char_budget 只有 4320，**每次必然裁剪**掉 dynamic/skills；
+    # 3200 时 char_budget 5760，实测 5522 字符全部段都能装下，不再出现"预算紧张"。
+    "budget_tokens": 4000,
     # 每条记忆注入时的正文截断上限（字符）：放宽默认值让 AI 记得"再详细点"。
     # 用户嫌注入太短时调大即可；budget_tokens 仍是总量硬约束，超了照样截行。
     "inject_max_chars": 600,

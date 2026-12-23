@@ -5394,7 +5394,15 @@ def _lessons_injection(query: str = "") -> str:
     新旧结论一起写进 text），注入时截断到前 160 字符——教训是拿来用的提醒，
     不是完整调查报告；置信度注脚只在已验证 ≥1 次时才显示（0 次的注脚没信息量）。
     """
-    ls = injectable_lessons(query, k=5)
+    # v6.41.62：教训条数按预算给——预算紧时只给 2 条（最相关的），
+    # 不再固定 5 条（5×160=800 字符，实测把 dynamic/recent 挤掉）。
+    try:
+        import core as _core_ls
+        _bt = int((_core_ls.load_config() or {}).get("budget_tokens") or 4000)
+    except Exception:
+        _bt = 2400
+    _k = 5 if _bt >= 3200 else (3 if _bt >= 2000 else 2)
+    ls = injectable_lessons(query, k=_k)
     if not ls:
         return ""
     lines = []

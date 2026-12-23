@@ -98,6 +98,22 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool", "hint": "标签需 ≥2 条情绪事件支撑才切换，避免单句话横跳"},
     # v6.41.25（LS3-252）：稳态回归——用户明确要求"设置里要有开关，默认开"
     # v6.41.49：自检周期（用户要求：设置里能调自检天数）
+    # v6.41.61（用户要求）：工作模式档位（借鉴 SUPER AI OS 六挡规范）
+    {"key": "work_tier", "group": "工作模式", "label": "工作档位",
+     "kind": "enum",
+     "options": [
+         {"value": "auto", "label": "auto（自动判档）"},
+         {"value": "T1", "label": "T1 快速执行"},
+         {"value": "T2", "label": "T2 专业执行"},
+         {"value": "T3", "label": "T3 专家分析"},
+         {"value": "T4", "label": "T4 深度攻坚"},
+         {"value": "T5", "label": "T5 深度交付"},
+         {"value": "T6", "label": "T6 项目编排"},
+     ],
+     "default": "auto",
+     "hint": "工作模式下的执行档位。auto=按任务复杂度+风险自动判档；"
+             "固定 T1~T6 = 强制该档。T4+（深度攻坚/深度交付/项目编排）注入里会提示"
+             "先询问用户是否按该档执行。档位决定执行深度，与情绪模式的 work/human 正交。"},
     # v6.41.52（用户要求）：快照数量上限，防越堆越多
     {"key": "persona_snapshot_keep", "group": "自动更新与备份", "label": "人格快照保留条数",
      "kind": "int", "min": 1, "max": 200, "step": 1, "default": 20,
