@@ -103,6 +103,22 @@ const LINGSHU_SOURCES = new Set(['lingshu', 'lingshu-cron', 'lingshu-startup', '
 // 而本插件读的是**插件自己的配置**（cfg.backupIntervalHours，默认 6）。
 // 两套存储 → 用户在面板改了什么都不生效（实测确认）。
 // 现在：面板值优先，插件配置作兜底。读不到就按原行为（fail-open，绝不阻塞）。
+/**
+ * 会话 id → 压力样本文件名的那段。**必须与 context-pressure.js 的 pressureSid 逐位等价**。
+ * v6.41.62：cron 原来用 `slice(-40)`，而采集器 v6.40.1 已改成「前16字符 + FNV-1a」，
+ * 两者不一致 → 读不到本会话样本 → 退回「扫目录取最新」→ 拿到别人的水位（实测报 9%）。
+ */
+function pressureSid(sessionId) {
+  const raw = String(sessionId ?? 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
+  if (raw.length <= 40) return raw
+  let h = 0x811c9dc5
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return `${raw.slice(0, 16)}_${h.toString(16)}`
+}
+
 function readBrainConfigJson(brainPy) {
   try {
     // brain.py 在 <包根>/scripts/brain.py → 数据目录在 ~/.brain-memory
@@ -571,7 +587,7 @@ export function writePressure(pct, source, prevMax, extra = null, agentId = '') 
     const last = pressureWritten.get('last')
     if (last && last.tier === key && Math.abs(p - last.pct) < 5) return false
     pressureWritten.set('last', { pct: p, tier: key })
-    const _aid = String(agentId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+    const _aid = pressureSid(agentId || 'default')
     const file = join(memoryHome(), agentId ? `_pressure-${_aid}.json` : '_pressure.json')
     const tmp = `${file}.${randomUUID()}.tmp`
     // extra 落盘估算依据（chars / tokens / limit）：水位报错时能直接看出是"数漏了"
@@ -1379,7 +1395,7 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
 
     // 1) 当前会话专属样本（sid 与采集器同一套归一化：非字母数字下划线转 _，取末 40 位）
     if (sessionId) {
-      const sid = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)
+      const sid = pressureSid(sessionId)
       const hit = parse(join(dir, `.context-pressure-${sid}.json`))
       if (hit) return hit
     }

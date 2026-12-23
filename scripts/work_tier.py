@@ -1,0 +1,237 @@
+# -*- coding: utf-8 -*-
+"""灵枢 · 工作模式档位（T1–T6）——借鉴 SUPER AI OS 六挡运行规范 V2.2 / 统一工程规范 V2.3。
+
+## 借鉴了什么
+- 六挡命名与语义：T1 快速执行 / T2 专业执行 / T3 专家分析 / T4 深度攻坚 /
+  T5 深度交付 / T6 项目编排（对外名，内部别名不展示）
+- AUTO 算法：`SCALE_SCORE = F1+F3+F6+F7`（0–11）→ 映射到档位；
+  风险地板 `FLOOR_TIER`（跨系统/不可逆/多次失败 → T4，高影响 → T5）；
+  `RECOMMENDED = max(FLOOR, SCALE)`；用户语气不降地板
+- 档位与权限正交、按档位裁剪的完整、证据优先、能力诚实
+
+## 灵枢怎样落地（轻量，不搬整套工作包/Schema）
+- **不是**搬 9 个角色/断言冻结/工作包编排（那需要独立的执行引擎），
+  只把「六挡档位」作为**工作模式的执行深度指示**写进注入，
+  并在 T4+ 时提示 AI **先问用户要不要按这个档位干**。
+- config `work_tier`：`auto`（默认，自动判档）或固定 `T1`..`T6`；
+  面板设置里可调，「工作模式」含义不变（work/human/auto 是情绪隔离维度，
+  档位是执行深度维度，两者正交）。
+"""
+from __future__ import annotations
+
+import re
+
+TIERS = ["T1", "T2", "T3", "T4", "T5", "T6"]
+
+# 对外名称与最低执行要求（来自 V2.3 表）
+TIER_INFO = {
+    "T1": {"name": "快速执行", "require": "直接处理、快速自检、至少一条适用断言",
+           "ask": False},
+    "T2": {"name": "专业执行", "require": "简要计划→执行→基础验证",
+           "ask": False},
+    "T3": {"name": "专家分析", "require": "问题建模→多方案/假设比较→反证→结论",
+           "ask": False},
+    "T4": {"name": "深度攻坚", "require": "影响分析→分阶段执行→异常/边界验证→恢复评估",
+           "ask": True},
+    "T5": {"name": "深度交付", "require": "深度计划→独立复核→安全/风险审查→完整证据包",
+           "ask": True},
+    "T6": {"name": "项目编排", "require": "工作包依赖图→接口契约→分包验收→集成验收",
+           "ask": True},
+}
+
+
+def _idx(t: str) -> int:
+    return TIERS.index(t) if t in TIERS else 0
+
+
+def map_scale(score: int) -> str:
+    """SCALE_SCORE(0–11) → 档位（V2.3 阈值：0-1 T1 / 2-3 T2 / 4-5 T3 / 6-7 T4 / 8-9 T5 / 10-11 T6）。"""
+    if 0 <= score <= 1:
+        return "T1"
+    if 2 <= score <= 3:
+        return "T2"
+    if 4 <= score <= 5:
+        return "T3"
+    if 6 <= score <= 7:
+        return "T4"
+    if 8 <= score <= 9:
+        return "T5"
+    if score >= 10:
+        return "T6"
+    raise ValueError("SCALE_SCORE must be in [0,11]")
+
+
+def calc_tier(f: dict, extra: dict | None = None) -> dict:
+    """AUTO 档位计算（**逐条对齐** SUPER AI OS 的 tier_score.py `calculate()`）。
+
+    特征（F1–F8，与规范一致）：
+      F1 需求模糊/多解 0–3     F2 跨仓/跨系统 bool     F3 多文件/多模块 0–3
+      F4 需外部检索 bool       F5 不可逆操作 bool      F6 需判断/取舍 0–2
+      F7 验证强度 0–3          F8 已失败次数 0–N
+    extra: {high_impact, compound_high_risk, t6_gate}
+    返回 {FLOOR_TIER, SCALE_SCORE, SCALE_TIER, RECOMMENDED_TIER, reasons, score_model}
+    """
+    f = f or {}
+    for k, lo, hi in [("F1", 0, 3), ("F3", 0, 3), ("F6", 0, 2), ("F7", 0, 3), ("F8", 0, None)]:
+        v = f.get(k)
+        if not isinstance(v, int) or isinstance(v, bool) or v < lo or (hi is not None and v > hi):
+            raise ValueError("%s must be integer in valid range" % k)
+    for k in ("F2", "F4", "F5"):
+        if not isinstance(f.get(k), bool):
+            raise ValueError("%s must be boolean" % k)
+
+    score = f["F1"] + f["F3"] + f["F6"] + f["F7"]
+    if score > 11:
+        raise ValueError("SCALE_SCORE exceeds 11")
+    scale = map_scale(score)
+    reasons = []
+    if f["F6"] == 2 and _idx(scale) < _idx("T3"):
+        scale = "T3"
+        reasons.append("F6=2 判断地板把 SCALE_TIER 抬到 T3")
+    if scale == "T6":
+        gate = (extra or {}).get("t6_gate") or {}
+        ok = (gate.get("work_packages", 0) >= 3 and gate.get("written_interfaces") is True
+              and gate.get("independent_acceptance") is True
+              and gate.get("non_conflicting_pairs", 0) >= 2)
+        if not ok:
+            scale = "T5"
+            reasons.append("T6 门槛未满足，SCALE_TIER 封顶 T5")
+
+    floor = "T1"
+    if f["F2"]:
+        floor = "T4"
+        reasons.append("F2 跨系统地板 T4")
+    if f["F5"]:
+        floor = "T4"
+        reasons.append("F5 不可逆操作地板 T4")
+    if f["F8"] >= 2:
+        floor = "T4"
+        reasons.append("F8 多次失败地板 T4：需换路线 + 强化验证")
+    if (extra or {}).get("high_impact") is True or (extra or {}).get("compound_high_risk") is True:
+        floor = "T5"
+        reasons.append("高影响/复合高风险地板 T5")
+
+    recommended = max((floor, scale), key=_idx)
+    if not reasons:
+        reasons.append("未触发风险地板")
+    return {"FLOOR_TIER": floor, "SCALE_SCORE": score, "SCALE_TIER": scale,
+            "RECOMMENDED_TIER": recommended, "score_model": "floor_plus_scale_v2.3",
+            "reasons": reasons}
+
+
+# ---------------------------------------------------------------- 自适应（关键词启发式）
+# 升/降强度信号（V2.3「用户语气与挡位对齐」）
+_RAISE_RE = r"(务必仔细|上线|正式发布|生产环境|审计|不能出错|完整交付|深入排查)"
+_LOWER_RE = r"(快点|大概|先给草稿|简洁点|粗略|先别废话)"
+_PRODUCTION_RE = r"(生产环境|上线|正式发布|删库|不可逆)"
+
+_SIGNALS = [
+    # (关键词组, 特征增量)
+    (r"(上线|发布|生产环境|正式发布|审计|不能出错|务必仔细|完整交付|深入排查)", "raise"),
+    (r"(快点|大概|先给草稿|简洁点|粗略|先别废话)", "lower"),
+    (r"(回滚|不可逆|删库|迁移|强推|覆盖写|rm -rf|reset --hard)", "irreversible"),
+    (r"(跨仓|跨系统|多模块|多文件|重构|架构|批量改)", "multi"),
+    (r"(失败|报错|又挂了|还是不行|反复|修不好|试了.{0,4}次)", "failed"),
+    (r"(选型|权衡|取舍|方案|为什么|调研|对比)", "judge"),
+]
+
+
+def auto_tier_from_query(query: str) -> dict:
+    """从任务描述做**轻量启发式**判档（给 AUTO 模式用，不追求完整 F1–F8 抽取）。
+
+    说明：完整的 F1–F8 需要 AI 自己读规范后给分；这里只给一个可复现的初判，
+    让注入里能写「建议档位」。AI 可在 T4+ 时问用户是否按此档执行。
+    """
+    q = str(query or "")
+    f = {"F1": 0, "F2": False, "F3": 0, "F4": False, "F5": False,
+         "F6": 0, "F7": 1, "F8": 0}
+    extra = {"high_impact": False, "compound_high_risk": False}
+    low_signal = False
+    if re.search(_SIGNALS[0][0], q):
+        f["F7"] = min(3, f["F7"] + 2)
+    if re.search(_SIGNALS[1][0], q):
+        low_signal = True
+    if re.search(_SIGNALS[2][0], q):
+        f["F5"] = True
+    if re.search(_SIGNALS[3][0], q):
+        f["F3"] = min(3, f["F3"] + 2)
+    if re.search(_SIGNALS[4][0], q):
+        f["F8"] = 2
+    if re.search(_SIGNALS[5][0], q):
+        f["F6"] = min(2, f["F6"] + 1)
+    r = calc_tier(f, extra)
+    raise_signal = bool(re.search(_RAISE_RE, q))
+    low_signal = bool(re.search(_LOWER_RE, q))
+    base = r["RECOMMENDED_TIER"]
+
+    if raise_signal and not low_signal:
+        # V2.3：升强度语气 → 实际执行档位**至少 T4**；涉及生产/高影响 → 至少 T5
+        floor_r = "T5" if re.search(_PRODUCTION_RE, q) else "T4"
+        t = TIERS[max(_idx(base), _idx(floor_r))]
+        if t != base:
+            r = dict(r, ADJUSTED_TIER=t,
+                     INTENT_ADJUSTMENT="升强度语气→至少 %s" % floor_r)
+    elif low_signal and raise_signal:
+        # V2.3：同时出现升/降信号 → 采用更高要求，并建议向用户简短澄清
+        t = TIERS[max(_idx(base), _idx("T4"))]
+        r = dict(r, ADJUSTED_TIER=t,
+                 INTENT_ADJUSTMENT="升/降信号同时出现→取高者，建议向用户澄清")
+    elif low_signal and base in ("T2", "T3"):
+        # 降强度语气最多降 1 档，但不得低于风险地板
+        t = TIERS[max(0, _idx(base) - 1)]
+        if _idx(t) < _idx(r["FLOOR_TIER"]):
+            t = r["FLOOR_TIER"]
+        r = dict(r, ADJUSTED_TIER=t, INTENT_ADJUSTMENT="低强度语气，最多降1档")
+    return r
+
+
+# ---------------------------------------------------------------- 解析当前档位
+def resolve_tier(query: str = "",
+                 features: dict | None = None,
+                 extra: dict | None = None) -> dict:
+    """当前档位：config `work_tier`（auto / T1..T6）→ 返回档位详情。
+
+    · 固定档位：直接用它（用户明确指定优先于语气推断）
+    · auto：有 features 用 calc_tier；否则用 auto_tier_from_query(query)
+    """
+    try:
+        import core
+        cfg = core.load_config() or {}
+    except Exception:
+        cfg = {}
+    want = str(cfg.get("work_tier") or "auto").strip()
+    if want.upper() in TIERS:
+        t = want.upper()
+        return {"tier": t, "source": "fixed",
+                "name": TIER_INFO[t]["name"], "require": TIER_INFO[t]["require"],
+                "ask_user": TIER_INFO[t]["ask"], "reasons": ["用户固定档位 %s" % t],
+                "floor": "T1", "scale": t, "score": 0}
+    d = calc_tier(features, extra) if features else auto_tier_from_query(query)
+    # 语气调整后的实际档位优先（ADJUSTED_TIER 只在语气信号命中时才有）
+    t = d.get("ADJUSTED_TIER") or d.get("RECOMMENDED_TIER") or "T1"
+    return {"tier": t, "source": "auto", "name": TIER_INFO[t]["name"],
+            "require": TIER_INFO[t]["require"], "ask_user": TIER_INFO[t]["ask"],
+            "reasons": d.get("reasons") or [], "floor": d.get("FLOOR_TIER"),
+            "scale": d.get("SCALE_TIER"), "score": d.get("SCALE_SCORE")}
+
+
+def tier_brief(query: str = "") -> str:
+    """注入用的一段档位说明（简短）。"""
+    d = resolve_tier(query)
+    t = d["tier"]
+    name = d["name"]
+    lines = ["## 工作档位（%s %s，来源=%s）" % (t, name, d["source"]),
+             "- 最低要求：%s。" % d["require"]]
+    if d["source"] == "auto":
+        lines.append("- 档位由任务复杂度/风险自动判定（参考：%s）。" % "；".join(d["reasons"][:3]))
+    if d.get("ask_user"):
+        lines.append("- **先问用户是否按 %s 档位执行**（深度档会多花时间/验证）；用户同意后再展开。" % t)
+    else:
+        lines.append("- 可直接按此档位执行，不必询问。")
+    # V2.3 边界：档位只定"执行深度"，不改"权限"；证据要求随档位提高
+    lines.append("- 档位只决定执行深度与验证强度，**不改变权限**：不可逆/高影响操作仍须用户明确确认。")
+    if _idx(t) >= _idx("T3"):
+        lines.append("- 关键结论须有证据（文件/命令输出/测试）；未验证的标 assumption，不得当事实。")
+    if _idx(t) >= _idx("T4"):
+        lines.append("- 缺能力/做不了的验证要明说并标 BLOCKED，不得伪造结果；交付列出未通过项与恢复路径。")
+    return "\n".join(lines)

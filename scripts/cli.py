@@ -1139,7 +1139,14 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
         try:
             import emotion as _emo
             _snap = ((load_persona().get("state") or {}).get("_mood_snap_ts") or 0)
-            if now_ts() - _num(_snap, 0) >= 20 * 3600:
+            # v6.41.63：**同一自然日只记一条**。原来是"距上次 ≥20h"，
+            # 而 daily 一天可跑多次（实测 12-22 写了 6 条「满足」），
+            # 因为 6:00→10:00 只差 4h 也算过了 20h 闸门之外的第二天边界……
+            # 正确判据是"今天是否已经写过盘点快照"，而不是小时差。
+            import time as _t_snap
+            _today0 = _t_snap.mktime(_t_snap.localtime(now_ts())[:3] + (0, 0, 0, 0, 0, -1))
+            _snap_today = _num(_snap, 0) >= _today0
+            if not _snap_today:
                 _blob = "；".join(str(m.get("text") or "") for m in mems[:40])[:3000]
                 _ev = _emo.auto_appraise(_blob)
                 if _ev and _ev.get("emotion"):
@@ -1155,11 +1162,25 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
                     # 给中性基调——记忆 ≥10 条记一条低强度「满足」（踏实感，真实不编造）。
                     # 强度随产出量微升（0.20→0.35 封顶）；snapshot 防"平静自我回写"。
                     if len(mems) >= 10:
-                        _inten = min(0.35, 0.20 + len(mems) / 400.0)
+                        _inten = min(0.30, 0.20 + len(mems) / 400.0)
                         feel("满足", _inten,
                              why=f"每日自动盘点：当天沉淀 {len(mems)} 条记忆，有实质产出，踏实",
                              about="每日自动盘点", genesis=False, snapshot=True)
                         feel_added.append("满足")
+                        # v6.41.63：**回写 state.mood**。原来盘点写了 snapshot 却不更新
+                        # state.mood，于是面板/旧代码读到的永远是陈年值（实测"愉快"
+                        # 停了十几天）。这里顺手对齐成刚算出的心情。
+                        try:
+                            import persona as _p_mood
+                            _pp = _p_mood.load_persona()
+                            _stt = _pp.get("state") or {}
+                            _stt["mood"] = "满足"
+                            _stt["mood_note"] = "当天有实质产出"
+                            _stt["mood_score"] = int(min(100, 60 + int(_inten * 100)))
+                            _pp["state"] = _stt
+                            _p_mood.save_persona(_pp)
+                        except Exception:
+                            pass
         except Exception as _e:
             log_event("daily", f"当日情绪自动盘点失败（不影响例行）：{_e}", level="warn")
 
@@ -2107,6 +2128,12 @@ def _main(argv=None) -> int:
 
     # v6.41.49：灵枢自检（定期体检自己 + 可选打补丁）
     # v6.41.58（用户要求）：内置面板重启命令
+    # v6.41.61：工作档位查询/设置（借鉴 SUPER AI OS 六挡规范）
+    p_tier = sub.add_parser("tier", help="工作档位 T1–T6：查看当前档位或设置（auto/T1..T6）")
+    p_tier.add_argument("value", nargs="?", default=None,
+                        help="auto 或 T1..T6；不给则显示当前档位")
+    p_tier.add_argument("--query", default="", help="auto 判档用的任务描述")
+    p_tier.add_argument("--json", action="store_true")
     p_pr = sub.add_parser(
         "panel-restart",
         help="重启灵枢面板（改了 panel_server/前端后用它生效；自动停旧进程并等新端口就绪）")
@@ -3753,7 +3780,7 @@ def _main(argv=None) -> int:
         # 按预算试排一遍，看会裁掉什么（纯计划，不改变实际注入）。
         from assembler import plan_from_report
         rep: dict = {}
-        budget = args.budget or int(load_config().get("budget_tokens") or 2400)
+        budget = args.budget or int(load_config().get("budget_tokens") or 4000)
         build_injection(args.query or "", budget, rep)
         res = plan_from_report(rep, budget=budget)
         if args.json:
@@ -4720,6 +4747,37 @@ def _main(argv=None) -> int:
                 print("失败（%s）：%s" % (_r.get("stage") or "", _r.get("reason")
                                         or _d.get("reason") or _r), file=sys.stderr)
         return 0 if _r.get("ok") or args.cmd == "panel-status" else 1
+
+    if args.cmd == "tier":
+        import work_tier as _wt
+        _v = (args.value or "").strip()
+        if _v:
+            _u = _v.upper() if _v.lower() != "auto" else "auto"
+            _ok_vals = ["auto"] + _wt.TIERS
+            if _u not in _ok_vals:
+                print("无效档位：%s（可选：%s）" % (_v, " / ".join(_ok_vals)), file=sys.stderr)
+                return 2
+            _cfg = load_config() or {}
+            _cfg["work_tier"] = _u
+            atomic_json(HOME / "config.json", _cfg)
+            try:
+                invalidate_config_cache()
+            except Exception:
+                pass
+            print("工作档位已设为：%s" % _u)
+            return 0
+        _d = _wt.resolve_tier(getattr(args, "query", "") or "")
+        if getattr(args, "json", False):
+            print(json.dumps(_d, ensure_ascii=False, indent=2))
+        else:
+            print("当前工作档位：%s %s（来源 %s）" % (_d["tier"], _d["name"], _d["source"]))
+            print("  最低要求：%s" % _d["require"])
+            if _d.get("ask_user"):
+                print("  ⚠ 深度档：按规范应先询问用户是否按此档执行")
+            if _d.get("reasons"):
+                print("  判定依据：%s" % "；".join(_d["reasons"][:3]))
+            print("  切换：python scripts/brain.py tier auto | T1..T6")
+        return 0
 
     if args.cmd == "skill-tip":
         import growth_skills as _gs_tip

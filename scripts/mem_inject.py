@@ -120,7 +120,7 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
             for _i, _it in enumerate(items):
                 self.append(_it, secs[_i] if secs is not None else None)
     # budget 0/负数按 1 兜底：`budget_tokens or ...` 会把 0 静默吞掉，负数则算出负 char_budget
-    budget = budget_tokens if isinstance(budget_tokens, int) and budget_tokens > 0 else _cfg_num(cfg, "budget_tokens", 2400, int)
+    budget = budget_tokens if isinstance(budget_tokens, int) and budget_tokens > 0 else _cfg_num(cfg, "budget_tokens", 4000, int)
     # v3.57 上下文压力：插件把真实水位写进 HOME/_pressure.json，这里据此**往下**降档。
     # 只降不升——压力只会让注入更省，不会让它变大；拿不到信号 = 完全保持旧行为。
     #
@@ -376,6 +376,18 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         out.append("- 情绪状态与拟人语气**不注入本会话**，别看/别背情绪；先给可执行方案，重视正确性与工程契约。")
         out.append("- 旧情绪的余波（不管刚才多上头）与当前任务无关，当作没有，理性为主。")
         out.append("- 若已手工打开过情绪闸需要先冷却，用 `emotion cool`。")
+        # v6.41.61（借鉴 SUPER AI OS 六挡规范）：工作档位 T1–T6。
+        # config work_tier = auto（按任务复杂度+风险自动判）或固定 T1..T6。
+        # T4+ 会提示「先问用户是否按此档执行」，不改原 mode 的语义（两者正交）。
+        # v6.41.61：档位是**执行约束**，不能被预算裁掉——归到 pinned（不可丢段）。
+        # 原来挂在 dynamic 段里，budget 紧时整段被丢，档位提示就没了（实测 2400 预算下丢失）。
+        try:
+            import work_tier as _wt
+            _bill["sec"] = "pinned"
+            out.append(_wt.tier_brief(query))
+            _bill["sec"] = "dynamic"
+        except Exception:
+            _bill["sec"] = "dynamic"
     else:
         # 拟人模式：内部状态 → 可执行的行为指引（而不是甩裸数值给模型）。
         # 情绪每次都在变，属于实时状态，落到注入包末尾。
@@ -947,8 +959,25 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
     _bill["sec"] = "rules"
     user_lines = read_user_rules()
     if user_lines:
-        out.append("\n## 用户附加规则（来自 ~/.brain-memory/lingshu.user.md，更新技能永不覆盖）")
-        out.extend(user_lines)
+        # v6.41.62：**给用户规则设预算上限**。实测 17 条 = 1159 字符，
+        # 加上教训后 rules 段 1494 字符，把 dynamic/recent/skills 全挤掉
+        # （用户看到的"本次预算紧张已省略"就是这么来的）。
+        # 规则是清单不是全文：超限时保留前 N 条（写的顺序≈优先级），
+        # 其余折成一行指针，让 AI 知道"还有规则没注入"。
+        _rules_cap = int(char_budget * 0.22)   # 占预算 22%（实测 3024×0.22≈665）
+        _head = "\n## 用户附加规则（来自 ~/.brain-memory/lingshu.user.md，更新技能永不覆盖）"
+        _kept, _used = [], len(_head)
+        for _ln in user_lines:
+            _len = len(str(_ln)) + 1
+            if _used + _len > _rules_cap and _kept:
+                break
+            _kept.append(_ln)
+            _used += _len
+        _rest = len(user_lines) - len(_kept)
+        out.append(_head)
+        out.extend(_kept)
+        if _rest > 0:
+            out.append("- （另有 %d 条附加规则因预算未注入：`brain.py rules` 可查看全文）" % _rest)
     # 扩展模块：AI 自己写的可执行钩子，inject(ctx) 返回的文本并入注入包（数据目录，更新永不覆盖）
     try:
         import growth
@@ -1140,7 +1169,13 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
                           "relationships": "人际关系", "related": "相关记忆",
                           "recent": "最近的记忆", "mistakes": "我犯过的错", "rules": "规则"}
                 _txt = "、".join(_names.get(_s, _s) for _s in sorted(_drop))
-                out.append(f"※ 本次预算紧张，已省略以下段落（需要时用 recall/deref 现取）：{_txt}")
+                # v6.41.62：把"省了多少"也说出来——原提示只说省略了什么，
+                # 用户/AI 无法判断是"略紧"还是"砍掉一半"。
+                # v6.41.62：提示要短——测过 test_p0_8_budget 会卡「含提示的总长 ≤ cap」，
+                # 上一版加了「省约 N 字符」把总长顶到 1272 > cap 1260 → 测试失败。
+                # 改成极简写法，只补一个"省了多少"的括号数字。
+                _saved_now = _before - _size()
+                out.append(f"※ 预算紧张，已省略（省 {_saved_now} 字符，需时用 recall/deref 现取）：{_txt}")
             except Exception as _e:
                 log_event("memory", f"静默异常: {_e}", level="warn")  # LS3-OBS
                 pass
