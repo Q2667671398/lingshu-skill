@@ -151,6 +151,18 @@ def main(argv=None) -> int:
     else:
         print("[跳过] 记忆质量回归：缺 测试/bench/qa.jsonl 或 baseline.json（先建基线再纳入门禁）")
 
+    # BUG-03 修复（v6.41.63）：单测套件是**本机发布硬门禁**。测试/ 不入库
+    # （.gitignore），CI 只能 SKIP；发布机必须真跑 测试/run_tests.py --jobs 4，
+    # 缺失或失败立即中止——别把"没跑测试"留到发布之后才发现。
+    _run_tests = ROOT / "测试" / "run_tests.py"
+    if not _run_tests.exists():
+        print("[失败] 缺 测试/run_tests.py：单测是本机发布硬门禁，中止发布。"
+              "（测试不入库属正常，但发布机工作区必须有它）", file=sys.stderr)
+        return 1
+    steps.insert(0, ("单测套件（本机门禁）", [
+        sys.executable, "测试/run_tests.py", "--jobs", "4",
+    ]))
+
     if a.dry_run:
         print("\n[dry-run] 将依次执行：")
         for name, _ in steps:

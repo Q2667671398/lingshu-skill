@@ -62,6 +62,8 @@ _WRITE_ENDPOINTS = {
     "/api/extensions",
     # 设置页：改 config.json（只允许 panel_settings 白名单里的键）
     "/api/config",
+    # Owner 白名单管理：add/remove 写 config.json 顶层 owners（guard 鉴权名单）
+    "/api/owners",
     # 数据页：备份 / 恢复（都写盘；恢复前 cmd_restore 会先自动备份现状）
     "/api/data/backup", "/api/data/restore",
     # 云端面板市场：发布/下载/配置（token 写 config.json）
@@ -784,6 +786,9 @@ def _bad_list(data: dict, *keys) -> str | None:
 _READONLY_ACTIONS = {
     "/api/skill": {"", "list", "check", "show", "roots", "scan", "use"},
     "/api/emotion": {"", "now", "check"},
+    # BUG-05 修复（v6.41.63）：设置页打开时先 POST {action:"list"} 拉 owners
+    # 展示白名单——纯读，不该被只读门控 403（handler 里 list 分支已不拿写锁）。
+    "/api/owners": {"", "list"},
 }
 
 
@@ -2711,6 +2716,60 @@ def _api_config(self, path, data):
     self._json({"ok": True, "key": key, "value": val})
 
 
+def _api_owners(self, path, data):
+    """Owner 白名单管理：{action: list|add|remove, user: 身份}。
+
+    管理的是 config.json 顶层 owners——与 CLI `channel owner add/remove/list`
+    同一份名单；DSH 侧 lingshu-guard 插件在 guard 段未配置时也回退读它，
+    决定 IM 发言人能否调用带副作用的工具。改完即生效（guard 按 mtime
+    缓存配置，下一次工具调用就读到新值），不需要重启宿主。
+    """
+    action = str(data.get("action") or "list").strip().lower()
+    user = str(data.get("user") or "").strip()
+    if action not in ("list", "add", "remove"):
+        self._json({"error": "action 只能是 list / add / remove"}, 400)
+        return
+    if action == "list":
+        # BUG-05 修复（v6.41.63）：纯读分支不拿写锁——_locked 会 O_CREAT 建
+        # 锁文件，只读模式下直接 PermissionError，list 也跟着 500/403。
+        # 读 config 本身无副作用，load_config 只读即可。
+        cfg = brain.load_config() or {}
+        self._json({
+            "ok": True, "action": action, "changed": False,
+            "owners": [str(x) for x in (cfg.get("owners") or [])],
+            "admins": [str(x) for x in (cfg.get("admins") or [])],
+        })
+        return
+    if action in ("add", "remove") and not user:
+        self._json({"error": "需要提供身份（user），完整形态为 channel@botId:senderId"}, 400)
+        return
+    try:
+        with brain._locked(brain.HOME / "config.json"):
+            cfg = brain.load_config() or {}
+            lst = [str(x) for x in (cfg.get("owners") or [])]
+            changed = False
+            if action == "add":
+                if user not in lst:
+                    lst.append(user)
+                    cfg["owners"] = lst
+                    brain.atomic_json(brain.HOME / "config.json", cfg)
+                    changed = True
+            elif action == "remove":
+                if user in lst:
+                    lst.remove(user)
+                    cfg["owners"] = lst
+                    brain.atomic_json(brain.HOME / "config.json", cfg)
+                    changed = True
+            cfg2 = brain.load_config() or {}
+            self._json({
+                "ok": True, "action": action, "changed": changed,
+                "owners": [str(x) for x in (cfg2.get("owners") or [])],
+                "admins": [str(x) for x in (cfg2.get("admins") or [])],
+            })
+    except Exception as exc:
+        self._json({"error": f"白名单写入失败：{exc}"}, 500)
+
+
 def _api_persona_changes_viewed(self, path, data):
     # 用户点了「AI 近期改过人格」通知去查看：标记已读，通知消失
     self._json(brain.mark_persona_changes_viewed())
@@ -4471,6 +4530,8 @@ _POST_ROUTES = {
         "/api/shutdown": _api_shutdown,
         # 设置页
         "/api/config": _api_config,
+        # Owner 白名单管理（设置页「主人白名单」卡片）
+        "/api/owners": _api_owners,
         # 人格 / 心智 / 情绪
         "/api/persona": _api_persona_update,
         "/api/persona/changes-viewed": _api_persona_changes_viewed,

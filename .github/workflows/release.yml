@@ -55,6 +55,7 @@ jobs:
           # v6.32.4（LS3-224）：门禁脚本随测试一起迁到 测试/tests/ 且不入库。
           # 仓库内发布时不存在属于正常——显式跳过并打 notice，不让 Release job 失败
           # （否则 tag 后永远建不出 GitHub Release）。
+          SKIPN=0
           gate() {
             local name="$1" file="$2"
             local path=""
@@ -63,6 +64,7 @@ jobs:
             done
             if [ -z "$path" ]; then
               echo "::notice::门禁 $name 跳过（$file 不在仓库；测试目录不入库属正常）"
+              SKIPN=$((SKIPN + 1))
               return 0
             fi
             echo "=== 门禁 $name：$file ==="
@@ -71,7 +73,12 @@ jobs:
           }
           gate "1/2 LS033 manifest failclosed" "test_ls033_manifest_failclosed.py"
           gate "2/2 LS130/132 update gate" "test_ls130_132_update_gate.py"
-          echo "发布门禁全部通过（缺失项按 notice 跳过）"
+          # BUG-03（v6.41.63）：SKIP≠PASS——有跳过就如实说，别拿"全部通过"冒充
+          if [ "$SKIPN" -gt 0 ]; then
+            echo "- **发布门禁：$SKIPN 项 SKIP**（测试不入库属正常；单测由发布机 release.py 强制跑）" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **发布门禁：PASS**" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: 从 CHANGELOG 抽取本版本小节
         run: |

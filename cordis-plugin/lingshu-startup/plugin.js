@@ -356,6 +356,58 @@ function maybeAutoCompact(hostCtx, agent, cfg) {
   } catch { /* 绝不冒泡 */ }
 }
 
+/**
+ * 本轮模式+档位判定：brain.py turn-plan --query-file <tmp> --json
+ *
+ * 为什么走文件传文本：用户消息里常有中文引号、& | > 等，拼进命令行在
+ * cmd 兜底分支就是命令注入（prior 早就踩过同款坑）。
+ * 为什么每轮跑：startup 发生在用户说话之前，拿不到任务文本 →
+ * auto 模式永远判 human、档位永远 T1（用户实测「你怎么没用档位」的根因）。
+ */
+function runTurnPlan(pythonExe, pythonCmdFallback, brainPy, text, timeoutMs, sessionId) {
+  let qf = ''
+  try {
+    const dir = join(tmpdir(), 'lingshu-turnplan')
+    mkdirSync(dir, { recursive: true })
+    qf = join(dir, `q-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`)
+    writeFileSync(qf, String(text || '').slice(0, 4000), 'utf8')
+  } catch {
+    return Promise.resolve(null)
+  }
+  return runBrainText(pythonExe, pythonCmdFallback, brainPy,
+    ['turn-plan', '--query-file', qf, '--json'],
+    timeoutMs, sessionId).then((out) => {
+    try { rmSync(qf, { force: true }) } catch {}
+    if (!out) return null
+    const line = String(out).trim().split('\n').pop()
+    try {
+      const d = JSON.parse(line)
+      return d && d.notice ? d.notice : null
+    } catch {
+      return null
+    }
+  }, (e) => {
+    try { rmSync(qf, { force: true }) } catch {}
+    throw e
+  })
+}
+
+/**
+ * v6.41.63 turn-plan 回归测试纯函数（BUG-01/02 修复的内联逻辑原样抽出，行为不变）。
+ * 导出只为可测：测试\tests\test_turn_plan_branch.mjs 直接 import 这三个。
+ */
+export function tpDedupeKey(agent) {
+  return String(agent?.session?.id ?? agent?.session ?? '__noagent__')
+}
+
+export function tpDigestOf(text) {
+  return createHash('sha256').update(String(text ?? '')).digest('hex').slice(0, 16)
+}
+
+export function tpTrimSeen(list) {
+  return list.slice(-100)
+}
+
 /** 启动注入：brain.py startup --budget N */
 function runStartup(pythonExe, pythonCmdFallback, brainPy, budget, timeoutMs, sessionId) {
   return runBrainText(pythonExe, pythonCmdFallback, brainPy,
@@ -396,7 +448,7 @@ export function lastUserText(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (!m || m.role !== 'user') continue
-    // 插件注入的 user 消息（source.name 或 source.kind 标明来源��跳过
+    // 插件注入的 user 消息（source.name 或 source.kind 标明来源）跳过
     const srcName = m?.source?.name || ''
     const srcKind = m?.source?.kind || ''
     if (srcName && srcName !== 'user') continue
@@ -440,6 +492,10 @@ export function apply(ctx, config) {
   // P9 #61：每个 agent 已查过「开工前」的用户消息指纹（sha256 前 16 位）。
   // 同一条消息只查一次，避免模型多步工具调用时反复触发 python 子进程。
   const priorDigests = new Map()
+  // v6.41.63（BUG-02 修复）：每轮模式/档位判定的**独立**去重表（agent -> Set）。
+  // 不再借用 prior 的 seen 集合：priorAuto 的开关、退避、冷却只影响 prior 自己，
+  // 判档是独立每轮功能，不能被它们的失败状态绑住。
+  const tpDigests = new Map()
   // #45：digest -> 上次查询时间（毫秒）
   let priorCooldown = new Map()
   // RESILIENCE（v5.48）：prior 连续失败退避 + 压力采样节流器
@@ -578,58 +634,102 @@ export function apply(ctx, config) {
         pending.delete(agent) // 只注入一次：不删的话每条 pre-step 都会重复塞
         extra.push(text)
       }
+      // ②③ 共用：一次性定位 brain.py / python.exe。
+      // BUG-01 修复：原来 brainPy/pythonExe 用 const 声明在 `if (!seen.has(dig))`
+      // 块内，turn-plan 的调用却在块外 → 必现 ReferenceError，又被空 catch 静默
+      // 吞掉 → 每轮模式/档位判定从未真正执行过。声明提升到同一作用域共用。
+      let brainPy = null
+      let pythonExe = null
+      try {
+        brainPy = await findBrainPy(cfg.brainPy, ctx)
+        pythonExe = findPythonExe(cfg.python)
+      } catch { /* 留空，②③各自兜底 */ }
+      const userText = lastUserText(decision.messages)
       // ② 开工前查（P9 #61）：每轮首个 pre-step 抽用户消息 → prior → 命中才注入。
       // 同一条消息只查一次（digest 去重）；查不到就不注入，避免白占上下文。
       // RESILIENCE（v5.48）：prior 连续失败退避——宿主高负载/Python 异常时子进程
       // 连续超时，每次白付 6s 还拖慢请求；连续 3 次失败退避 10 分钟静默跳过。
+      // BUG-02 修复：priorAuto/退避/冷却只影响 prior 自己，不再绑住 ③ 的判档。
       if (cfg.priorAuto && agent) {
         try {
           if (priorBackoff.blocked()) {
             try { ctx.logger?.debug?.('[lingshu-startup] prior 退避窗口内，跳过') } catch {}
-          } else {
-          const userText = lastUserText(decision.messages)
-          if (looksLikeTask(userText, cfg.priorMinChars)) {
-            const dig = createHash('sha256').update(userText).digest('hex').slice(0, 16)
-            let seen = priorDigests.get(agent)
-            if (seen === undefined) {
-              seen = new Set()
-              priorDigests.set(agent, seen)
-            }
-            // LS2-141（v5.92）：单回合多轮次进程内短效缓存——同一 digest 在
-            // 60 秒内的重复查询直接复用上次结果（命中时），不再起子进程。
-            if (!seen.has(dig)) {
-              // #45：同一 digest 的 prior 查询冷却（缓存守卫代理）。
-              // 为什么：每轮都查 prior 会让'稳定前缀'反复变化，宿主缓存命中率下降；
-              // 而我们拿不到命中率信号，只能用'刚查过就别再查'来降频。
-              const _cd = Number(cfg.priorCooldownSec || 0) * 1000
-              if (_cd > 0) {
-                const _last = priorCooldown.get(dig) || 0
-                if (Date.now() - _last < _cd) return decision
-                priorCooldown.set(dig, Date.now())
-                if (priorCooldown.size > 200) {
-                  const _keep = [...priorCooldown.entries()].slice(-100)
-                  priorCooldown = new Map(_keep)
+          } else if (looksLikeTask(userText, cfg.priorMinChars)) {
+              const dig = createHash('sha256').update(userText).digest('hex').slice(0, 16)
+              let seen = priorDigests.get(agent)
+              if (seen === undefined) {
+                seen = new Set()
+                priorDigests.set(agent, seen)
+              }
+              // LS2-141（v5.92）：单回合多轮次进程内短效缓存——同一 digest 在
+              // 60 秒内的重复查询直接复用上次结果（命中时），不再起子进程。
+              if (!seen.has(dig)) {
+                // #45：同一 digest 的 prior 查询冷却（缓存守卫代理）。
+                // 为什么：每轮都查 prior 会让'稳定前缀'反复变化，宿主缓存命中率下降；
+                // 而我们拿不到命中率信号，只能用'刚查过就别再查'来降频。
+                // BUG-06 修复：冷却只跳过这一次 prior 查询（cdHit 标志），
+                // 不再提前 return——原提前返回会把 ① 已取出的 startup 注入文本丢掉。
+                const _cd = Number(cfg.priorCooldownSec || 0) * 1000
+                let cdHit = false
+                if (_cd > 0) {
+                  const _last = priorCooldown.get(dig) || 0
+                  if (Date.now() - _last < _cd) cdHit = true
+                  else {
+                    priorCooldown.set(dig, Date.now())
+                    if (priorCooldown.size > 200) {
+                      const _keep = [...priorCooldown.entries()].slice(-100)
+                      priorCooldown = new Map(_keep)
+                    }
+                  }
+                }
+                if (!cdHit) {
+                  seen.add(dig)
+                  if (seen.size > 200) {   // 防长会话无限增长
+                    const keep = [...seen].slice(-100)
+                    priorDigests.set(agent, new Set(keep))
+                  }
+                  const block = brainPy
+                    ? await runPrior(pythonExe, cfg.python, brainPy, userText,
+                      cfg.priorBudget, cfg.priorTimeoutMs)
+                    : null
+                  if (block) { extra.push(block); priorBackoff.success() }
+                  else if (brainPy) priorBackoff.fail()   // 跑了但没产出 = 视为一次失败信号
                 }
               }
-              seen.add(dig)
-              if (seen.size > 200) {   // 防长会话无限增长
-                const keep = [...seen].slice(-100)
-                priorDigests.set(agent, new Set(keep))
-              }
-              const brainPy = await findBrainPy(cfg.brainPy, ctx)
-              const pythonExe = findPythonExe(cfg.python)
-              const block = brainPy
-                ? await runPrior(pythonExe, cfg.python, brainPy, userText,
-                  cfg.priorBudget, cfg.priorTimeoutMs)
-                : null
-              if (block) { extra.push(block); priorBackoff.success() }
-              else if (brainPy) priorBackoff.fail()   // 跑了但没产出 = 视为一次失败信号
             }
-          }
-          }   // end else (prior backoff 未阻塞)
         } catch (e) {
           priorBackoff.fail()   // 异常也算失败信号（含子进程超时）
           try { ctx.logger?.debug?.('[lingshu-startup] prior 失败计入退避', e) } catch {}
+        }
+      }
+      // ③ v6.41.63（用户要求）：**本轮模式+档位判定**。
+      // 不管 prior 是否命中都要做：模式/档位是每轮都要对的（auto 模式下
+      // startup 拿不到任务文本，只能在这里判）。每条消息只判一次。
+      // BUG-01/02 修复：独立分支 + 独立去重表（tpDigests），不绑 priorAuto/
+      // 退避/冷却；判定失败留 debug 日志，不再空 catch 静默吞掉。
+      if (userText && brainPy) {
+        try {
+          const tpKey = tpDedupeKey(agent)
+          let tseen = tpDigests.get(tpKey)
+          if (tseen === undefined) {
+            tseen = new Set()
+            tpDigests.set(tpKey, tseen)
+          }
+          const tpDig = tpDigestOf(userText)
+          if (!tseen.has(tpDig)) {
+            tseen.add(tpDig)
+            if (tseen.size > 200) {   // 防长会话无限增长
+              const keep = tpTrimSeen([...tseen])
+              tpDigests.set(tpKey, new Set(keep))
+            }
+            const tp = await runTurnPlan(
+              pythonExe, cfg.python, brainPy, userText,
+              Math.max(4000, Number(cfg.timeoutMs) || 3000), tpKey)
+            if (tp) extra.push(tp)
+          }
+        } catch (e) {
+          // BUG-01 修复：判定失败必须留痕（debug），不能继续静默吞掉
+          try { ctx.logger?.debug?.('[lingshu-startup] turn-plan 判定失败（本轮照常）', e) } catch {}
         }
       }
       if (!extra.length) return decision

@@ -1628,10 +1628,72 @@ function _settingRow(it){
       <label class="set-ctl">${ctl}</label>
     </div>`;
 }
+// Owner 白名单管理卡片（设置页）：与 CLI `channel owner` 同一份名单（config.json
+// 顶层 owners）。DSH 侧 lingshu-guard 插件据此决定 IM 发言人能否调用带副作用的
+// 工具；改完即生效（guard 按 mtime 缓存），无需重启宿主。
+async function renderOwnersCard(){
+  const host = $("owners-card");
+  if (!host) return;
+  let data;
+  try {
+    data = await api("/api/owners", {method: "POST", body: JSON.stringify({action: "list"})});
+  } catch (e) {
+    host.innerHTML = `<div class="empty">读取 owner 白名单失败：${esc((e && e.message) || String(e))}</div>`;
+    return;
+  }
+  const owners = (data && data.owners) || [];
+  host.innerHTML = `<div class="card set-group">
+      <h2 style="margin-bottom:2px">主人白名单（owners）</h2>
+      <div class="set-hint" style="margin-bottom:8px">身份完整形态为 <code>channel@botId:senderId</code>（如 <code>qq@qq_xxx:C858…</code>）。
+        owner 可在群聊/私聊调用一切带副作用的工具，其他人只放行只读工具。与 <code>brain.py channel owner</code> 同一份名单，改完即生效。</div>
+      ${owners.length ? owners.map(o => `<div class="set-row">
+          <div class="set-main"><div class="set-name" style="overflow-wrap:anywhere">${esc(o)}</div></div>
+          <label class="set-ctl"><button class="btn mini owners-del" data-owner="${esc(o)}">移除</button></label>
+        </div>`).join("") : '<div class="empty">（空——当前没有身份能在群聊里执行带副作用的命令）</div>'}
+      <div class="set-row">
+        <div class="set-main">
+          <div class="set-name">添加身份</div>
+          <div class="set-hint">输入完整身份后回车或点「添加」；重复添加自动忽略。</div>
+        </div>
+        <label class="set-ctl" style="display:flex;gap:8px;flex:1;min-width:260px">
+          <input id="owners-new" type="text" placeholder="qq@qq_xxx:C858…" style="flex:1;min-width:200px">
+          <button class="btn owners-add">添加</button>
+        </label>
+      </div>
+    </div>`;
+  const doAdd = async () => {
+    const inp = $("owners-new");
+    const v = inp ? inp.value.trim() : "";
+    if (!v) { toast("请输入要添加的身份"); return; }
+    try {
+      const r = await api("/api/owners", {method: "POST", body: JSON.stringify({action: "add", user: v})});
+      if (r && r.ok) { toast(r.changed ? "已加入 owner 白名单" : "本来就在白名单里"); renderOwnersCard(); }
+      else toast((r && r.error) || "添加失败", true);
+    } catch (e) { toast("添加失败：" + ((e && e.message) || e), true); }
+  };
+  const addBtn = host.querySelector(".owners-add");
+  const inp0 = $("owners-new");
+  if (addBtn) addBtn.addEventListener("click", doAdd);
+  if (inp0) inp0.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); doAdd(); } });
+  host.querySelectorAll(".owners-del").forEach(b => b.addEventListener("click", async () => {
+    const o = b.getAttribute("data-owner") || "";
+    let ok = true;
+    try {
+      if (typeof confirmDialog === "function") ok = await confirmDialog("移除白名单身份", `确定把 ${o} 从 owner 白名单移除？\n移除后该身份在群聊里将无法执行带副作用的工具。`, "移除");
+    } catch (_) { ok = false; }
+    if (!ok) return;
+    try {
+      const r = await api("/api/owners", {method: "POST", body: JSON.stringify({action: "remove", user: o})});
+      if (r && r.ok) { toast(r.changed ? "已移除" : "本来就不在白名单里"); renderOwnersCard(); }
+      else toast((r && r.error) || "移除失败", true);
+    } catch (e) { toast("移除失败：" + ((e && e.message) || e), true); }
+  }));
+}
+
 async function renderSettings(force){
   const box = $("settings-body");
   if (!box) return;
-  if (_settingsLoaded && !force) return;
+  if (_settingsLoaded && !force) { renderOwnersCard(); return; }
   box.innerHTML = '<div class="empty">加载中…</div>';
   let data;
   try {
@@ -1663,7 +1725,9 @@ async function renderSettings(force){
       ${byGroup.get(g).map(_settingRow).join("")}
     </div>`).join("") + '<div class="sub" style="margin-top:6px">改完即生效；标「需重启」的要重启面板。'
     + '更细的配置项用 <code>brain.py config show</code> 查看。</div>'
-    + '<div class="empty" id="settings-q-empty" style="display:none">没有匹配的设置项。</div>';
+    + '<div class="empty" id="settings-q-empty" style="display:none">没有匹配的设置项。</div>'
+    + '<div id="owners-card" style="margin-top:14px"></div>';
+  renderOwnersCard();
 
   // 过滤逻辑：按 data-key 找到行，按组名/label/hint/key 文本匹配
   const q = $("settings-q");

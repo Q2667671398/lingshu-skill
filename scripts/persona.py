@@ -2193,7 +2193,7 @@ def persona_drift(days: int = 7) -> dict:
                  if d.get("magnitude")],
                 key=lambda x: -(x.get("magnitude") or 0))[:3],
         },
-        # 告警只盯稳定���征（traits/identity 的变动）+ AI 主动改动；
+        # 告警只盯稳定特征（traits/identity 的变动）+ AI 主动改动；
         # drives 的自然波动不算（否则两次对话就误报"漂移偏大"）
         "alert": (len([d for d in diff if d.get("section") != "drives"]) >= 3
                   or len(ai) >= 3),
@@ -2466,7 +2466,7 @@ def daily_drift(days: int = 1) -> dict:
                           f"{int(cur)}→{new}（近{days}天 net={net}）")
         # —— 心情快照（MOOD-SNAPSHOT v5.53）——
         # 历史问题：emotion_timeline 只有 1 条——因为 auto_appraise 只在 extract（封存对话）
-        # 时调用，日常 remember/capture 不经过它。补一条**每��实测**的 EMA 快照进
+        # 时调用，日常 remember/capture 不经过它。补一条**每轮实测**的 EMA 快照进
         # emotions.jsonl（genesis=False，标 source=daily-snapshot）：
         # 不是编造情绪，是把当天真实测得的心情记进流水，让时间线有连续曲线。
         try:

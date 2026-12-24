@@ -92,6 +92,8 @@ jobs:
               TESTS_DIR="测试/tests"
             else
               echo "::notice::未找到测试目录（测试不入库属正常），跳过单测"
+              # BUG-03（v6.41.63）：SKIP≠PASS——步骤总结里写明本步没跑，别拿绿勾冒充通过
+              echo "- **单测：SKIP**（测试不入库 .gitignore，本步未执行；发布机由 release.py 强制跑）" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           else
@@ -120,6 +122,12 @@ jobs:
             rm -f "$out"
             echo "::endgroup::"
           done
+          # BUG-03（v6.41.63）：跑完了才叫 PASS，总结里和 SKIP 区分开
+          if [ "$fail" -eq 0 ]; then
+            echo "- **单测：PASS**（$i 个测试文件）" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **单测：FAIL**（见上方 ::error）" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit $fail
 
       # 健康自检：隔离 HOME 全新初始化，doctor 应零 fail（warn 允许）

@@ -72,7 +72,7 @@ class Finding:
     line: int            # 行号（1-based）
     col: int             # 列号（0-based）
     name: str            # 未定义名
-    context: str         # 所在源码行���strip 后截断 160 字符）
+    context: str         # 所在源码行（strip 后截断 160 字符）
     func: str            # 所属函数/类路径，如 "Foo.bar" 或 "<module>"
     in_except: bool      # 是否位于 except 处理器体内
     except_type: str     # except 类型文本，如 "Exception" / "裸 except" / ""

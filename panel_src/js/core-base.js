@@ -1168,7 +1168,7 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-goto]");
   if (!a) return;
   e.preventDefault();
-  // 人格变动通知：点进去查看���标记已读，通知从此消失
+  // 人格变动通知：点进去查看或标记已读，通知从此消失
   if (a.dataset.markPersonaViewed === "1") {
     post("/api/persona/changes-viewed", {}).catch(err => console.error("标记人格通知已读:", err));
   }
@@ -3441,7 +3441,7 @@ _sseProbeAndStart();
     if (!S.ov || document.hidden || _sseActive) return;
     try {
       const seq = ++_ovSeq;
-      // ARCH-02: 周期轮��走 light=1（2.7 KB），相比全量 140 KB 降低 98% 带宽与耗时，不重读全库
+      // ARCH-02: 周期轮询走 light=1（2.7 KB），相比全量 140 KB 降低 98% 带宽与耗时，不重读全库
       const lightData = await api("/api/overview?light=1");
       if (seq !== _ovSeq) return;
       _applyLightUpdate(lightData);

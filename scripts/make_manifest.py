@@ -189,8 +189,19 @@ def check(root: Path = ROOT) -> int:
               file=sys.stderr)
         return 1
     if old.get("files") != cur["files"]:
-        drift = sorted(set(old.get("files") or {}) ^ set(cur["files"]))[:5]
-        print(f"[manifest] manifest.json 与工作区不一致（如 {drift}）。"
+        # BUG-07 修复（v6.41.63）：旧代码只算键集合对称差——纯哈希漂移时
+        # drift=[]，消息里「如 []」毫无信息量。键差异与哈希漂移分开报。
+        old_files = old.get("files") or {}
+        new_files = cur["files"]
+        key_drift = sorted(set(old_files) ^ set(new_files))
+        hash_drift = sorted(k for k in (set(old_files) & set(new_files))
+                            if old_files[k] != new_files[k])
+        parts = []
+        if key_drift:
+            parts.append(f"键集合差异（如 {key_drift[:5]}）")
+        if hash_drift:
+            parts.append(f"哈希漂移（如 {hash_drift[:5]}）")
+        print(f"[manifest] manifest.json 与工作区不一致：{'；'.join(parts)}。"
               "重新运行 python scripts/make_manifest.py。", file=sys.stderr)
         return 1
     # 新建文件忘了 git add：清单会静默少收（本地绿、CI 红）。这里直接判红，别等 CI。

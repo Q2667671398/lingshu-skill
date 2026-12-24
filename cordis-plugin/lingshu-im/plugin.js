@@ -400,7 +400,7 @@ export function apply(ctx, config) {
     try {
       const ptr = readFileSync(join(base, '.home'), 'utf8').trim()
       if (ptr) return ptr
-    } catch { /* 没有指针文件就用默认���录 */ }
+    } catch { /* 没有指针文件就用默认目录 */ }
     return base
   }
 

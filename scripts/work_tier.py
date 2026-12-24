@@ -40,6 +40,26 @@ TIER_INFO = {
 }
 
 
+def tier_enabled(cfg: dict | None = None) -> bool:
+    """档位功能总开关（config `tier_enabled`，默认开）。
+
+    用户 2026-12-23 要求：面板设置里能整体关掉档位；关了就完全不介入
+    （不注入档位说明、不询问、不影响执行）。
+    """
+    try:
+        if cfg is None:
+            import core
+            cfg = core.load_config() or {}
+        v = (cfg or {}).get("tier_enabled")
+        if v is None:
+            return True          # 未配置 = 开
+        if isinstance(v, bool):
+            return v
+        return str(v).strip().lower() not in ("0", "false", "no", "off", "")
+    except Exception:
+        return True
+
+
 def _idx(t: str) -> int:
     return TIERS.index(t) if t in TIERS else 0
 
@@ -131,7 +151,10 @@ _SIGNALS = [
     (r"(快点|大概|先给草稿|简洁点|粗略|先别废话)", "lower"),
     (r"(回滚|不可逆|删库|迁移|强推|覆盖写|rm -rf|reset --hard)", "irreversible"),
     (r"(跨仓|跨系统|多模块|多文件|重构|架构|批量改)", "multi"),
-    (r"(失败|报错|又挂了|还是不行|反复|修不好|试了.{0,4}次)", "failed"),
+    # BUG-04 修复（v6.41.63）：裸词「失败/报错」不再触发——正常叙述里也常带
+    # 这两个词（"上次失败了这次重试"≠反复失败）。只有**反复语义**才触发：
+    # 反复词（又/还是/连续/多次/一直/试了N次）+ 同小句内失败词，或反复词独立出现。
+    (r"((又|还是|连续|多次|一直|试了.{0,4}次)[^，。；！？\n]{0,12}?(失败|报错|挂了?|不行|修不好))|反复|修不好|试了.{0,4}次", "failed"),
     (r"(选型|权衡|取舍|方案|为什么|调研|对比)", "judge"),
 ]
 
@@ -199,6 +222,11 @@ def resolve_tier(query: str = "",
         cfg = core.load_config() or {}
     except Exception:
         cfg = {}
+    # v6.41.63：总开关。关掉就完全不介入（返回空 tier，调用方据此不注入）
+    if not tier_enabled(cfg):
+        return {"tier": "", "source": "disabled", "name": "已关闭",
+                "require": "", "ask_user": False, "reasons": ["档位功能已关闭"],
+                "floor": "", "scale": "", "score": 0, "enabled": False}
     want = str(cfg.get("work_tier") or "auto").strip()
     if want.upper() in TIERS:
         t = want.upper()
@@ -209,10 +237,12 @@ def resolve_tier(query: str = "",
     d = calc_tier(features, extra) if features else auto_tier_from_query(query)
     # 语气调整后的实际档位优先（ADJUSTED_TIER 只在语气信号命中时才有）
     t = d.get("ADJUSTED_TIER") or d.get("RECOMMENDED_TIER") or "T1"
+    _enabled = True
     return {"tier": t, "source": "auto", "name": TIER_INFO[t]["name"],
             "require": TIER_INFO[t]["require"], "ask_user": TIER_INFO[t]["ask"],
             "reasons": d.get("reasons") or [], "floor": d.get("FLOOR_TIER"),
-            "scale": d.get("SCALE_TIER"), "score": d.get("SCALE_SCORE")}
+            "scale": d.get("SCALE_TIER"), "score": d.get("SCALE_SCORE"),
+            "enabled": True}
 
 
 def tier_brief(query: str = "") -> str:

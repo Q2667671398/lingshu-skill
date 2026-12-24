@@ -1045,7 +1045,7 @@ def dream(trigger: str = "manual", dry_run: bool = False) -> dict:
                                         "_prompt": "人格要随相处慢慢长：likes/dislikes 填这批记忆里"
                                             "新出现的、稳定的用户偏好或反感（带证据 source_ids）；"
                                             "traits 填 -10~10 的倾向微调（如 {\"好奇\": 2}）；"
-                                            "insights 填对自己���新认识。只在确有多条一致证据时提，"
+                                            "insights 填对自己全新认识。只在确有多条一致证据时提，"
                                             "宁缺勿滥。"},
                     "forget": ["m_..."],
                     "narrative": "这次梦的叙述（可选）",
@@ -1434,7 +1434,7 @@ def apply_dream(result: dict) -> dict:
             # LS-032（v5.71）：禁止 aggregate 标志绕过审核！
             # AI 结果里 aggregate 可以被任意伪造（想跳审核就标 true）。
             # 现在必须验证正文确实是源原文的「；」机械拼接才放行——内容与
-            # source_ids 指向的原文完全一致才算机械视图��否则一律进待审。
+            # source_ids 指向的原文完全一致才算机械视图，否则一律进待审。
             _is_mechanical = False
             if item.get("aggregate"):
                 _src_ids = [x for x in (item.get("source_ids") or []) if isinstance(x, str)]

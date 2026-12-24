@@ -876,7 +876,7 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
         "task_id": report["task_id"],
         "persona_updates": {},
         "forget": [],
-        "narrative": "自动做梦（--auto）：按���题启发式合并碎片，未改动人格。",
+        "narrative": "自动做梦（--auto）：按主题启发式合并碎片，未改动人格。",
     }
     memories = []
     for c in report["clusters"]:
@@ -893,7 +893,7 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
             continue
         joined = "；".join(t["text"] for t in top)
         text_out = f"最近关于「{label}」的一组事情（{len(texts)} 条）：{joined}"[:400]
-        # IDEA-09：本���抽取增强——簇内高频实体共现对写进摘要尾部，零依赖零网络
+        # IDEA-09：本轮抽取增强——簇内高频实体共现对写进摘要尾部，零依赖零网络
         if local_extract and c.get("entities"):
             ents = [str(e) for e in c["entities"] if str(e).strip()]
             if len(ents) >= 2:
@@ -2134,6 +2134,14 @@ def _main(argv=None) -> int:
                         help="auto 或 T1..T6；不给则显示当前档位")
     p_tier.add_argument("--query", default="", help="auto 判档用的任务描述")
     p_tier.add_argument("--json", action="store_true")
+    # v6.41.63：每轮判模式+档位（插件 pre-step 调用；只出结论与提示语，不写盘）
+    p_tp = sub.add_parser(
+        "turn-plan",
+        help="每轮判定模式+档位：给插件 pre-step 用（输出本轮该切什么模式、建议档位与提示语）")
+    p_tp.add_argument("--query", default="", help="本轮用户消息")
+    p_tp.add_argument("--query-file", default="",
+                      help="本轮用户消息文件（UTF-8，避免命令行编码问题；优先于 --query）")
+    p_tp.add_argument("--json", action="store_true", help="机器可读输出")
     p_pr = sub.add_parser(
         "panel-restart",
         help="重启灵枢面板（改了 panel_server/前端后用它生效；自动停旧进程并等新端口就绪）")
@@ -4747,6 +4755,30 @@ def _main(argv=None) -> int:
                 print("失败（%s）：%s" % (_r.get("stage") or "", _r.get("reason")
                                         or _d.get("reason") or _r), file=sys.stderr)
         return 0 if _r.get("ok") or args.cmd == "panel-status" else 1
+
+    if args.cmd == "turn-plan":
+        import turn_plan as _tp
+        _q = getattr(args, "query", "") or ""
+        _qf = getattr(args, "query_file", "") or ""
+        if _qf:
+            try:
+                with open(_qf, "r", encoding="utf-8-sig", errors="replace") as _f:
+                    _q = _f.read()
+            except OSError as _e:
+                if getattr(args, "json", False):
+                    print(json.dumps({"ok": False, "reason": "无法读取 query-file：%s" % _e},
+                                     ensure_ascii=False))
+                else:
+                    print("无法读取 query-file：%s" % _e, file=sys.stderr)
+                return 2
+        _p = _tp.plan(_q)
+        if getattr(args, "json", False):
+            print(json.dumps(_p, ensure_ascii=False))
+        else:
+            print("本轮模式：%s；建议档位：%s" % (_p.get("mode"), _p.get("tier") or "（不启用）"))
+            if _p.get("notice"):
+                print(_p["notice"])
+        return 0
 
     if args.cmd == "tier":
         import work_tier as _wt
