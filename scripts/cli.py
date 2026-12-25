@@ -1315,6 +1315,23 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     st["mems_count"] = len(mems)
     st["note_id"] = note.get("id")
     _save_daily_state(st)
+    # v6.41.66：每日自动落一条复盘进 retro——「最近做完的事」注入块
+    # 原来只靠 AI 手动 retro record，12-08 后没人写就冻住了（用户反馈
+    # 「最近的记忆怎么没有写」）。daily 每天跑，这里按自然日去重补一条。
+    try:
+        import retro as _rt
+        import datetime as _dt
+        _today_iso = _dt.date.fromtimestamp(now_ts()).isoformat()
+        _already = any(_dt.date.fromtimestamp(int(r.get("ts") or 0)).isoformat() == _today_iso
+                       for r in _rt.load_all())
+        if not _already:
+            _rt.record("每日复盘 %s" % today,
+                       want="每日例行：记下今天干了什么、心情如何",
+                       did="daily 写日记、沉淀知识、过期梦自动做掉",
+                       result="今日记忆 %d 条" % len(mems),
+                       tags=["每日复盘"], project="lingshu")
+    except Exception as _e:
+        log_event("daily", f"自动复盘落盘失败（不影响例行）：{_e}", level="warn")
     # ---- v3.02 #5：每日追加 metrics.jsonl（趋势数据源，面板可画曲线）
     try:
         s = stats()

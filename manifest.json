@@ -1,24 +1,24 @@
 {
-  "version": "6.41.65",
+  "version": "6.41.66",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "e13d3c5c60a1c113ba4c7a21819bd72e41e52f7d4fe00d6164351c54e6abcfce",
-      "size": 852283
+      "sha256": "f0033208711c64bf73c492914aebbbb4c05a1a5f5968ea579bc482827264fec7",
+      "size": 852560
     },
     "README.md": {
-      "sha256": "b4d0d119f0a31399ac858620ed8fcb381eb45ec73d67f47902ee12db1e498bfd",
+      "sha256": "6609475ae9bc15ec7ed38760b68f61802a8faefb8f4fc06eba0b9ec4355ae190",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "61433c38921e84c66278ed0414d92e7f266b4436d6f6b75f0f911d9f217683db",
+      "sha256": "8e589247207b51e08468fe159a575236a7721a0c0f62b22848040b698fee14ff",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "c02a0107ad9ed13a3603904735cf9cc0201fa5a175d02e7019c553799f9f42af",
+      "sha256": "b2fb49e52ace63720b719a1d24ab28f0d9bd719a5cc229050a0b59825fc21ed7",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "ece0d935eb9bee742223a388a9448c2f94d62856ef43a78cf672a264e023d767",
+      "sha256": "ca38e9cec0d3173b2810afe3833ff4e302a81c03403500c7f35938de43d3d2c4",
       "size": 34623
     },
     "assets/lingshu-icon-192.png": {
@@ -145,12 +145,16 @@
       "sha256": "9b97f78bea362cc681be2120503bb69e199e40cf4fe2398518e1e393082dfc6c",
       "size": 7991
     },
+    "docs/工作档位T1-T6说明.md": {
+      "sha256": "b86860e3fe1e140bd9267f92e402ce6ba9eaf6730003c809a3b01c2c40d31a52",
+      "size": 2633
+    },
     "index.js": {
       "sha256": "af3dcfd73a1e6d1de029a9b6abfae8df7e2c63ad7f08c05200f896ff7f797657",
       "size": 6007
     },
     "package.json": {
-      "sha256": "d0da319625eeb17801c36595c3c616b041d29b3d77a01849b6ecaf485e7aa8cc",
+      "sha256": "d162f27239c5e4f44c9b95953edabbe9bcabf1def84f91eed24d8a1e01c22b07",
       "size": 2492
     },
     "scripts/activation.py": {
@@ -214,8 +218,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "552bf7f976d167895050fa1fbfd1cea549184092f0d2c403460264aacf46dabd",
-      "size": 304342
+      "sha256": "2fb63ec4f17e07bab9cf2377a99b3a8cf467e3a35df9f891d022be93db0b84b7",
+      "size": 305407
     },
     "scripts/cli_backup.py": {
       "sha256": "1029c6077c74876231a2c4c5733394f057a92a7b75713a99e33876e33f3fcba7",
