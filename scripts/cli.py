@@ -1238,6 +1238,24 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
         log_event("daily", f"diary_voice 失败，退回简版：{_e}", level="warn")
         body.append("今天做了些事，记下了。")
 
+    # ---- v6.41.68：日记内容增丰（用户反馈「日记记的东西太少」）。
+    # 拟人叙事仍走 diary_voice；这段是今日记忆的事实清单，附在叙事后面，
+    # 不替代它。按重要性取前 6，kind+正文截断，一行一条。
+    try:
+        import datetime as _dt
+        _start = _dt.datetime.fromisoformat(today).timestamp()
+        # 用 daily 现成的今日记忆列表（load_all 只读长期皮层，当日新记忆
+        # 还在海马体，探针实测 TODAY=0）；mems 就在作用域里，零额外开销。
+        _rows = [m for m in (mems or []) if str(m.get("id") or "")]
+        _rows.sort(key=lambda m: _num(m.get("importance"), 0), reverse=True)
+        if _rows:
+            body.append("## 今天做了哪些事（自动清单，按重要性前 %d 条）" % min(6, len(_rows)))
+            for m in _rows[:6]:
+                body.append("- [%s] %s" % (m.get("kind") or "记录",
+                                           str(m.get("text") or "")[:48]))
+    except Exception as _e:
+        log_event("daily", f"今日清单段失败（不影响例行）：{_e}", level="warn")
+
     # ---- 2) 更新知识库：把今天重要的洞见/偏好提炼成可复用结论（dry_run 不落盘）
     # v6.30.0：③~③.11+④⑤⑥⑦ 旧分段已并入 diary_voice（段随素材缺席），
     # 同一段腔每天固定出现就是模板。signal/教训/白追/惦记/关系在 diary_voice
