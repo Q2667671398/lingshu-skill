@@ -518,9 +518,11 @@ def cmd_backup(target: str | None = None, keep: int = 20, password: str | None =
                         # v6.41.57：`.write-probe-*` 是 core.py 写的**临时写权限探针**
                         # （`HOME/.write-probe-<pid>-<ts>`），备份扫描期间被并发删掉属正常，
                         # 它不是用户数据。原来落 warn，日志里看着像故障（实测 1 条/次备份）。
+                        # v6.41.64：`.lock` 锁文件并发窗口消失属正常（备份扫到锁
+                        # 文件正被别的进程持有/轮换），不是数据故障，降 info 降噪。
                         _transient = any(_k in str(rel) for _k in
                                          ("handoffs", ".pruned", ".write-probe",
-                                          ".restore-tmp-", ".syncing"))
+                                          ".restore-tmp-", ".syncing", ".lock"))
                         _lv = "info" if _transient else "warn"
                         log_event("backup",
                                   f"跳过 {rel}（并发写入/移动导致读不到）：{exc}",

@@ -2217,9 +2217,11 @@ def _log_unknown_session_once(sample_file: str) -> None:
         except Exception:
             pass
         _UNKNOWN_SESSION_LOGGED.add(sample_file or "-")
+        # v6.41.64：cron/CLI 进程天然没有 DSH_SESSION_ID，此条属预期行为
+        # （CHANGELOG 早已注明"正常"），warn 级只会吓人 → 降 info，去重窗口不变。
         log_event("pressure",
                   f"取不到 DSH_SESSION_ID，水位样本 {sample_file or '?'} 无法确认属于当前会话"
-                  "（多会话并行时可能读到别人的数字）", level="warn")
+                  "（多会话并行时可能读到别人的数字）", level="info")
     except Exception:
         pass
 
