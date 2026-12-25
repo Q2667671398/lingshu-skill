@@ -31,6 +31,15 @@ _WORK_RE = (
     # 也是工程轮信号，原来不命中会被判 human（用户实测反馈）。
     r"|面板|界面|页面|档位|模式|自动化|代办|待办|任务|修复|修改|搭建|验收|压测)"
 )
+
+# v6.41.67：用户给了六分类词表（办公/编程/工程/自动化/AI/通用），取高置信
+# 的三类+办公高频词并入；**通用任务词（整理/分析/生成/总结）不收**——
+# 词表作者自己也说通用词不该单独触发，收了会把「陪我聊聊分析下感情」判成工作模式。
+_WORK_RE2 = (
+    r"(办公|行政|报表|表格|邮件|排版|模板|合同|简历|批量|定时|爬虫|RPA"
+    r"|Docker|K8s|Linux|SSH|Nginx|监控|告警|回滚|流水线|提示词|大模型"
+    r"|Word|Excel|PPT|PDF)"
+)
 _HUMAN_RE = (
     r"(难过|开心|高兴|难受|焦虑|烦|累|孤独|想你|陪我|聊聊|心情|情绪|感觉"
     r"|委屈|生气|害怕|失望|感动|温暖|抱抱|安慰|说说|最近怎么样)"
@@ -40,6 +49,7 @@ _HUMAN_RE = (
 def _score(text: str) -> dict:
     q = str(text or "")
     w = len(set(m.group(0) for m in re.finditer(_WORK_RE, q, re.I)))
+    w += len(set(m.group(0) for m in re.finditer(_WORK_RE2, q, re.I)))
     h = len(set(m.group(0) for m in re.finditer(_HUMAN_RE, q, re.I)))
     return {"work": w, "human": h}
 
