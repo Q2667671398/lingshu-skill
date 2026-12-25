@@ -1,5 +1,29 @@
 # 更新日志
 
+## v6.41.70（2026-12-25）
+
+### 工作档位 v2：深度推演（借鉴《深度推演提示词 v2》）+ 修待办 FIX-03/04/06/07/09/10
+
+#### ① 档位深度推演（work_tier.py）
+- T3+ 注入「深度推演」纪律：先问「第一反应若错，真问题是什么」、重定义问题、分清【事实/假设/推测/未知】、拆隐藏前提、主动找反证、多立场审视、禁止假如套假如
+- T4+ 追加「交付纪律」：结论带前提与置信度、方案比较、可证伪、末尾给最小可执行验证动作、做不到标 BLOCKED
+- 输出约束：内部充分、输出精炼，禁止重复凑字数
+- 水位紧张（lazy/minimal）自动切 4 行紧凑版（完整版 T5 约 1004 字符）
+- 新开关 `deep_reason_enabled`（默认开）
+- **judge 信号收紧**：`方案/为什么/对比` 单独出现不再抬档（原来「选型对比三个方案」直接判 T3），须搭配代码/数据库/部署等确凿工程词
+
+#### ② 待办修复（docs/待办-检查修复-2026-12-25.md）
+- **FIX-03** `.safety` 膨胀：`safety_net._prune` 改原子 `rename` 抢占，消除同时间戳 `_1` 副本；daily 增自动 housekeeping（`.pruned` 超 200MB 自动移垃圾桶）。实测清理 339MB，301MB→26.7MB
+- **FIX-04** crash 日志轮转：改落 `logs/crash/`，保留最近 30 份，超出移垃圾桶
+- **FIX-06** persona 回归测试：补 `_dedupe`/`persona_brief` 对 dict/None/嵌套/空串 9 例；顺带修 `persona_brief` habits 取 `h["name"]` 对 `{"text":...}` 抛 KeyError
+- **FIX-07** 静态门禁：新增 `scripts/check_undefined_names.py`（纯标准库 AST，查未定义名，豁免星号导入与动态名）
+- **FIX-09/FIX-10** housekeeping 纳入陈旧 `.bak`（>30 天）与超期 `.context-pressure*.json`（>7 天）
+
+#### ③ 已失效项（复查确认无需修）
+- FIX-01 checksums / FIX-02 manifest：v6.41.69 已通过
+- FIX-05 host 心跳：实际在正常刷新（19:01 仍在写），原「停更」不成立
+- FIX-08 工作区脏：v6.41.69 已提交干净
+
 ## v6.41.69（2026-12-25）
 
 - 恢复 `docs/panel-api.md`（自定义面板开发规范，v6.41.64 发版时被连带误删）；同步补进 `package.json files` 与 `.npmignore` 白名单——它一直没进过 npm 包，而 sync_engine.py DOC_FILES 却要求同步，三处终于对齐

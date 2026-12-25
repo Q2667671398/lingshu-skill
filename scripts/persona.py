@@ -1547,7 +1547,14 @@ def persona_brief(p: dict, mood: bool = True) -> str:
     # "愉快"，与上面的计算值"平静"重复且矛盾。兜底已合并到上面的 `_lbl = _cur_label or st.get("mood")`。
     habits = p.get("evolved", {}).get("habits", [])
     if habits:
-        lines.append("我养成的习惯：" + "；".join(h["name"] if isinstance(h, dict) else str(h) for h in habits[-4:]) + "。")
+        # v6.41.70（FIX-06 同源）：habits 元素既有 {"name":...} 也有 {"text":...}
+        # （drift「长出」写的是后者），原写死 h["name"] 在 {"text":...} 上抛
+        # KeyError: 'name' 整个 persona_brief 崩掉。统一取第一个可用字段兜底。
+        def _habit_text(h):
+            if isinstance(h, dict):
+                return str(h.get("name") or h.get("text") or h.get("label") or "")
+            return str(h)
+        lines.append("我养成的习惯：" + "；".join(_habit_text(h) for h in habits[-4:] if _habit_text(h)) + "。")
     # 自认识概览：擅长/短板/还没弄清——只在自己真的积累了认知时才说，空块不出声
     sm = p.get("self_model") if isinstance(p.get("self_model"), dict) else {}
     # v6.35.3（_SM_SELF_LINE）：自认识是背景音，不是当场要用的东西。

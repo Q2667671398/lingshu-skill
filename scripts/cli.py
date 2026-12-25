@@ -1381,6 +1381,28 @@ def daily(dry_run: bool = False, force: bool = False, feel_specs: list | None = 
     except Exception as e:
         print(f"[警告] metrics.jsonl 写入失败（不影响例行）：{e}", file=sys.stderr)
 
+    # v6.41.70（FIX-03 第 2 项）：自动 housekeeping——原来 housekeeping 只有手动
+    # `brain.py housekeeping --yes` 才跑，于是 .pruned 一路涨到 274MB 没人管。
+    # 这里每天例行时检查一次：.pruned 超阈值（默认 200MB）就把归档区移进垃圾桶
+    # （只移不删）。失败不影响例行。
+    try:
+        _hk_cfg = load_config() or {}
+        _hk_thr = float(_hk_cfg.get("housekeeping_auto_mb") or 200)
+        _pr_dir = HOME / ".safety" / ".pruned"
+        if _pr_dir.is_dir():
+            _pr_sz = sum(f.stat().st_size for f in _pr_dir.rglob("*") if f.is_file())
+            if _pr_sz > _hk_thr * 1024 * 1024:
+                import trash as _trash, shutil as _sh
+                _now_s = datetime.now().strftime("%Y%m%d_%H%M%S")
+                _td = _trash.trash_root() / f"{_now_s}_auto_housekeeping"
+                _td.mkdir(parents=True, exist_ok=True)
+                _sh.move(str(_pr_dir), str(_td / "safety_pruned"))
+                _pr_dir.mkdir(parents=True, exist_ok=True)
+                log_event("daily", f"自动 housekeeping：.pruned {_pr_sz/1024/1024:.0f}MB "
+                                   f"超 {_hk_thr:.0f}MB，已移入垃圾桶 {_td.name}", level="info")
+    except Exception as _e:
+        log_event("daily", f"自动 housekeeping 失败（不影响例行）：{_e}", level="warn")
+
     return {
         "skipped": False, "date": today, "dry_run": dry_run,
         "memories_today": len(mems), "note_body": "\n".join(body),
@@ -3412,6 +3434,24 @@ def _main(argv=None) -> int:
                              "bytes": sum(f.stat().st_size for f in _crash_files),
                              "mb": round(sum(f.stat().st_size for f in _crash_files) / 1024 / 1024, 2)})
 
+        # v6.41.70（FIX-10/FIX-09）：超期 pressure 文件（>7 天未更新）与陈旧 .bak。
+        # pressure 是按 session 命名的，旧会话的不会自己消失（实测 13 个）；
+        # .bak 是历史手改/清理留下的（config/cortex/notes/persona），统一归档。
+        _pr_cut = now_ts() - 7 * 86400
+        _pr_files = [p for p in HOME.glob(".context-pressure*.json")
+                     if p.is_file() and p.stat().st_mtime < _pr_cut]
+        _bak_cut = now_ts() - 30 * 86400
+        _bak_files = [p for p in HOME.glob("*.bak*")
+                      if p.is_file() and p.stat().st_mtime < _bak_cut]
+        for _lbl, _fs in (("陈旧 pressure 文件（超7天）", _pr_files),
+                          ("陈旧 .bak 备份（超30天）", _bak_files)):
+            if _fs:
+                _bs = sum(f.stat().st_size for f in _fs)
+                hk_stats.append({"label": _lbl, "path": str(HOME), "files": len(_fs),
+                                 "bytes": _bs, "mb": round(_bs / 1024 / 1024, 2)})
+                total_cnt += len(_fs)
+                total_sz += _bs
+
         if not assume_yes:
             if args.json:
                 print(json.dumps({"dry_run": True, "total_files": total_cnt, "total_mb": round(total_sz / 1024 / 1024, 2), "items": hk_stats}, ensure_ascii=False, indent=2))
@@ -3448,6 +3488,18 @@ def _main(argv=None) -> int:
                                    "to": str(crash_dest / cf.name), "ok": True})
             except Exception as exc:
                 moved_info.append({"label": "崩溃日志", "from": str(cf), "error": str(exc), "ok": False})
+
+        # v6.41.70：超期 pressure 与陈旧 .bak 一并移入垃圾桶（只移不删）
+        for _lbl, _fs in (("陈旧 pressure", _pr_files), ("陈旧 .bak", _bak_files)):
+            _dest = trash_dir / ("pressure" if "pressure" in _lbl else "bak")
+            for _f in _fs:
+                try:
+                    _dest.mkdir(parents=True, exist_ok=True)
+                    _sh.move(str(_f), str(_dest / _f.name))
+                    moved_info.append({"label": _lbl, "from": str(_f),
+                                       "to": str(_dest / _f.name), "ok": True})
+                except Exception as exc:
+                    moved_info.append({"label": _lbl, "from": str(_f), "error": str(exc), "ok": False})
 
         readme = trash_dir / "来源说明.txt"
         readme.write_text(f"时间：{now_str}\n来源：brain.py housekeeping 清理各 .pruned 归档区\n说明：包含快照修剪区及备份修剪区的历史文件，释放工作区磁盘空间；若需永久删除由用户手工清空本垃圾桶目录。\n", encoding="utf-8")
@@ -5535,13 +5587,30 @@ def main(argv=None) -> int:
     except Exception as exc:  # 兜底：不甩裸堆栈，完整堆栈单独落诊断文件供复盘
         import traceback
         full = traceback.format_exc()
-        diag = HOME / f"crash-{now_ts()}.log"
+        # v6.41.70（FIX-04）：崩溃堆栈落到 logs/crash/（原根目录），并按
+        # 「保留最近 30 份」轮转——根目录不再被 crash-*.log 堆满。
         try:
+            _crash_dir = HOME / "logs" / "crash"
+            _crash_dir.mkdir(parents=True, exist_ok=True)
+            diag = _crash_dir / f"crash-{now_ts()}.log"
             if HOME.exists():
                 with open(diag, "w", encoding="utf-8", newline="\n") as f:
                     f.write(full)
+            # 轮转：只保留最近 30 份（只移不删——多的移进 .trash）
+            try:
+                _all = sorted(_crash_dir.glob("crash-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+                for _old in _all[30:]:
+                    try:
+                        import trash as _trash
+                        _tr = _trash.trash_root() / "crash-old"
+                        _tr.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(_old), str(_tr / _old.name))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         except OSError:
-            pass
+            diag = HOME / f"crash-{now_ts()}.log"
         log_event("run", f"未捕获异常：{type(exc).__name__}: {exc}", level="error",
                   trace=full[-400:] + (f"（完整堆栈：{diag}）" if diag.exists() else ""))
         print(f"[错误] {type(exc).__name__}: {exc}"

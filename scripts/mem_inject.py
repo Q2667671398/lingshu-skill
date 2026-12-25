@@ -384,7 +384,12 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         try:
             import work_tier as _wt
             _bill["sec"] = "pinned"
-            out.append(_wt.tier_brief(query))
+            # v6.41.70：水位紧张（lazy/minimal）时用紧凑版推演，别撑爆 char_budget
+            try:
+                _compact = (globals().get("_p_tier") or "full") != "full"
+            except Exception:
+                _compact = False
+            out.append(_wt.tier_brief(query, compact=_compact))
             _bill["sec"] = "dynamic"
         except Exception:
             _bill["sec"] = "dynamic"
@@ -1344,5 +1349,4 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         pass
 
     return _result
-
 

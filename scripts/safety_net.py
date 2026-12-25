@@ -333,7 +333,15 @@ def _prune() -> None:
             while dst.exists():
                 dst = pruned / f"{d.name}_{k}"
                 k += 1
-            shutil.move(str(d), str(dst))
+            # v6.41.70（FIX-03）：并发修剪保护——多个进程同时扫到同一份超龄
+            # 快照时，原逻辑各自 move，第二个先看到 dst 不存在再抢，结果落成
+            # 同时间戳的 `_1` 副本（实测多天成对出现，白占一倍空间）。
+            # 这里先原子 rename 抢占：rename 是原子的，失败说明别人已移走/抢到，
+            # 直接跳过，不再生成 `_1`。
+            try:
+                os.rename(str(d), str(dst))
+            except OSError:
+                continue
         except Exception as _e:
             core.log_event("safety_net", f"静默异常: {_e}", level="warn")  # LS3-OBS
             pass

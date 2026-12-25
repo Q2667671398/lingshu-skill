@@ -40,6 +40,48 @@ TIER_INFO = {
 }
 
 
+# ---------------------------------------------------------------- 深度推演（v6.41.70）
+# 用户提供《深度推演提示词 v2》，取其骨架嵌进 T3+ 档位。要点是「内部充分、输出精炼」：
+# 想得深但说得多就是废话，所以这块只约束**推理方式**，同时明确压输出长度。
+_DEEP_REASON = [
+    "## 深度推演（仅 T3+，内部做足、输出精炼）",
+    "- **先问一句**：如果我的第一反应就是错的，真正的问题可能是什么？",
+    "- **重定义问题**：一句话说清真正要解决的是什么；识别目标、约束、评价标准，"
+    "别急着给方案。",
+    "- **分清四类**：【事实】【明确假设】【推测】【未知】——不把猜测写成事实；"
+    "关键未知先说明影响，最多问 3 个最关键的澄清问题，不凭空补设定。",
+    "- **拆隐藏前提**：题面里默认成立但没被证明的前提要挑出来。反问：前提错了呢？"
+    "条件/时间/资源变了呢？对方理解和我不同呢？短期有效长期反噬呢？最顺利的情况根本"
+    "不发生呢？",
+    "- **主动找反证**：找反例、矛盾、隐藏代价、执行断点、失败路径，而不是只找支持自己"
+    "的证据。重要结论追问：依据是什么？证据够不够？有没有别的解释？验证成本最低的办法？",
+    "- **多立场审视**：受益者 / 承担风险者 / 执行者 / 决策者 / 外部旁观者 / 未来的自己。",
+    "- **反发散（硬约束）**：推演必须改变结论才有价值；禁止「假如套假如」、重复观点、"
+    "堆无意义分支。分支只留能改变结论的（正常走向 / 意外走向 / 最坏情况 / 最易被忽略）。",
+]
+
+# 紧凑版（水位紧张时用）：同样七条原则，压成 4 行，约 300 字符
+_DEEP_REASON_COMPACT = [
+    "## 深度推演（内部做足、输出精炼）",
+    "- 先问：我的第一反应若错了，真正的问题是什么？重定义问题、目标、约束、评价标准。",
+    "- 分清【事实】【假设】【推测】【未知】；挑出未被证明的隐藏前提，主动找反例、"
+    "隐藏代价、执行断点、长期反噬。",
+    "- 只留能改变结论的分支（正常/意外/最坏/最易忽略），禁止「假如套假如」和凑分支。",
+    "- 结论带前提与置信度；末尾给最少、最具体、可执行的验证动作。",
+]
+
+# T4+：在推演基础上再加交付纪律
+_DEEP_DELIVER = [
+    "## 交付纪律（T4+）",
+    "- 每个分支写清：触发条件、后果、早期信号。",
+    "- 方案比较：推荐方案 + 至少一个备选，比收益/代价/风险/可逆性。",
+    "- 最终结论必须带**前提条件与置信程度**；发现矛盾/盲区/不可验证处要明确写出来。",
+    "- 结尾给**最少、最具体、最易执行**的下一步验证动作（不是「建议进一步测试」这种空话）。",
+    "- 做不到的验证直接标 BLOCKED，不伪造结果。",
+    "- **输出长度**：默认精炼，不重复、不凑字数；用户明确要完整思考过程时才展开。",
+]
+
+
 def tier_enabled(cfg: dict | None = None) -> bool:
     """档位功能总开关（config `tier_enabled`，默认开）。
 
@@ -158,6 +200,13 @@ _SIGNALS = [
     (r"(选型|权衡|取舍|方案|为什么|调研|对比)", "judge"),
 ]
 
+# v6.41.70：judge 词（方案/为什么/对比…）太日常，光凭它抬档会把闲聊也判成 T3/T4。
+# 只有在**同时出现确凿工程信号**（对象是代码/系统/数据/发布）时才算真·判断取舍。
+_JUDGE_HARD_RE = (
+    r"(代码|函数|接口|api|架构|数据库|sql|部署|上线|发布|迁移|重构|性能|并发|缓存"
+    r"|安全|权限|数据|脚本|模块|系统|集群|容器|docker|k8s|日志|报错|bug|服务)"
+)
+
 
 def auto_tier_from_query(query: str) -> dict:
     """从任务描述做**轻量启发式**判档（给 AUTO 模式用，不追求完整 F1–F8 抽取）。
@@ -180,7 +229,8 @@ def auto_tier_from_query(query: str) -> dict:
         f["F3"] = min(3, f["F3"] + 2)
     if re.search(_SIGNALS[4][0], q):
         f["F8"] = 2
-    if re.search(_SIGNALS[5][0], q):
+    # v6.41.70：judge 信号需搭配确凿工程词，否则「周末去哪对比一下」也会抬档
+    if re.search(_SIGNALS[5][0], q) and re.search(_JUDGE_HARD_RE, q, re.I):
         f["F6"] = min(2, f["F6"] + 1)
     r = calc_tier(f, extra)
     raise_signal = bool(re.search(_RAISE_RE, q))
@@ -245,8 +295,12 @@ def resolve_tier(query: str = "",
             "enabled": True}
 
 
-def tier_brief(query: str = "") -> str:
-    """注入用的一段档位说明（简短）。"""
+def tier_brief(query: str = "", compact: bool = False) -> str:
+    """注入用的一段档位说明（简短）。
+
+    compact=True（水位紧张时的 lazy/minimal 档）：深度推演只给 4 行紧凑版，
+    避免不可丢段撑爆 char_budget（实测完整版 T5 约 1004 字符）。
+    """
     d = resolve_tier(query)
     t = d["tier"]
     name = d["name"]
@@ -264,4 +318,23 @@ def tier_brief(query: str = "") -> str:
         lines.append("- 关键结论须有证据（文件/命令输出/测试）；未验证的标 assumption，不得当事实。")
     if _idx(t) >= _idx("T4"):
         lines.append("- 缺能力/做不了的验证要明说并标 BLOCKED，不得伪造结果；交付列出未通过项与恢复路径。")
+    # v6.41.70：深度推演（借鉴《深度推演提示词 v2》）。只挂在 T3+，轻档不背这段。
+    # 总开关 deep_reason_enabled 默认开；关掉则退回纯档位说明。
+    try:
+        import core as _c
+        _cfg = _c.load_config() or {}
+        _dr_on = _cfg.get("deep_reason_enabled")
+        _dr_on = True if _dr_on is None else (
+            _dr_on if isinstance(_dr_on, bool)
+            else str(_dr_on).strip().lower() not in ("0", "false", "no", "off", ""))
+    except Exception:
+        _dr_on = True
+    if _dr_on and _idx(t) >= _idx("T3"):
+        lines.append("")
+        if compact:
+            lines.extend(_DEEP_REASON_COMPACT)
+        else:
+            lines.extend(_DEEP_REASON)
+            if _idx(t) >= _idx("T4"):
+                lines.extend(_DEEP_DELIVER)
     return "\n".join(lines)
