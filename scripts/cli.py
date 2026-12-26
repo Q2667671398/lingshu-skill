@@ -5184,7 +5184,9 @@ def _main(argv=None) -> int:
         else:
             print(f"记忆库：{s['home']}")
             print(f"  总记忆 {s['total']} 条（短期 {s['hippo']} / 长期 {s['cortex']} / 淡忘 {s['dust']}，置顶 {s['pinned']}）")
-            print(f"  平均保留率 {s['avg_retention']:.0%}，人格：{s['persona_name']}，情绪：{s['mood']}")
+            _rm_main = s.get("retention_mature") if s.get("retention_mature") is not None else (s.get("retention_seen") if s.get("retention_seen") is not None else s.get("avg_retention"))
+            _rsamp = (s.get("retention_samples") or {})
+            print(f"  保留率 {(_rm_main or 0):.0%}（已访问且≥1天 · {_rsamp.get('mature', _rsamp.get('seen', '?'))} 条；全量均值 {s['avg_retention']:.0%}），人格：{s['persona_name']}，情绪：{s['mood']}")
             u = s.get("recall_usage") or {}
             if u.get("events"):
                 print(f"  回忆使用率 {u['rate']:.0%}（{u['used']}/{u['recalled']} 条被用上，"

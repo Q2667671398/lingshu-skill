@@ -272,7 +272,9 @@ function renderOverview(){
   $("m-cortex").textContent = st.cortex ?? 0;
   $("m-hippo").textContent = st.hippo ?? 0;
   $("m-archive").textContent = st.archive ?? 0;
-  $("m-ret").textContent = Math.round((st.avg_retention || 0) * 100) + "%";
+  // v6.41.79：保留率用「成熟人群」(retention_mature=访问过且≥1天) 作主口径——它才反映"记住没忘"；
+  // avg_retention 把 87% 从未被访问的记忆也算进平均，会把真实保留率系统性拉低到 ~28%。样本不足退回 avg。
+  { const _rm = (st.retention_mature != null ? st.retention_mature : (st.retention_seen != null ? st.retention_seen : st.avg_retention)); $("m-ret").textContent = Math.round((_rm || 0) * 100) + "%"; $("m-ret").title = "保留率：已访问且≥1天的记忆平均 R(t)（基于 " + ((st.retention_samples||{}).mature ?? (st.retention_samples||{}).seen ?? "?") + " 条）；全量均值 " + Math.round((st.avg_retention||0)*100) + "%（含从未被访问的 " + Math.round((st.never_recalled_pct||0)*100) + "%）"; }
   renderLayerBar();
   const rc = ov.review_counts || {};
   const rcTotal = (rc.memories || 0) + (rc.knowledge || 0) + (rc.persona || 0);

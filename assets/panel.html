@@ -496,7 +496,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-24 13:39";</script>
+<script>window.__LS_BUILD__ = "12-26 18:24";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -1558,7 +1558,7 @@
       <!-- IDEA-02: 记忆保留率与衰减分布热力图 -->
       <div class="card mb14" >
         <h2 class="mb4">记忆保留率与衰减热力 (Ebbinghaus Decay)</h2>
-        <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。</div>
+        <div class="sub" style="margin-bottom:10px">按记忆层级与时间跨度透视遗忘曲线走向与保留率 R(t)。<b>口径说明</b>：这里 R(t) 是「距上次访问/创建多久」的衰减值——<b>从未被再次访问的记忆会很低</b>，不代表丢了；顶部概览的保留率看的是「已访问且≥1天」的记忆（更接近"记住没忘"）。</div>
         <div id="decay-heatmap-wrap" style="overflow-x:auto"></div>
       </div>
       <!-- IDEA-05: 淡忘区原始文本治理与释放可视化 -->
@@ -8328,7 +8328,9 @@ function renderOverview(){
   $("m-cortex").textContent = st.cortex ?? 0;
   $("m-hippo").textContent = st.hippo ?? 0;
   $("m-archive").textContent = st.archive ?? 0;
-  $("m-ret").textContent = Math.round((st.avg_retention || 0) * 100) + "%";
+  // v6.41.79：保留率用「成熟人群」(retention_mature=访问过且≥1天) 作主口径——它才反映"记住没忘"；
+  // avg_retention 把 87% 从未被访问的记忆也算进平均，会把真实保留率系统性拉低到 ~28%。样本不足退回 avg。
+  { const _rm = (st.retention_mature != null ? st.retention_mature : (st.retention_seen != null ? st.retention_seen : st.avg_retention)); $("m-ret").textContent = Math.round((_rm || 0) * 100) + "%"; $("m-ret").title = "保留率：已访问且≥1天的记忆平均 R(t)（基于 " + ((st.retention_samples||{}).mature ?? (st.retention_samples||{}).seen ?? "?") + " 条）；全量均值 " + Math.round((st.avg_retention||0)*100) + "%（含从未被访问的 " + Math.round((st.never_recalled_pct||0)*100) + "%）"; }
   renderLayerBar();
   const rc = ov.review_counts || {};
   const rcTotal = (rc.memories || 0) + (rc.knowledge || 0) + (rc.persona || 0);
