@@ -2009,6 +2009,11 @@ def _main(argv=None) -> int:
     p_wd.add_argument("--check", action="store_true", help="给外部调度器用：不新鲜返回非零")
     p_wd.add_argument("--json", action="store_true")
     p_wd.add_argument("--max-age-min", type=int, default=10, help="判定过期的分钟数（默认 10）")
+    # ENV-02：面板端口存活探测（默认关，连续 N 次失败才告警）
+    p_wd.add_argument("--panel", action="store_true",
+                      help="同时探测本机面板端口是否存活（连续 3 次无响应才告警）")
+    p_wd.add_argument("--panel-max-fails", type=int, default=3,
+                      help="面板连续失败多少次才告警（默认 3）")
 
     # 候选5：只读回放——对比最早快照与当前人格，只输出偏移与拐点，不写库
     p_rpl = sub.add_parser("replay",

@@ -1,5 +1,19 @@
 # 更新日志
 
+## v6.41.72（2026-12-26）
+
+### ENV-02 面板健康告警 + 档位粘滞（「继续」不再把档位打回 T1）
+
+#### ① ENV-02：面板端口存活探测与告警
+- `watchdog.py` 新增 `check_panel()`：探 127.0.0.1:8765 `/api/ping`，连续 3 次无响应才写一条 `failures.record("panel.down")`，恢复即清零（计数落盘 `.panel-probe-fails.json`，跨进程有效）
+- CLI：`brain.py watchdog --panel [--panel-max-fails N]`
+- cron 插件新增 `panelprobe` 任务（每 5 分钟一次），实测 1/2 次不告警、第 3 次告警、恢复清零
+
+#### ② 档位粘滞（turn_plan.py）
+- **实测缺陷**：任务做到一半，用户说「继续 / 好的 / 现在弄吧 / 你弄吧，然后看看还有什么问题」→ 因不含工程信号被判 `human + T1`，刚定的 T4/T5 被打回
+- 修法：同一会话 30 分钟内、上一轮为 work 且有档位时，继续型短句（正则匹配）或**零信号短句**沿用上轮 `mode+tier`，注入「沿用上轮 T5」提示；human 轮会覆盖粘滞记录（不误承 work）；无 `DSH_SESSION_ID` 时不粘滞（防跨会话污染）
+- 新增 `测试/tests/test_tier_sticky_continue.py` 5 例
+
 ## v6.41.71（2026-12-26）
 
 ### FIX-07 静态门禁收尾 + 修 4 个真实的面板 POST 接口 bug

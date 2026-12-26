@@ -30,6 +30,9 @@ import core
 
 HEARTBEAT = ".host-heartbeat.json"
 DEFAULT_MAX_AGE_MIN = 10
+# ENV-02：面板存活探测的连续失败计数（落盘，跨进程有效）
+PANEL_FAILS = ".panel-probe-fails.json"
+PANEL_FAIL_ALERT_AT = 3
 
 
 def path() -> Path:
@@ -79,6 +82,59 @@ def alert(d: dict) -> None:
         pass
 
 
+def _ping_panel_quick(timeout: float = 1.0):
+    """探本机面板 /api/ping（免鉴权）。返回端口或 None。复用 cli 的口径。"""
+    try:
+        from cli import _ping_panel
+        return _ping_panel(timeout=timeout)
+    except Exception:
+        return None
+
+
+def check_panel(max_fails: int = PANEL_FAIL_ALERT_AT) -> dict:
+    """ENV-02：面板端口存活检查。连续 N 次失败才告警，成功即清零。
+
+    为什么不去每次告警：面板关掉（用户主动退出）是常态，一次探测失败无意义；
+    连续 3 次才说明"该开着却掉了"。计数落盘，跨进程有效。
+    """
+    import json as _json
+    p = Path(core.HOME) / PANEL_FAILS
+    try:
+        st = _json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    except Exception:
+        st = {}
+    port = _ping_panel_quick()
+    if port:
+        if int(st.get("fails") or 0) != 0:
+            try:
+                p.write_text('{"fails": 0}\n', encoding="utf-8")
+            except OSError:
+                pass
+        return {"alive": True, "port": port, "fails": 0, "alerted": False}
+    fails = int(st.get("fails") or 0) + 1
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({"fails": fails, "ts": int(time.time())}) + "\n",
+                     encoding="utf-8")
+    except OSError:
+        pass
+    alerted = False
+    if fails >= max_fails:
+        alerted = True
+        try:
+            import failures
+            failures.record("panel.down",
+                            f"面板连续 {fails} 次探测无响应（127.0.0.1 无 /api/ping）",
+                            ctx={"fails": fails})
+        except Exception:
+            try:
+                core.log_event("watchdog", f"面板连续 {fails} 次无响应",
+                               level="warn")
+            except Exception:
+                pass
+    return {"alive": False, "port": None, "fails": fails, "alerted": alerted}
+
+
 def render(d: dict) -> list[str]:
     st = d.get("state")
     mx = d.get("max_age_min")
@@ -98,12 +154,25 @@ def render(d: dict) -> list[str]:
 def run(args) -> int:
     max_age = int(getattr(args, "max_age_min", DEFAULT_MAX_AGE_MIN) or DEFAULT_MAX_AGE_MIN)
     d = check(max_age)
+    panel = None
+    if getattr(args, "panel", False):
+        panel = check_panel(int(getattr(args, "panel_max_fails", PANEL_FAIL_ALERT_AT) or PANEL_FAIL_ALERT_AT))
+        d = dict(d, panel=panel)
     if getattr(args, "json", False):
         print(json.dumps(d, ensure_ascii=False, indent=2))
     else:
         for line in render(d):
             print(line)
+        if panel is not None:
+            if panel.get("alive"):
+                print(f"面板：存活（端口 {panel['port']}）")
+            else:
+                print(f"面板：无响应（连续 {panel['fails']} 次）"
+                      + ("　→ 已记录告警" if panel.get("alerted") else ""))
     if d["state"] == "fresh":
+        # ENV-02：面板连续失败达阈值时，即使宿主心跳正常也返回非零（给外部调度器）
+        if panel is not None and not panel.get("alive") and panel.get("alerted"):
+            return 2
         return 0
     if d["state"] == "stale" and getattr(args, "check", False):
         alert(d)

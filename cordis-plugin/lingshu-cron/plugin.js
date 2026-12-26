@@ -1169,6 +1169,9 @@ const waterState = new Map() // agent -> { max } 水位守卫已提醒的最高�
           })(), argv: ['auto-update'] },
         { id: 'conflicts', days: 1, argv: ['detect-conflicts'] },
         { id: 'selfreview', days: cfg.selfReviewDays, argv: ['skill', 'self-review'] },
+        // ENV-02：每 5 分钟探一次面板端口（127.0.0.1:8765 /api/ping）。
+        // 连续 3 次无响应才记一条告警（用户主动关面板是常态，单次失败不报）。
+        { id: 'panelprobe', hours: 5 / 60, argv: ['watchdog', '--panel'] },
         // 第④步：每日静默 persona drift —— 扫描近 1 天记忆的情感倾向，
         // 微调 state.mood_score（0=阴郁 100=明快），真实变化才落盘并记账
         { id: 'drift', days: 1, argv: ['drift', '--days', '1'] },

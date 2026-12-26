@@ -19,7 +19,11 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import time
 
 # 与 core._WORK_SIGNALS / _HUMAN_SIGNALS 同源（避免两套词表漂移，这里只做粗判）
 _WORK_RE = (
@@ -54,6 +58,66 @@ def _score(text: str) -> dict:
     return {"work": w, "human": h}
 
 
+# ---------------------------------------------------------------- 会话粘滞（v6.41.72）
+# 问题（实测）：任务做到一半，用户说「继续 / 好的 / 按你说的做 / 你弄吧」——
+# 这些短句不含工程/情绪信号，被判成 human + T1，把刚定下的 T4/T5 直接打回。
+# 修法：同一会话在 STICKY_WINDOW 秒内若上轮是 work 模式且档位够高，
+# 继续型短句就沿用上轮的 mode+tier，不重新判。
+# 键用会话 id 哈希（不碰原文，隐私安全），状态存 HOME 下小文件。
+STICKY_WINDOW = 1800          # 30 分钟
+_STICKY_FILE = ".tier-sticky.json"
+_CONTINUE_RE = re.compile(
+    r"^\s*(继续|接着|go\s*on|continue|好的?|行|可以|嗯+|ok|okay|对|是的?|"
+    r"按你说的(做|来)?|照做|你弄吧|你看着弄|开始吧?|干吧|动手吧?|"
+    r"就这样|没问题|下一步|然后呢?|现在弄吧?|你看着弄吧?|你弄吧|弄吧|做吧|干吧|"
+    r"开始|继续干|继续弄|你继续|往下做|接着做|就这么干)\s*[。.!！~～]?\s*$", re.I)
+
+
+def _sticky_key() -> str:
+    sid = (os.environ.get("DSH_SESSION_ID") or "").strip()
+    if not sid:
+        # 无会话 id（CLI 手动调用）→ 不粘滞，避免跨会话污染
+        return ""
+    return hashlib.sha256(sid.encode("utf-8")).hexdigest()[:16]
+
+
+def _sticky_path():
+    try:
+        import core
+        return core.HOME / _STICKY_FILE
+    except Exception:
+        return None
+
+
+def _sticky_load() -> dict:
+    p = _sticky_path()
+    if p is None:
+        return {}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _sticky_save(st: dict) -> None:
+    p = _sticky_path()
+    if p is None:
+        return
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # 只留最近 50 个会话，防无限增长
+        if len(st) > 50:
+            st = dict(sorted(st.items(), key=lambda kv: kv[1].get("ts", 0))[-50:])
+        p.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _is_continue(text: str) -> bool:
+    return bool(_CONTINUE_RE.match(str(text or "")))
+
+
 def decide_mode(text: str) -> dict:
     """auto 模式下按本轮文本判 work/human；用户固定则直接返回。"""
     try:
@@ -82,6 +146,44 @@ def plan(text: str = "") -> dict:
     except Exception:
         work_tier = None
 
+    # v6.41.72：会话粘滞——「继续/好的/你弄吧」沿用上轮 work+tier
+    _key = _sticky_key()
+    _st = _sticky_load() if _key else {}
+    _prev = _st.get(_key) if _key else None
+    _sticky_used = False
+    _tier_on_sticky = True
+    try:
+        _tier_on_sticky = bool(work_tier.tier_enabled()) if work_tier else True
+    except Exception:
+        _tier_on_sticky = True
+    _sc_now = _score(text)
+    _zero_signal = _sc_now["work"] == 0 and _sc_now["human"] == 0
+    if _key and _prev and (_is_continue(text) or _zero_signal) and _tier_on_sticky:
+        try:
+            _age = time.time() - float(_prev.get("ts") or 0)
+        except Exception:
+            _age = 1e9
+        if _age <= STICKY_WINDOW and _prev.get("mode") == "work" and _prev.get("tier"):
+            _sticky_used = True
+            md = {"mode": "work", "source": "auto",
+                  "why": "延续上轮工作模式（上轮 %s，%d 分钟前）" % (
+                      _prev.get("tier"), int(_age // 60))}
+            out["mode"] = "work"
+            try:
+                _ti = work_tier.TIER_INFO.get(_prev.get("tier")) if work_tier else None
+            except Exception:
+                _ti = None
+            out["tier"] = _prev.get("tier")
+            out["tier_name"] = (_ti or {}).get("name") or ""
+            out["tier_reasons"] = ["会话粘滞：沿用上轮 " + str(_prev.get("tier"))]
+            lines = ["【本轮判定】「%s」是继续型短句 → 沿用本会话上一轮的**工作模式 + %s** 档位"
+                     "（%s 分钟内有效）；不因短句把已定的深度打回 T1。"
+                     % (str(text or "").strip()[:20], _prev.get("tier"), int(STICKY_WINDOW // 60))]
+            if work_tier is not None and _ti and _ti.get("ask"):
+                lines.append("【工作档位】沿用 %s（%s）：%s。"
+                             % (_prev.get("tier"), _ti.get("name"), _ti.get("require")))
+            out["notice"] = "\n".join(lines)
+            return out
     md = decide_mode(text)
     out["mode"] = md["mode"]
 
@@ -124,4 +226,12 @@ def plan(text: str = "") -> dict:
                          % (tier, tinfo))
 
     out["notice"] = "\n".join(lines)
+    # v6.41.72：记录本会话上轮 mode+tier，供「继续」类短句粘滞。
+    # human 轮也要写（覆盖旧的 work 记录），否则做完情绪对话后「继续」还会误承 work。
+    if _key and not _sticky_used and not _is_continue(text):
+        if md.get("mode") == "work" and out.get("tier"):
+            _st[_key] = {"mode": "work", "tier": out["tier"], "ts": time.time()}
+        else:
+            _st[_key] = {"mode": md.get("mode") or "human", "tier": "", "ts": time.time()}
+        _sticky_save(_st)
     return out
