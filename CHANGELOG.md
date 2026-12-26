@@ -1,5 +1,20 @@
 # 更新日志
 
+## v6.41.78（2026-12-26）
+
+### 肥鱼（社交身体层）进「灵枢宿主适配插件」商店，可一键安装
+
+按用户要求：肥鱼不再只是「DSH 插件推荐」里的外挂介绍，而是进到插件商店的**宿主适配插件**区、带「安装」按钮、能真装。
+
+- `panels._BUILTIN_EXTENSIONS` 新增 **npm 型扩展**（`npm_pkg` 字段）：
+  - `dsh-fish-soul` 肥鱼 · 社交身体层（QQ/B站/抖音/语音/表情包）
+  - `dsh-im` DSH IM Bridge（灵枢 lingshu-im 的 IM 桥接）
+- 点「安装」→ `_install_npm_extension()`：查 npm registry → 下载 tarball → 用 growth_skills 的 `_safe_extract_tgz` 安全解包（防路径穿越）→ 落到 `~/.brain-memory/extensions/installed/<id>/`
+- 已安装卡片会显示安装目录与 `dsh plugin --profile desktop add <pkg>` 接入命令（`dsh_add` 字段）
+- 从「DSH 插件推荐」（`~/.brain-memory/plugin-store/social-channels.json` 与仓库种子）移除 `dsh-fish-soul` 与 `dsh-im`（leaving wechat fork 仍在推荐清单）
+- 实测：面板 API `/api/extensions` 列出 `dsh-fish-soul`（install_kind=npm）；POST install → 0.20.7 已下载到 `~/.brain-memory/extensions/installed/dsh-fish-soul/`（含 package.json/lib）
+- 新增 `测试/tests/test_fish_soul_extension.py` 5 例；`test_plugin_store_social.py` 计数对齐
+
 ## v6.41.77（2026-12-26）
 
 ### 自动落盘三件事 + 日记「今天发生了啥」（T6 团队四工作包）

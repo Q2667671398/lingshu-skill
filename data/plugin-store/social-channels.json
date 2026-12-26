@@ -1,25 +1,5 @@
 [
   {
-    "id": "dsh-fish-soul",
-    "name": "Fish Soul",
-    "title": "肥鱼 · 社交身体层（QQ / B站 / 抖音 / 语音 / 表情包）",
-    "url": "https://github.com/Britneycode/dsh-fish-soul",
-    "author": "Britneycode",
-    "license": "MIT",
-    "summary": "给灵枢配一个「会过日子的身体」：直连 SnowLuma/OneBot 收发 QQ（私聊+群聊、群默认拒绝要白名单）、B站私信与刷视频、抖音私信与刷视频；能听会说 QQ 语音、收藏表情包、学群里的梗；按功能选模型并统计花费；每周记忆存档 + 可选周记。",
-    "why": "灵枢管「是谁、记得什么、怎么判断」，肥鱼管「在 QQ/B站/抖音怎么说话、怎么主动找你」。两者互补：一个当大脑，一个当身体和社交层。装好后灵枢仍是记忆与人格内核，肥鱼负责社交触达。",
-    "tags": ["QQ", "B站", "抖音", "语音", "表情包", "群聊", "社交身体层"],
-    "install": "dsh plugin --profile desktop add dsh-fish-soul",
-    "steps": [
-      "安装插件并重启 DSH（需要 Node ≥ 22.5；抖音专用浏览器需常开 Windows 桌面）。",
-      "打开设置页 → 平台，按需勾选 QQ（SnowLuma/OneBot 11 WS）、B站（扫码登录）、抖音（专用浏览器扫码）。",
-      "QQ 群默认拒绝收发：要在「QQ 接入」里把群列进 groupAllowList，或显式打开「所有群」才回。",
-      "语音：模型 → 语音里分别开「听(stt)」「说(tts)」，各配一套 OpenAI 兼容 / 阿里百炼地址与 key。",
-      "表情包：把要用的表情放进专用工作区 _stickers/，她会自己学着发、学群里的梗。"
-    ],
-    "note": "社交渠道重度依赖平台风控（QQ 小号、B站 Cookie、抖音登录态），有封号与隐私风险；凭据只存本机，私密内容建议别走远程模型。"
-  },
-  {
     "id": "dsh-fish-soul-wechat",
     "name": "Fish Soul · 微信增强",
     "title": "微信渠道增强（在 QQ/B站/抖音之外加微信）",
@@ -28,7 +8,12 @@
     "license": "MIT",
     "summary": "dsh-fish-soul 的微信增强分支：用 agent-wechat 协议端 + OneBot 11 适配器，把微信也接进肥鱼的社交触达（和 QQ/B站/抖音并列）。",
     "why": "如果你的主要社交在微信，用这个分支就不必再单独搭一套微信接入。它是 fish-soul 的 fork，安装后与上游择一使用。",
-    "tags": ["微信", "OneBot", "渠道增强", "fork"],
+    "tags": [
+      "微信",
+      "OneBot",
+      "渠道增强",
+      "fork"
+    ],
     "install": "git clone https://github.com/Ender137585874/dsh-fish-soul-wechat && dsh plugin --profile desktop add ./dsh-fish-soul-wechat",
     "steps": [
       "克隆仓库到本机（或下载源码）。",
@@ -37,23 +22,5 @@
       "注意：这是第三方 fork，未在 npm 上架，更新需自己 git pull。"
     ],
     "note": "微信对自动化风控最严，务必用小号并留意封号风险；与上游 dsh-fish-soul 选一个装，别同时装两个角色。"
-  },
-  {
-    "id": "dsh-im",
-    "name": "DSH IM Bridge",
-    "title": "IM 桥接 · 让灵枢直接跑在 QQ/微信群里",
-    "url": "https://github.com/xmanrui/dsh-im",
-    "author": "xmanrui",
-    "license": "",
-    "summary": "把 DSH 会话桥接到 IM：群里的消息能直接驱动灵枢干活、灵枢的回复回到群里。灵枢的 lingshu-im 插件依赖它做通道三元组（群/会话/用户）与群友隐私保护。",
-    "why": "和 fish-soul 不同：fish-soul 是「一个人设角色在聊天」，这个是把灵枢的**能力**接进群——适合要让灵枢在群里当协作者/工具人的场景。",
-    "tags": ["QQ", "微信群", "IM 桥接", "灵枢 lingshu-im 依赖"],
-    "install": "dsh plugin --profile desktop add dsh-im",
-    "steps": [
-      "安装 dsh-im 并重启 DSH。",
-      "按 README 配置 OneBot/协议端连接。",
-      "灵枢侧启用 lingshu-im 插件即可在群里收发（群友隐私默认屏蔽，需白名单）。"
-    ],
-    "note": "群聊场景要注意群友隐私：灵枢 lingshu-im 默认不记群友隐私内容，按 owner 名单放行。"
   }
 ]

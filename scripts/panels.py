@@ -528,6 +528,25 @@ _BUILTIN_EXTENSIONS = [
               "lingshu-startup/；② 把整个目录复制到 Koishi/cordis 的插件目录并安装依赖；"
               "③ 在 Koishi 控制台「插件配置」里启用 lingshu-startup；"
               "④ 重启后机器人收到首条消息即自动注入灵枢记忆上下文。"},
+    # v6.41.78（用户要求）：社交身体层插件也进「宿主适配插件」商店（可一键安装到本地）。
+    # 注意：这些是 **DSH 插件**（装进 DSH 宿主本体），不是 AstrBot/Koishi 那种纯目录插件。
+    # 点「安装」= 从 npm 下载包内容到 ~/.brain-memory/extensions/installed/<id>/，
+    # 真正的宿主接入仍需在 DSH 里执行 `dsh plugin add`（面板进程不能安全自装进 DSH 并重启）。
+    {"id": "dsh-fish-soul", "host": "DSH（社交身体层）", "npm_pkg": "dsh-fish-soul",
+     "title": "肥鱼 · 社交身体层（QQ/B站/抖音/语音/表情包）",
+     "desc": "给灵枢配一个「会过日子的身体」：QQ（SnowLuma/OneBot 11）私聊群聊、B站/抖音私信、"
+             "语音收发、表情包与群梗。灵枢管记忆与判断，肥鱼管在社交软件里怎么说话、怎么主动找你。",
+     "usage": "① 点「安装」→ 插件内容下载到 ~/.brain-memory/extensions/installed/dsh-fish-soul/；"
+              "② 在 DSH 里执行 `dsh plugin --profile desktop add dsh-fish-soul` 并重启 DSH；"
+              "③ 设置页「平台」按需开 QQ/B站/抖音，群默认拒绝需加白名单；"
+              "④ 语音在「模型→语音」配 STT/TTS。社交渠道有平台风控风险，凭据只存本机。"},
+    {"id": "dsh-im", "host": "DSH（IM 桥接）", "npm_pkg": "dsh-im",
+     "title": "DSH IM Bridge（让灵枢跑在 QQ/微信群里）",
+     "desc": "把 DSH 会话桥接到 IM：群消息驱动灵枢干活、回复回群。灵枢 lingshu-im 插件依赖它做"
+             "通道三元组与群友隐私保护。和肥鱼不同：这是让灵枢能力进群当协作者。",
+     "usage": "① 点「安装」→ 下载到 ~/.brain-memory/extensions/installed/dsh-im/；"
+              "② 在 DSH 里执行 `dsh plugin --profile desktop add dsh-im` 并重启；"
+              "③ 按 README 配 OneBot/协议端；④ 灵枢侧启用 lingshu-im（群友隐私默认屏蔽，需白名单）。"},
 ]
 
 
@@ -772,13 +791,20 @@ def list_extensions() -> dict:
     items = []
     proj = brain.PROJECT_ROOT if hasattr(brain, "PROJECT_ROOT") else Path(__file__).resolve().parent.parent
     for spec in _BUILTIN_EXTENSIONS:
-        src = proj / spec["rel"]
+        # npm 型（dsh-fish-soul 等）：源不在本仓，靠 npm 下载；exists 恒视为可装
+        _is_npm = bool(spec.get("npm_pkg"))
+        src = (proj / spec["rel"]) if spec.get("rel") else (installed / spec["id"])
         entry = {
             "id": spec["id"], "title": spec["title"], "host": spec["host"],
             "desc": spec["desc"], "usage": spec.get("usage", ""), "source": "builtin",
-            "dir": str(src), "exists": src.is_dir(),
+            "install_kind": "npm" if _is_npm else "copy",
+            "npm_pkg": spec.get("npm_pkg", ""),
+            "dir": str(src), "exists": True if _is_npm else src.is_dir(),
         }
-        if src.is_dir():
+        # npm 型：给了 npm_pkg 的补一条「接进 DSH 的命令」，前端已安装卡可直接复制
+        if _is_npm:
+            entry["dsh_add"] = "dsh plugin --profile desktop add %s" % spec["npm_pkg"]
+        if spec.get("rel") and src.is_dir():
             entry.update(_extension_meta(src))
         # 已导出过？标记 installed，面板上显示「已安装」而不是重复导出
         entry["exported"] = (installed / spec["id"]).is_dir()
@@ -828,7 +854,12 @@ def list_extensions() -> dict:
 
 
 def export_extension(ext_id: str) -> dict:
-    """把内置适配插件复制到 brain.HOME/extensions/installed/（「从商店下载安装」）。"""
+    """把内置适配插件复制到 brain.HOME/extensions/installed/（「从商店下载安装」）。
+
+    npm 型（dsh-fish-soul 等，spec 带 npm_pkg）：从 npm 下载 tarball 解包到该目录；
+    其余（rel 指向本仓目录）：直接 copytree 复制。
+    真正接入宿主仍需用户手动搬运 / 执行 dsh plugin add——面板不能安全自装进宿主。
+    """
     if not _NAME_RE.match(ext_id or ""):
         raise ValueError("非法拓展名")
     spec = next((s for s in _BUILTIN_EXTENSIONS if s["id"] == ext_id), None)
@@ -836,16 +867,99 @@ def export_extension(ext_id: str) -> dict:
         raise ValueError(f"商店里没有这个拓展：{ext_id}")
     if brain.READONLY:
         raise PermissionError("记忆库当前只读，无法安装拓展。")
-    proj = brain.PROJECT_ROOT if hasattr(brain, "PROJECT_ROOT") else Path(__file__).resolve().parent.parent
-    src = proj / spec["rel"]
-    if not src.is_dir():
-        raise ValueError(f"拓展源目录不存在：{spec['rel']}")
     dst = brain.HOME / "extensions" / "installed" / ext_id
     if dst.exists():
         raise FileExistsError(f"已经安装过：{ext_id}（先删除再重装）")
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if spec.get("npm_pkg"):
+        return _install_npm_extension(spec, dst)
+    proj = brain.PROJECT_ROOT if hasattr(brain, "PROJECT_ROOT") else Path(__file__).resolve().parent.parent
+    src = proj / spec["rel"]
+    if not src.is_dir():
+        raise ValueError(f"拓展源目录不存在：{spec['rel']}")
     shutil.copytree(src, dst)
     return {"ok": True, "id": ext_id, "host": spec["host"], "installed_dir": str(dst)}
+
+
+def _install_npm_extension(spec: dict, dst: Path) -> dict:
+    """从 npm 下载扩展包并解包到 dst（npm tarball 下载 + 安全解包）。
+
+    复用 growth_skills 的 _safe_extract_tgz（同一套防路径穿越）。
+    失败抛 ValueError（面板会转成 400，前端 toast 可读）。
+    """
+    pkg = str(spec.get("npm_pkg") or "").strip()
+    if not pkg:
+        raise ValueError("npm 型拓展缺少 npm_pkg")
+    try:
+        import growth_skills as _gs
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"无法加载 npm 安装器：{exc}") from exc
+    meta = _npm_pkg_meta(pkg)
+    if not meta.get("ok"):
+        raise ValueError(f"npm 查询失败：{pkg}（{meta.get('error')}）")
+    tgz_url = meta["tarball"]
+    import urllib.request
+    tmp_dir = brain.HOME / "extensions" / ".npm-staging"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tgz = tmp_dir / f"{pkg.replace('/', '_')}-{meta['version']}.tgz"
+    try:
+        req = urllib.request.Request(tgz_url, headers={
+            "User-Agent": "lingshu-skill/6.41 (+https://gitee.com/htmcwy_0/lingshu-skill)"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+        tgz.write_bytes(data)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"npm 包下载失败：{exc}") from exc
+    try:
+        # 解包到临时目录，成功后再原子搬到 dst（避免半装）
+        stage = tmp_dir / f"stage-{pkg.replace('/', '_')}-{meta['version']}"
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        _gs._safe_extract_tgz(tgz, stage)
+        os.replace(str(stage), str(dst))
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"npm 包解包失败：{exc}") from exc
+    finally:
+        try:
+            tgz.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"ok": True, "id": spec["id"], "host": spec["host"],
+            "installed_dir": str(dst), "version": meta.get("version", ""),
+            "note": "内容已下载到本地；接入 DSH 请在 DSH 里执行 dsh plugin add %s" % pkg}
+
+
+def _npm_pkg_meta(pkg: str) -> dict:
+    """查任意 npm 包的最新版本与 tarball URL（带 UA/重试；失败返回 {ok:False}）。"""
+    import urllib.request
+    import urllib.error
+    url = "https://registry.npmjs.org/%s/latest" % pkg
+    _ua = "lingshu-skill/6.41 (+https://gitee.com/htmcwy_0/lingshu-skill)"
+    last = ""
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": _ua, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            dist = data.get("dist") or {}
+            ver = str(data.get("version") or "")
+            tb = str(dist.get("tarball") or "")
+            if not ver or not tb:
+                return {"ok": False, "error": "版本信息不完整"}
+            return {"ok": True, "version": ver, "tarball": tb}
+        except urllib.error.HTTPError as exc:
+            last = f"HTTP {exc.code}"
+            if exc.code in (403, 429, 502, 503) and attempt == 0:
+                time.sleep(2)
+                continue
+            return {"ok": False, "error": last}
+        except Exception as exc:  # noqa: BLE001
+            last = "%s: %s" % (type(exc).__name__, exc)
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            return {"ok": False, "error": last}
+    return {"ok": False, "error": last or "未知错误"}
 
 
 def open_folder(which: str) -> str:
