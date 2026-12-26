@@ -1889,6 +1889,14 @@ def _main(argv=None) -> int:
     p_style.add_argument("--save", action="store_true", help="把当前指标存成基线")
     p_style.add_argument("--limit", type=int, default=200, help="统计最近 N 条回复（默认 200）")
 
+    # v6.41.73：口语化打磨（去 AI 味）——借鉴 dsh-fish-soul 的 deAi
+    p_hz = sub.add_parser("humanize",
+                          help="口语化打磨：删 markdown/AI 自称/客服腔/动作描写，去 AI 味")
+    p_hz.add_argument("text", nargs="?", default=None, help="要打磨的文本（不给则读 stdin）")
+    p_hz.add_argument("--file", default=None, help="从文件读文本（- 表示 stdin）")
+    p_hz.add_argument("--max-chars", type=int, default=0, help="超长截到 N 字（0=不截）")
+    p_hz.add_argument("--json", action="store_true", help="输出 {text, changes}")
+
     # §4 P2-1：RSS/Atom 摄入（窄口径：本地文件或显式 URL 列表，默认不自动跑）
     p_rss = sub.add_parser("rss", help="RSS/Atom 摄入：本地 feed 文件或显式 URL 列表")
     rss_sub = p_rss.add_subparsers(dest="rss_cmd", parser_class=_BrainParser)
@@ -3842,6 +3850,34 @@ def _main(argv=None) -> int:
     if args.cmd == "watchdog":
         import watchdog
         return watchdog.run(args)
+
+    if args.cmd == "humanize":
+        import polish
+        _t = getattr(args, "text", None)
+        _f = getattr(args, "file", None)
+        if _f:
+            try:
+                _t = (sys.stdin.read() if _f == "-"
+                      else open(_f, "r", encoding="utf-8-sig", errors="replace").read())
+            except OSError as _e:
+                print("读文件失败：%s" % _e, file=sys.stderr)
+                return 2
+        if _t is None:
+            if not sys.stdin.isatty():
+                _t = sys.stdin.read()
+            else:
+                print("用法：brain.py humanize \"文本\" [--max-chars N] [--json]",
+                      file=sys.stderr)
+                return 2
+        r = polish.de_ai(_t, max_chars=int(getattr(args, "max_chars", 0) or 0))
+        if getattr(args, "json", False):
+            print(json.dumps(r, ensure_ascii=False))
+        else:
+            if r["text"]:
+                print(r["text"])
+            if r["changes"]:
+                print("（已改写：%s）" % "、".join(r["changes"]), file=sys.stderr)
+        return 0
 
     if args.cmd == "style":
         # B3：回复风格体检。只读会话 + 读/写 config 里的基线。

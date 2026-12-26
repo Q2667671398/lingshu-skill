@@ -193,6 +193,10 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     {"key": "speak_up_cooldown_min", "group": "水位与节奏", "label": "主动搭话冷却（分钟）",
      "kind": "int", "min": 0, "max": 1440, "step": 5,
      "hint": "两次主动搭话之间至少间隔多久，防刷屏"},
+    {"key": "speak_up_daily_quota", "group": "水位与节奏", "label": "主动搭话每日上限",
+     "kind": "int", "min": 0, "max": 50, "step": 1, "default": 3,
+     "hint": "每天最多主动开口几次（0=不限）。只有冷却时，15 分钟一次一天能说近百次，"
+             "这条兜住上限，防「一过冷却就连着说」。借鉴 dsh-fish-soul 的配额"},
     {"key": "use_index_memory", "group": "注入与预算", "label": "索引法记忆",
      "kind": "enum", "options": ["auto", "always", "off"],
      "hint": "注入只送一句索引+id，正文用 recall 取；auto=水位≥60% 才切（省 40%+ 注入量）"},

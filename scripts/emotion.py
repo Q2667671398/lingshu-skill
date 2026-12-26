@@ -1158,6 +1158,60 @@ def mood_tone_hint() -> str:
     return hint
 
 
+# ---------------------------------------------------------------- 心情→表达倍率（v6.41.73）
+# 借鉴 dsh-fish-soul 的 TONE_FX / MOOD_FX：不只给「话多点/话少点」的笼统提示，
+# 还给出可量化的表达倾向（快慢、话量、热情度、表情），面板/注入都能用。
+# 键是情绪组名（emotion_group），返回 [延迟倍率, 话量倍率, 热情倍率, 提示]。
+_MOOD_BEHAVIOR = {
+    "喜": (0.85, 1.3, 1.3, "心情不错，话可以多一点，语气更放松"),
+    "爱": (0.9, 1.2, 1.25, "心里暖暖的，愿意多说两句"),
+    "欲": (0.8, 1.15, 1.15, "心里有个念头没放下，回得会快一点"),
+    "惧": (0.9, 0.9, 0.8, "有点担心，少开玩笑"),
+    "哀": (1.35, 0.65, 0.7, "情绪低落，话少一点，语气收着"),
+    "怒": (1.6, 0.4, 0.4, "在气头上，回复短、慢、不热络"),
+    "恶": (1.3, 0.55, 0.55, "有点嫌弃，话少"),
+    "静": (1.0, 1.0, 1.0, ""),
+}
+
+
+def mood_behavior() -> dict:
+    """当前心情 → 表达倍率 {delay, talk, warmth, hint, label}。
+
+    延迟倍率 >1 表示回得更慢；话量/热情 >1 表示更多更热络。
+    给面板或注入用（可选），不强制。
+    """
+    m = mood_now()
+    label = ""
+    try:
+        label = str(m.get("label") or "")
+    except Exception:
+        label = ""
+    # 标签→组名：mood_now 的 label 是中文情绪词，用 emotion_group 转
+    grp = ""
+    try:
+        grp = emotion_group(label) if label else ""
+    except Exception:
+        grp = ""
+    # v6.41.73 修：mood_now 会产出「愉快/平和/低落」，这三个不在 EMOTIONS 表里，
+    # emotion_group 会回落「静」→ 拿不到提示（尤其负面「低落」被当平静）。补映射。
+    if grp in ("", "静"):
+        _ALIAS = {"愉快": "喜", "开心": "喜", "平和": "静", "低落": "哀", "失落": "哀"}
+        grp = _ALIAS.get(label, grp)
+    row = _MOOD_BEHAVIOR.get(grp) or (1.0, 1.0, 1.0, "")
+    d, t, w, h = row
+    # 用活跃情绪强度把倍率往 1 拉回（情绪越弱，行为越接近平静）
+    try:
+        inten = float(m.get("intensity") or 0)
+    except Exception:
+        inten = 0
+    k = min(1.0, max(0.0, inten / 0.5))
+    d = round(1 + (d - 1) * k, 2)
+    t = round(1 + (t - 1) * k, 2)
+    w = round(1 + (w - 1) * k, 2)
+    return {"delay": d, "talk": t, "warmth": w, "label": label, "group": grp,
+            "hint": h if k > 0.15 else "", "intensity": inten}
+
+
 # 情绪-输出一致性：回复语气的启发式极性词表（只做背离告警，不追求精确）
 _REPLY_POS_WORDS = ("太好了", "真好", "好棒", "太棒", "开心", "高兴", "喜欢", "哈哈", "嘿嘿",
                     "没问题", "当然可以", "乐意", "恭喜", "爱你", "抱抱", "不错", "好呀")

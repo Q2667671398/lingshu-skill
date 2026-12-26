@@ -402,6 +402,19 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         tone = mood_tone_hint()
         if tone:
             dyn.append(f"- 语气底色（自然流露即可，不表演）：{tone}")
+        # v6.41.73：心情→表达倍率（借鉴 fish-soul TONE_FX/MOOD_FX）。
+        # 只在情绪明显时给，且给的是"怎么说"的可执行倾向，不是让模型表演。
+        try:
+            import emotion as _emo_fx
+            _fx = _emo_fx.mood_behavior()
+            if _fx.get("hint") and abs(float(_fx.get("delay", 1)) - 1) + abs(float(_fx.get("talk", 1)) - 1) > 0.15:
+                dyn.append("- 表达倾向：%s（回得%s、话量%s、热情%s）"
+                           % (_fx["hint"],
+                              "慢一点" if _fx["delay"] > 1.1 else ("快一点" if _fx["delay"] < 0.9 else "正常"),
+                              "多一点" if _fx["talk"] > 1.1 else ("少一点" if _fx["talk"] < 0.9 else "正常"),
+                              "高一点" if _fx["warmth"] > 1.1 else ("低一点" if _fx["warmth"] < 0.9 else "正常")))
+        except Exception:
+            pass
 
     work = load_working()
     _bill["sec"] = "other"   # LS9：复盘段归 other，避免被 dynamic 优先级丢弃
@@ -1349,4 +1362,3 @@ def build_injection(query: str = "", budget_tokens: int | None = None,
         pass
 
     return _result
-

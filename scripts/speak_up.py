@@ -91,6 +91,14 @@ def cooldown_sec() -> float:
     return max(0.0, v) * 60.0
 
 
+def _day_key(now: float) -> str:
+    """本地日期键 YYYY-MM-DD（每日配额用）。"""
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(now))
+    except Exception:
+        return ""
+
+
 def is_question(text: str) -> bool:
     """这一轮用户是不是在提问/请求（那就别主动搭话，先回答）。"""
     return bool(_QUESTION_RE.search(str(text or "")))
@@ -165,6 +173,20 @@ def maybe(last_user_text: str = "", force: bool = False,
     if not force and now - last < cd:
         left = int((cd - (now - last)) / 60) + 1
         return {"triggered": False, "reason": f"冷却中（还需 {left} 分钟）"}
+    # v6.41.73（借鉴 dsh-fish-soul 的主动开口配额）：每天最多主动说 N 次，
+    # 防止冷却（15 分钟）一过就连说话——原实现只有冷却，一天上限 96 次。
+    # v6.41.73 修：0 必须表示「不限」，不能被 `or 3` 吞成 3（验证实测 quota=0 仍只触发 3 次）
+    try:
+        _qv = _cfg().get("speak_up_daily_quota")
+        _q = 3 if _qv is None or _qv == "" else int(_qv)
+    except (TypeError, ValueError):
+        _q = 3
+    _today = _day_key(now)
+    if st.get("day") != _today:
+        st["day"] = _today
+        st["day_count"] = 0
+    if not force and _q > 0 and int(st.get("day_count") or 0) >= _q:
+        return {"triggered": False, "reason": f"今日主动配额已用完（{_q} 次/天）"}
     if not force and rng.random() >= p:
         return {"triggered": False, "reason": f"掷骰子未中（p={p:.2f}）"}
 
@@ -225,6 +247,8 @@ def maybe(last_user_text: str = "", force: bool = False,
     st["last_at"] = now
     st["last_text"] = text
     st["count"] = int(st.get("count") or 0) + 1
+    st["day"] = _today
+    st["day_count"] = int(st.get("day_count") or 0) + 1
     _save_state(st)
     # 留痕：doctor / 面板日志能看到"它什么时候自己开过口"
     try:

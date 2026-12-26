@@ -1,5 +1,43 @@
 # 更新日志
 
+## v6.41.73（2026-12-26）
+
+### 借鉴 dsh-fish-soul：补「像人」的三块短板
+
+对照 fish-soul（npm 0.20.7，Britneycode/dsh-fish-soul）读源码后，取三处可落地的：
+
+#### ① 去 AI 味 `scripts/polish.py`（新）——借鉴 fish-soul `deAi` / `stripModelTags`
+- 灵枢原来只有 `style_check`（度量风格跑偏），没有**发出前改写**
+- `de_ai()`：删 markdown 壳 / AI 自称 / 客服腔套话 / 括号动作描写 / ≥2 个破折号 / 首先其次 / 标点残渣；整段套话返回空；`max_chars` 按段落到句末截断
+- `strip_model_tags()`：兜底剥掉漏进正文的 `<think>` / `<tool_response>` / `<|im_end|>` 等标签
+- CLI：`brain.py humanize "文本" [--max-chars N] [--json]`，`--file -` 读 stdin
+- 只在人味对话用，不自动改代码回复（代码回帖要 markdown）
+
+#### ② 心情→表达倍率 `emotion.mood_behavior()`——借鉴 `TONE_FX` / `MOOD_FX`
+- 原 `mood_tone_hint` 只有「话多点/话少点」的笼统话；新增量化倍率 `{delay, talk, warmth}` + hint，按 emotion_group 真实分组（喜/怒/哀/爱/静/惧/恶/欲）
+- 按当前活跃强度把倍率拉向 1（情绪弱就接近平静）
+- 已接进 `mem_inject` 拟人模式注入：情绪明显时多一行「表达倾向：…（回得慢一点、话量少一点…）」
+
+#### ③ 主动搭话每日配额——借鉴 fish-soul 配额
+- `speak_up.py` 原只有 15 分钟冷却（一天理论上能说近百次）
+- 新增 `speak_up_daily_quota`（默认 3/天，0=不限），`day_count` + `_day_key` 落状态；刷新日期自动重置；`force` 不受限
+- 面板设置新增该项（水位与节奏组）
+
+#### ④ 团队审计修掉的边界缺陷（polish.py / speak_up / emotion）
+- 截断：无句末标点时按 max_chars 硬截 + `…`；首句极短不再只剩残句；英文句点识别；总长严格 ≤ max_chars
+- AI 自称：加「引号 / 引述动词」前置守卫——`骗子会说「作为AI客服」`、`你怀疑过我是AI`、`你当我是AI啊` 不再被误删切碎
+- 嵌套 `<think>`：逐层剥最内层，不再泄漏内层之后的文字
+- ReDoS：标签正则 `[^>]*` 改为 `[^<>]{0,400}` 不跨 `<`，未闭合 `<think` 从 O(n²) 变线性
+- `extra` 对齐 JS 原版：`/re/flags` 才当正则、其余按字面；传 str 忽略
+- 未配对 `**` 清残渣；`looks_ai()` 空串/纯空白不再误判 True
+- `speak_up_daily_quota=0` 真正表示不限（原 `or 3` 把 0 吞成 3）
+- `mood_behavior` 补「愉快/平和/低落」→组名映射（原来回落「静」拿不到提示）
+
+#### ⑤ 新增测试
+- `测试/tests/test_polish_edge.py`（29 例边界 + 13 个缺陷探针，全部 FIXED）
+
+新增测试 `测试/tests/test_v73_fish_soul_borrow.py` 10 例，全过。
+
 ## v6.41.72（2026-12-26）
 
 ### ENV-02 面板健康告警 + 档位粘滞（「继续」不再把档位打回 T1）
