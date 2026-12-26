@@ -1,5 +1,14 @@
 # 更新日志
 
+## v6.41.80（2026-12-26）
+
+### 设置页：所有设置项都有默认值了（20 项 value/default 为 null 的修复）
+
+- 根因：`_default_of()` 只查 `core.DEFAULT_CONFIG`，而 20 个设置项（含 v6.41.74~77 新加的 5 个）不在那儿 → `default`/`value` 都是 null，前端数值框显示 "null"、默认值空白
+- 修：`_default_of(key, spec)` 先查 DEFAULT_CONFIG，缺失回退到 schema 自己的 `default`
+- 给 6 个 schema 没写 default 的项补上代码里的真实默认：`dream_local_extract=False`、`startup_use_serve=True`、`desire_maslow_enabled=True`、`activation_alarm_minutes=90`、`activation_desire_threshold=35`、`activation_emotion_intensity=0.6`
+- 结果：62 个设置项 default 全部非 null、value 全部非 null
+
 ## v6.41.79（2026-12-26）
 
 ### 「保留率」显示口径修正：从 28% → 81%（不改衰减算法）

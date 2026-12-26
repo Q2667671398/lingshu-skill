@@ -75,9 +75,9 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "choice", "choices": ["auto", "small", "large"],
      "hint": "small=关掉高风险自动能力（小模型建议）；auto=按需"},
     {"key": "dream_local_extract", "group": "记忆行为", "label": "做梦本地实体抽取",
-     "kind": "bool", "hint": "合并摘要附带簇内关联实体（纯本地词表，无 LLM 无网络），提高摘要可检索性（IDEA-09）"},
+     "kind": "bool", "default": False, "hint": "合并摘要附带簇内关联实体（纯本地词表，无 LLM 无网络），提高摘要可检索性（IDEA-09）"},
     {"key": "startup_use_serve", "group": "水位与节奏", "label": "startup 走常驻快路径",
-     "kind": "bool", "hint": "面板开着时 startup 优先从常驻服务拿注入包（省 ~150ms+消灭冷启动 5s），失败自动回退本进程（SPEED-2）"},
+     "kind": "bool", "default": True, "hint": "面板开着时 startup 优先从常驻服务拿注入包（省 ~150ms+消灭冷启动 5s），失败自动回退本进程（SPEED-2）"},
 
     # —— 向量与重排 ——
     {"key": "embed.timeout_sec", "group": "向量与重排", "label": "向量请求超时（秒）",
@@ -157,7 +157,7 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "hint": "每小时回归系数，默认 0.0016（半衰期约 18 天：86 分约 1 天掉 1 分、7 天掉 6 分）。调大=回落更快，"
              "调小=更迟钝。0.001 时约 12 天才掉 1 个整数点（几乎看不出变化）"},
     {"key": "desire_maslow_enabled", "group": "情绪与人格", "label": "六欲马斯洛抑制",
-     "kind": "bool",
+     "kind": "bool", "default": True,
      "hint": "借鉴 Psyche：低层欲望未满足会压制高层（安全欲低 → 求知欲/成就欲被压到 30 档），"
              "且情绪会派生修正六欲（难过时安全欲/连接欲自动下调）。关掉则六欲只按存储值+时间衰减显示"},
 
@@ -167,20 +167,20 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
      "kind": "bool", "default": True,
      "hint": "距上次活动超过设定间隔就提醒动一下。借鉴 Anima 的 Scheduler——只决定何时唤醒"},
     {"key": "activation_alarm_minutes", "group": "激活方式", "label": "闹钟间隔（分钟）",
-     "kind": "int", "min": 5, "max": 1440, "step": 5,
+     "kind": "int", "min": 5, "max": 1440, "step": 5, "default": 90,
      "hint": "闲置超过这么久才算「该动了」；太短会频繁触发，太长会像没脾气"},
     {"key": "activation_desire_enabled", "group": "激活方式", "label": "欲望激活",
      "kind": "bool", "default": True,
      "hint": "某欲长期未满足（低于阈值）就提醒——借鉴 ClawCreek 的 Drive：强度会积累，"
              "到条件时进入思考上下文"},
     {"key": "activation_desire_threshold", "group": "激活方式", "label": "欲望触发阈值",
-     "kind": "int", "min": 5, "max": 80, "step": 5,
+     "kind": "int", "min": 5, "max": 80, "step": 5, "default": 35,
      "hint": "欲望低于此值算「长期未满足」，会建议去做点相关的事"},
     {"key": "activation_emotion_enabled", "group": "激活方式", "label": "情绪激活",
      "kind": "bool", "default": True,
      "hint": "情绪强度或唤醒度超过阈值时激活——带着情绪说话，而不是平铺直叙"},
     {"key": "activation_emotion_intensity", "group": "激活方式", "label": "情绪触发强度",
-     "kind": "float", "min": 0.1, "max": 1.0, "step": 0.05,
+     "kind": "float", "min": 0.1, "max": 1.0, "step": 0.05, "default": 0.6,
      "hint": "情绪强度/唤醒度超过此值才算「值得带着」；调低=更容易被情绪驱动"},
     {"key": "activation_thought_enabled", "group": "激活方式", "label": "念头激活",
      "kind": "bool", "default": True,
@@ -261,8 +261,21 @@ def _get_path(cfg: dict, key: str, default=None):
     return node
 
 
-def _default_of(key: str):
-    return _get_path(core.DEFAULT_CONFIG, key)
+def _default_of(key: str, spec: dict | None = None):
+    """默认值：优先 core.DEFAULT_CONFIG，没有则回退到 schema 自己的 default。
+
+    v6.41.80：原来只查 DEFAULT_CONFIG → 很多设置项（含新加的）default/value 都是 None，
+    前端把「默认值」显示空、数值框变 "null"。schema 里明明写了 default 却没被用。
+    """
+    d = _get_path(core.DEFAULT_CONFIG, key)
+    if d is not None:
+        return d
+    sp = spec
+    if sp is None:
+        sp = next((s for s in CONFIG_SCHEMA if s.get("key") == key), None)
+    if sp and sp.get("default") is not None:
+        return sp.get("default")
+    return None
 
 
 def all_items() -> list[dict]:
@@ -271,8 +284,8 @@ def all_items() -> list[dict]:
     out = []
     for spec in CONFIG_SCHEMA:
         item = dict(spec)
-        item["value"] = _get_path(cfg, spec["key"], _default_of(spec["key"]))
-        item["default"] = _default_of(spec["key"])
+        item["value"] = _get_path(cfg, spec["key"], _default_of(spec["key"], spec))
+        item["default"] = _default_of(spec["key"], spec)
         out.append(item)
     return out
 
