@@ -118,6 +118,14 @@ def _is_continue(text: str) -> bool:
     return bool(_CONTINUE_RE.match(str(text or "")))
 
 
+def _idx_ge_t5(tier: str) -> bool:
+    """档位是否 ≥ T5（T5/T6 = 团队模式）。"""
+    try:
+        return str(tier).upper() in ("T5", "T6")
+    except Exception:
+        return False
+
+
 def decide_mode(text: str) -> dict:
     """auto 模式下按本轮文本判 work/human；用户固定则直接返回。"""
     try:
@@ -182,6 +190,9 @@ def plan(text: str = "") -> dict:
             if work_tier is not None and _ti and _ti.get("ask"):
                 lines.append("【工作档位】沿用 %s（%s）：%s。"
                              % (_prev.get("tier"), _ti.get("name"), _ti.get("require")))
+            # v6.41.74：T5/T6 沿用上轮时也要提醒团队模式
+            if _idx_ge_t5(_prev.get("tier")):
+                lines.append("【团队模式】沿用上轮团队模式：拆子任务并行做、你汇总复核后再交付。")
             out["notice"] = "\n".join(lines)
             return out
     md = decide_mode(text)
@@ -220,6 +231,10 @@ def plan(text: str = "") -> dict:
             lines.append("**请先用一句话告知用户**「这次按 %s 来，会做：%s」，"
                          "并**询问是否采用**；用户说不用或指定 T1~T6 其他档位，"
                          "就立刻按用户说的执行。" % (tier, tinfo))
+            if _idx_ge_t5(tier):
+                lines.append("【团队模式】这档要**开团队模式**：拆 2–5 个独立子任务并行做"
+                             "（子代理/并行工具），各自定产出与验收，最后由你汇总复核、"
+                             "交叉验证后再交付。")
         elif md["mode"] == "work":
             # 轻档且工程任务：只报一句，不打扰
             lines.append("【工作档位】本轮 %s（%s）—— 轻档直接做，不必逐次询问。"

@@ -1,24 +1,24 @@
 {
-  "version": "6.41.73",
+  "version": "6.41.74",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "b31c6799559aa308c5e6c81213324df1b9452fbaae0c291ab4229814f0aa3e82",
-      "size": 860877
+      "sha256": "0c8f7d0d1b9c51bc490743ad13beb1a38041011b9bb1fa2a0191693fd2b709e8",
+      "size": 861964
     },
     "README.md": {
-      "sha256": "615ed2d602f7ca88e68ace412f5bb8aeef3b204d842f72751f028e2c7e54557f",
+      "sha256": "2caf252fa5aea105e8e258d3cc6b6b03a90393269d18ee5510f1345b15f5ae9d",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "79abd98bc4e8bd87dd8bd9a853378bcdd89ada586229b705fecd9d3cbbc906c4",
+      "sha256": "acbc1a35771002a6bbf291b14543b863347f9c501f4a17b672617e6da50a83e0",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "3ef5bcefa90031ffc81b773cb98cc08d66fdcd9b35306ad7f0767ea3d3d90adf",
+      "sha256": "f4b6ae61c22768c2e15647f54d80f6181b9351bdfea6622f98ad9b4b426ae9ad",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "8ec04c2388d5eb48b56a8e7017f182749cb3013aec484823693d1173102ab668",
+      "sha256": "b7ec30f31e9a031d700eebca54d66187d9082948490a8409b92b519c1ed8a851",
       "size": 34623
     },
     "assets/lingshu-icon-192.png": {
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "2a3a1e68a86d65413a1796fd469603e2c4152c71adf0a140f0f502dd7d5612fb",
+      "sha256": "1846ecc07a6390d67971bb7cca254c710209e5a6a8ca3bc6eed63f8dad4dd4c4",
       "size": 2063
     },
     "scripts/activation.py": {
@@ -598,8 +598,8 @@
       "size": 6262
     },
     "scripts/turn_plan.py": {
-      "sha256": "bc7668a0e04ccc6588afb3a2a0a06cfa9f54c346bc8cedfe9ec7952cba74326b",
-      "size": 10837
+      "sha256": "e0e2fa6856137ecbc93f59e87fce824f2d2c8ddf7abe13f55e38e687dc5358f4",
+      "size": 11611
     },
     "scripts/update_dsh_copy.ps1": {
       "sha256": "46b66911e517c88c954931bcebd7c71a5def2443e797d57c61cd8b3db30a251d",
@@ -614,8 +614,8 @@
       "size": 7919
     },
     "scripts/work_tier.py": {
-      "sha256": "56744e8a11cfcfa4886da4319d2d522ae44c87cc537422f81720297d493c8ab6",
-      "size": 17594
+      "sha256": "fc1f98378b2c8425a503e126e7da6469ce7cd5589f5779a14905b056121f42ec",
+      "size": 21276
     },
     "start-panel.bat": {
       "sha256": "1f189106b4c25f28bc7159b740921d7dc48a7a3a5e54c30d8a06ee0e099b9657",
