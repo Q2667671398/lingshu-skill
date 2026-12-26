@@ -1,5 +1,25 @@
 # 更新日志
 
+## v6.41.76（2026-12-26）
+
+### 插件商店 · 社交渠道（QQ/B站/抖音/语音/表情包）上架 + 外置清单（更新不覆盖）
+
+- **`panels.py` 新增外置推荐清单**：`brain.HOME/plugin-store/*.json`，每次 `list_recommended_plugins()` 与内置 `_RECOMMENDED_PLUGINS` 合并（同 id 外置覆盖内置）。清单放在**用户数据目录**，灵枢更新（scripts/ 被替换）不会动它
+- 种子：`data/plugin-store/social-channels.json`（随 npm 包发布；用户目录为空时自动拷一次，之后归用户）
+- 上架 3 条社交渠道插件：
+  - `dsh-fish-soul`（肥鱼 · 社交身体层）：QQ（SnowLuma/OneBot 11）、B站、抖音、语音（STT/TTS）、表情包/群梗 — 与灵枢「大脑」互补
+  - `dsh-fish-soul-wechat`：微信增强 fork
+  - `dsh-im`：IM 桥接（灵枢 lingshu-im 通道依赖）
+- `package.json` files 加 `data/plugin-store/`（否则 npm 安装没有种子）
+- 实测：API `/api/recommended-plugins` 返回 7 条（4 内置 + 3 社交），种子自动落到 `~/.brain-memory/plugin-store/`
+
+#### 团队审计修掉的边界缺陷
+- 外置条目 id 为 dict/list → 原来 `eid in seen` 抛 TypeError 把整个商店接口打崩；现归一化为 str（非字符串复合 id 跳过）
+- 坏 json 永久挡 seed → 改为**按种子文件名**逐个补（已存在的不覆盖，原子写）
+- 同 id 覆盖改为**字段合并**（保留内置 install/steps/url），并支持 `disabled:true` 禁用条目
+- id 首尾空白归一（不再产生重复）；tags/steps 非 list 归一为 []；url 只留 http(s)（挡 javascript:）
+- 新增 `测试/tests/test_plugin_store_social.py` 21 例（含 8 例审计缺陷回归）
+
 ## v6.41.75（2026-12-26）
 
 ### T6 增「深度再深一层」：不止开团队，思考要比 T4 更深

@@ -214,7 +214,10 @@ def main(argv=None) -> int:
 
     # ① 校验/同步/清单：任一失败就停，别带着脏状态发版
     for name, cmd in steps:
-        rc, out, err = _run(cmd)
+        # v6.41.76：单测步骤耗时随测试数增长（177 例 ≈ 280s，已贴近旧 300s 上限，
+        # 机器一忙就超时把发版拦下）。给测试步骤独立放宽到 1200s，其余保持 300s。
+        _step_to = 1200 if ("单测" in name or "测试" in name) else 300
+        rc, out, err = _run(cmd, timeout=_step_to)
         tail = (out or err).strip().splitlines()
         print("[%s] %s %s" % ("OK" if rc == 0 else "失败", name,
                               tail[-1][:90] if tail else ""))

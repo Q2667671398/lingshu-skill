@@ -1,6 +1,6 @@
 {
   "name": "lingshu-skill",
-  "version": "6.41.75",
+  "version": "6.41.76",
   "description": "Brain-inspired persistent memory, persona and growth system for AI coding agents. Local-only, zero-dependency Python. Requires Python 3.10+.",
   "repository": {
     "type": "git",
@@ -41,7 +41,8 @@
     "docs/recovery.md",
     "docs/sdk.md",
     "docs/sidebar.md",
-    "docs/使用指南.md"
+    "docs/使用指南.md",
+    "data/plugin-store/"
   ],
   "scripts": {
     "prepack": "node scripts/run_py.js scripts/npm_prepack.py",

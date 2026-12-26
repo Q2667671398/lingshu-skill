@@ -74,6 +74,108 @@ def market_dir() -> Path:
     return d
 
 
+# v6.41.76：插件商店的**外置推荐清单**目录。
+# 为什么外置：_RECOMMENDED_PLUGINS 写死在 panels.py 里，灵枢一更新就被覆盖，
+# 用户自己加/改的推荐插件会丢。放到 brain.HOME/plugin-store（用户数据目录）
+# 后，发版不会动它；每次 list 时与本文件内置清单合并。
+STORE_DIR_NAME = "plugin-store"
+
+
+def store_dir() -> Path:
+    """插件商店外置清单目录：brain.HOME/plugin-store（懒创建）。"""
+    d = brain.HOME / STORE_DIR_NAME
+    if not brain.READONLY:
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+    return d
+
+
+def _store_seed_dir() -> Path:
+    """仓库自带的种子清单（data/plugin-store/）：用户数据目录为空时拷过去。"""
+    return Path(__file__).resolve().parent.parent / "data" / "plugin-store"
+
+
+def _seed_store_catalog() -> None:
+    """用户数据目录里还没有任何清单时，用仓库种子初始化一次（之后归用户）。"""
+    sd = store_dir()
+    if brain.READONLY or not sd.is_dir():
+        return
+    src = _store_seed_dir()
+    if not src.is_dir():
+        return
+    # v6.41.76 修：按「种子文件名是否已存在」逐个判断，而不是「目录里有没有任何
+    # json」——否则一个坏 json 会永久挡住一次性 seed。已存在的文件绝不覆盖（归用户）。
+    for f in sorted(src.glob("*.json")):
+        dst = sd / f.name
+        if dst.exists():
+            continue
+        tmp = dst.with_suffix(dst.suffix + ".seedtmp")
+        try:
+            # 原子写：先写临时文件再替换，进程被杀也不留半截文件
+            tmp.write_text(f.read_text(encoding="utf-8-sig"), encoding="utf-8")
+            os.replace(str(tmp), str(dst))
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def _load_store_entries() -> list:
+    """读 brain.HOME/plugin-store/*.json 里的推荐插件条目。
+
+    文件格式：JSON 数组（每条同 _RECOMMENDED_PLUGINS 的字段），或 {"plugins": [...]}。
+    坏文件/坏条目一律跳过（商店页绝不能被用户手改坏的数据弄崩）。
+    条目 id 一律**归一化为字符串**（dict/list/int 的 id 直接跳过或用 str），
+    避免 `eid in seen` 抛 TypeError 把整个商店接口打崩。
+    字段类型也做安全归一：tags/steps 非 list → 丢空；只保留已知字符串字段。
+    """
+    rows = []
+    try:
+        files = sorted(store_dir().glob("*.json"))
+    except OSError:
+        return rows
+
+    def _norm_entry(it: dict) -> dict | None:
+        raw_id = it.get("id")
+        if raw_id is None or isinstance(raw_id, (dict, list)):
+            return None           # 无 id / 复合类型 id：跳过
+        eid = str(raw_id).strip()  # int/float 也转字符串
+        if not eid:
+            return None
+        d = dict(it)
+        d["id"] = eid
+        # tags/steps 必须是 list，否则前端 .map 会 TypeError
+        if "tags" in d and not isinstance(d["tags"], list):
+            d["tags"] = []
+        if "steps" in d and not isinstance(d["steps"], list):
+            d["steps"] = []
+        # 其余展示字段非字符串时丢弃（避免把 dict 塞进 HTML 转义函数）
+        for k in ("name", "title", "url", "author", "license", "summary", "why", "install", "note"):
+            if k in d and not isinstance(d[k], str):
+                d.pop(k, None)
+        return d
+
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8-sig", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            data = data.get("plugins")
+        if not isinstance(data, list):
+            continue
+        for it in data:
+            if not isinstance(it, dict):
+                continue
+            ne = _norm_entry(it)
+            if ne is not None:
+                rows.append(ne)
+    return rows
+
+
 def _panel_path(root: Path, name: str) -> Path:
     """面板目录拼路径。name 已过正则校验，天然无路径分隔符，这里再防一层。"""
     if not _NAME_RE.match(name or ""):
@@ -590,8 +692,45 @@ _RECOMMENDED_PLUGINS = [
 
 
 def list_recommended_plugins() -> list:
-    """推荐 DSH 插件清单（面板「插件商店」页展示，只读）。"""
-    return [dict(x) for x in _RECOMMENDED_PLUGINS]
+    """推荐 DSH 插件清单（面板「插件商店」页展示，只读）。
+
+    v6.41.76：内置清单（_RECOMMENDED_PLUGINS）+ 外置清单（brain.HOME/plugin-store/*.json）
+    合并。同 id 时**字段覆盖**（外置只写要改的字段，其余沿用内置，避免整条丢了
+    install/steps 让卡片空掉）；外置条目可写 `"disabled": true` 禁用（内置/外置皆可）。
+    首次空目录时用仓库 data/plugin-store 的种子初始化一次。
+    """
+    _seed_store_catalog()
+    out = []
+    seen = {}
+    for x in _RECOMMENDED_PLUGINS:
+        d = dict(x)
+        seen[d.get("id")] = len(out)
+        out.append(d)
+    for x in _load_store_entries():
+        eid = x.get("id")
+        x = {k: v for k, v in x.items() if k not in ("disabled", "hidden")}
+        if eid in seen:
+            merged = dict(out[seen[eid]])
+            merged.update(x)
+            out[seen[eid]] = merged
+        else:
+            seen[eid] = len(out)
+            out.append(x)
+    # 禁用过滤：条目自带 disabled/hidden（内置里写或外置里写都算）
+    _dis = set()
+    for x in _RECOMMENDED_PLUGINS:
+        if x.get("disabled") or x.get("hidden"):
+            _dis.add(x.get("id"))
+    for x in _load_store_entries():
+        if x.get("disabled") or x.get("hidden"):
+            _dis.add(x.get("id"))
+    out = [x for x in out if x.get("id") not in _dis]
+    # URL 安全：只留 http(s)，挡 javascript: 之类的 scheme
+    for x in out:
+        u = x.get("url")
+        if isinstance(u, str) and not u.lower().startswith(("http://", "https://")):
+            x["url"] = ""
+    return out
 
 
 def list_recommended() -> list:

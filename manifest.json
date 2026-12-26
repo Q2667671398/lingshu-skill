@@ -1,24 +1,24 @@
 {
-  "version": "6.41.75",
+  "version": "6.41.76",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "8c534e83afdbc9cde6225de345d8233c5e74241f4e5c639be947ad3b260a14f7",
-      "size": 862808
+      "sha256": "26f148068aa063c05444fa6c193797edd4694733eca37914af5c48e7f97cd372",
+      "size": 864521
     },
     "README.md": {
-      "sha256": "50e61d2c34293866a4c0baac1a25d7c22b15d2f845bd79e35f169ba0e0c7ebc4",
+      "sha256": "f27afe81990b39f2e9b19b3ac6563221369b38466356fe6e37a6a9d0ead9f31e",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "4a550b9a04ec7a91b567d44fa148e8cd7af2186d550043074d627af6f45fba24",
+      "sha256": "94240535b941e5ab8a736786b86d1f46e6153ac7b5c60289180f20efb4b96548",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "5553c50641d4aaa0dd06cc7321b66534d6dde9797a7d0b2d8eb06f5616082dcc",
+      "sha256": "0e20b111083b87cddfa42a615a47ef1af90c56bedf3222303fd35435b6b4d0a0",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "c53f2a32013eef8734f1d55205675923551eb74ab89bc7ad72a3c6a4363ff58a",
+      "sha256": "857bd620d1606b5493fdfe544c28ed50ae45761426e07f4e0fada3e56f450824",
       "size": 34623
     },
     "assets/lingshu-icon-192.png": {
@@ -154,8 +154,8 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "8d8f2839fb69e3469798ced2fb1a08f74ac390e6c9bd8d8adcd52cd2cc63aa21",
-      "size": 2063
+      "sha256": "3b2ca63f9ef56393d37575f2c91c6e986e03f390167b61ed7f2797d4b8b868e9",
+      "size": 2089
     },
     "scripts/activation.py": {
       "sha256": "1c5731d8861adbaf5b127e66a86d09a7f32735e4c717b1337aca099b5f1eb481",
@@ -474,8 +474,8 @@
       "size": 5438
     },
     "scripts/panels.py": {
-      "sha256": "88a452eb26155a8289af69f5b4267cd09acde3442dfdc2326bdc0431aef92535",
-      "size": 40514
+      "sha256": "7e1da1413ea456c94796915aab5c9942d3d271e5e2e2e1cab7443f8bdbd9f5ec",
+      "size": 46071
     },
     "scripts/persona.py": {
       "sha256": "f38f0d3b75226d68394490966f7a5151b482ca5493e0e0129eef424a1a1ae4af",
@@ -502,8 +502,8 @@
       "size": 13891
     },
     "scripts/release.py": {
-      "sha256": "3023e7f009b27ea39c0f457ca798ca93f342a9889d13034268c29933135a57d8",
-      "size": 18779
+      "sha256": "7b391668f88472afd73ec48407f1a376153412d0978462084e56b3bc23514ebd",
+      "size": 19091
     },
     "scripts/retriever.py": {
       "sha256": "c660cee1b64d9d59c68be41395b9245a06e1f737f750b6272bd01c53725a1719",
