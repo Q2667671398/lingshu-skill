@@ -1,5 +1,36 @@
 # 更新日志
 
+## v6.41.77（2026-12-26）
+
+### 自动落盘三件事 + 日记「今天发生了啥」（T6 团队四工作包）
+
+用户要求：一件事结束 / 到水位线 / 重大事情 / 情绪波动稍大 → 落实进记忆；日记记今天发生了啥。
+
+#### ① `scripts/autosave.py`（新，WP-A）——落盘判定纯函数
+- `should_checkpoint(pct, thresholds)` → 水位档位 none/review/dream/escape/hard/force（兼容 65 与 0.65 两种口径）
+- `is_major_event(text)` → 大事判定（发布/上线/决定/合同/迁移…）
+- `emotion_spike(intensity, prev_intensity, threshold)` → 情绪大波动判定
+- `activity_summary(mems)` → 今日活动归纳
+- 纯函数无副作用，只用标准库；102 项自测通过
+
+#### ② `brain.py autosave` + 情绪自动落盘（WP-B）
+- CLI：`autosave --pct 65 / --text "上线发布了" / --apply / --json`（默认只看不写，--apply 才落检查点）
+- `emotion.feel()`：强度 ≥0.6 或 5 分钟内波动 ≥0.4 → 自动 `remember(kind="emotion")`；同 why 5 分钟内防重复；开关 `emotion_autosave_memory`（默认开）；快照情绪不触发；失败不影响情绪记录
+
+#### ③ 水位线自动落检查点（WP-D，`_cmd_check_context`）
+- 水位 ≥60% → 自动落一条轻量检查点记忆（`kind=episode, importance=0.5, tags=["水位检查点", ...]`），正文含水位数/建议清单/时间
+- 同档位 10 分钟内幂等不重复；换档位立即落；`checkpoint_autosave` 开关（默认开）；只读不写；原有建议输出一字未删；不自动跑 dream
+
+#### ④ 日记「今天发生了啥」（WP-C，`diary_voice.py`）
+- 新增 `today_events_section()` → `## 今天发生了啥`：大事 / 情绪 / 做成 三行（素材空则缺席）
+- 大事判定走 autosave（失败降级本地启发式）；今日情绪读 emotions.jsonl；不重复已有自动清单段；同日重编不叠加
+
+#### ⑤ 设置项
+- 面板「记忆行为」新增两个开关：`emotion_autosave_memory`、`checkpoint_autosave`
+
+#### ⑥ 测试
+- 新增 `测试/tests/test_diary_today_events.py`；全量 178/178 通过；静态检查零误报
+
 ## v6.41.76（2026-12-26）
 
 ### 插件商店 · 社交渠道（QQ/B站/抖音/语音/表情包）上架 + 外置清单（更新不覆盖）

@@ -1222,6 +1222,175 @@ def _cmd_channel(args) -> int:
         return 0
 
 
+# ---------------------------------------------------------------- 水位检查点（WP-D / LS3-269）
+#
+# 「上下文到达水位线就落实一条记忆」——原来 _cmd_check_context 只打印建议，全靠 AI 手动补记，
+# 一旦被截断就丢了。这里在 review(60%) 及以上时真正落一条**检查点记忆**：只记「水位 + 该做什么」，
+# 不擅自把未审核的大段内容写库（安全、非破坏）。开关 checkpoint_autosave（默认 true），
+# 只读模式绝不写；同一档位 10 分钟内只落一次（config.last_checkpoint_at + last_checkpoint_level），
+# 避免连续两次 63% 就刷出两条重复记忆。
+
+_WATERMARK_LEVEL_LABEL = {
+    "review": "清点",
+    "dream": "做梦",
+    "escape": "封存",
+    "hard": "硬线",
+    "force": "自救",
+}
+
+# 同一档位在这个时间窗内只落一次（秒）
+_WATERMARK_IDEMPOTENT_SEC = 600
+
+# 各档位「该做什么」——与原有 print 建议同一口径，写进检查点正文，压缩后也还能照着做
+_WATERMARK_ADVICE = {
+    "review": (
+        "约定 / 稳定偏好 / 身份事实 → remember --kind preference|fact --importance 8",
+        "情绪高点 / 关系推进 → remember --kind emotion --importance 6",
+        "自己想明白的道理 → remember --kind insight --importance 7",
+        '一次性过程细节怕丢 → capture "<原样粘贴>" --tag 会话',
+    ),
+    "dream": (
+        "python scripts/brain.py dream --auto（压的是记忆库，不减 DSH 对话上下文）",
+        "想真降对话上下文：开新会话，或等 DSH 自己触发 compaction",
+    ),
+    "escape": (
+        'python scripts/brain.py capture "<把这一段上下文粘进来>" --tag 逃生 --kind episode',
+    ),
+    "hard": (
+        "python scripts/brain.py dream --auto",
+        "python scripts/brain.py auto-archive",
+    ),
+    "force": (
+        "python scripts/brain.py auto-archive",
+        "python scripts/brain.py memory diagnose",
+        '让用户确认后 capture "<原文>" --tag 逃生 --kind episode',
+    ),
+}
+
+
+def _cfg_flag(cfg, key: str, default: bool = True) -> bool:
+    """读一个布尔开关：缺省回 default；"0/false/off/no/空串" 视为关（手改也不容易踩坑）。"""
+    if not isinstance(cfg, dict) or key not in cfg:
+        return default
+    val = cfg.get(key)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val != 0
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if not s:
+            return default
+        return s not in ("0", "false", "off", "no", "none")
+    return default
+
+
+def _safe_int(v, default: int = 0) -> int:
+    """把可能来自手改 config 的值安全转 int（坏值/None/bool 回 default，不抛）。"""
+    try:
+        if v is None or isinstance(v, bool):
+            return default
+        return int(float(v))
+    except (TypeError, ValueError):
+        return default
+
+
+def _write_watermark_checkpoint(used: float, level: str, reason: str, action: str):
+    """按水位档位落一条「检查点记忆」（幂等；只读/开关关闭时跳过）。
+
+    返回 None = 未到线（无需落盘）；否则返回状态 dict：
+      {status: written|skipped_readonly|skipped_switch|skipped_dup|failed, ...}
+    本函数只写一条**轻量检查点**（水位 + 建议清单 + 时间），不动未审核的大段内容。
+    """
+    if not level or level == "none" or level not in _WATERMARK_LEVEL_LABEL:
+        return None
+
+    label = _WATERMARK_LEVEL_LABEL[level]
+
+    # 只读模式绝不写库（与 remember 的只读闸一致，提前短路，别等它抛异常）
+    if _dep_b("READONLY"):
+        return {"status": "skipped_readonly", "label": label}
+
+    load_config = _dep_b("load_config")
+    cfg = load_config()
+
+    # 开关：默认开，显式关就完全不动
+    if not _cfg_flag(cfg, "checkpoint_autosave", True):
+        return {"status": "skipped_switch", "label": label}
+
+    # 幂等：同一档位 IDEMPOTENT_SEC 内只落一次（换档位则允许立即落——保命优先）
+    now = _safe_int(_dep_b("now_ts")(), 0)
+    last_level = str(cfg.get("last_checkpoint_level") or "").strip()
+    last_at = _safe_int(cfg.get("last_checkpoint_at"), 0)
+    if last_level == level and last_at and (now - last_at) < _WATERMARK_IDEMPOTENT_SEC:
+        return {"status": "skipped_dup", "label": label,
+                "remain": max(1, (_WATERMARK_IDEMPOTENT_SEC - (now - last_at)) // 60)}
+
+    # 组正文：水位 + 判定 + 该做什么（时间用本地时区）
+    when_str = time.strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        f"【水位检查点·{label}】上下文 {used:.0f}%",
+        f"时间：{when_str}",
+        f"判定：{reason or (label + '档')}",
+    ]
+    advice = _WATERMARK_ADVICE.get(level) or (() if not action else (action,))
+    if advice:
+        lines.append("该做的：")
+        lines.extend("  - " + a for a in advice)
+    body = "\n".join(lines)
+
+    try:
+        rec, _mode = _dep_b("memory").remember(
+            body, kind="episode", importance=0.5,
+            tags=["水位检查点", f"checkpoint:{level}"], source="checkpoint")
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _dep_b("log_event")("cli", f"水位检查点落盘失败：{exc}", level="warn")  # LS3-OBS
+        except Exception:
+            pass
+        return {"status": "failed", "label": label, "error": str(exc)}
+
+    mem_id = ""
+    if isinstance(rec, dict):
+        mem_id = str(rec.get("id") or "")
+
+    # 落盘成功才记幂等状态（锁内读改写，别覆盖别人刚写的 config）
+    try:
+        HOME = _dep_b("HOME")
+        with _dep_b("_locked")(HOME / "config.json"):
+            c2 = load_config()
+            c2["last_checkpoint_at"] = now
+            c2["last_checkpoint_level"] = level
+            _dep_b("atomic_json")(HOME / "config.json", c2)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _dep_b("log_event")("cli", f"水位检查点状态写入失败：{exc}", level="warn")
+        except Exception:
+            pass
+
+    return {"status": "written", "label": label, "id": mem_id}
+
+
+def _print_watermark_checkpoint(st: dict) -> None:
+    """把检查点落盘结果说清楚——让用户知道到底落没落、为什么没落。"""
+    if not isinstance(st, dict):
+        return
+    status = st.get("status")
+    label = st.get("label") or "水位"
+    if status == "written":
+        mid = st.get("id") or "（id 未知）"
+        print(f"  [检查点] 已自动落一条检查点记忆 {mid}（{label} 档，tags=水位检查点）")
+    elif status == "skipped_readonly":
+        print("  [检查点] 未落盘（只读模式，不写库）")
+    elif status == "skipped_switch":
+        print("  [检查点] 未落盘（开关 checkpoint_autosave 已关闭）")
+    elif status == "skipped_dup":
+        print(f"  [检查点] 未落盘（同一档位 {label} 10 分钟内已落过，幂等跳过，"
+              f"约 {st.get('remain', 10)} 分钟后可再落）")
+    elif status == "failed":
+        print(f"  [检查点] 落盘失败：{st.get('error', '未知错误')}（原有手工建议仍然有效）")
+
+
 def _cmd_check_context(args) -> int:
     # 依赖转发（v6.32.10 拆分）：调用期解析，函数体未改动。
     HOME = _dep_b("HOME")
@@ -1374,6 +1543,31 @@ def _cmd_check_context(args) -> int:
         print("    · 一次性过程细节，怕丢          → capture \"<原样粘贴>\" --tag 会话")
     else:
         print("  还早。但即记即存：约定、情绪高点、里程碑当时就 remember，不攒到做梦。")
+
+    # WP-D（LS3-269）：上面所有建议打印**全部保留**；这里只**追加**一个真正落盘的动作——
+    # 水位达到 review(60%) 及以上时，用 autosave.should_checkpoint 判档并按档落一条检查点记忆
+    # （幂等 / 只读安全 / 可开关）。落盘结果会明确打印，让用户知道到底做没做。
+    if used >= review:
+        try:
+            import autosave as _autosave
+            _judge = _autosave.should_checkpoint(pct=used)
+            _level = str(_judge.get("level") or "none")
+            _st = _write_watermark_checkpoint(
+                used, _level, str(_judge.get("reason") or ""), str(_judge.get("action") or ""))
+            if _st:
+                _print_watermark_checkpoint(_st)
+                # dream/75% 这一档：只**额外提示**可手动 dream，绝不自动跑
+                #（dream 压的是记忆库、耗时且有风险，任务要求「不确定就别自动」）。
+                # escape/hard/force 档原有 print 已是「先保命」的处置，不再叠加 dream 提示免混淆。
+                if _level == "dream":
+                    print("  [提示] 已达 dream 档：如需整理记忆库可手动 `dream --auto`；"
+                          "此处不自动执行（压的是记忆库、耗时且有风险）。")
+        except Exception as _e:  # noqa: BLE001
+            # 落盘判定/写入的任何异常都不能影响原有水位提示，仅记一条告警。
+            try:
+                log_event("cli", f"水位检查点判定失败：{_e}", level="warn")  # LS3-OBS
+            except Exception:
+                pass
     return 0
 
 

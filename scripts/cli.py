@@ -1543,6 +1543,136 @@ def _require_privileged(user, channel, cmd, action="") -> bool:
 # ---- 聊天平台通道子命令 ----
 
 
+# 级别 → 人话标签（与 autosave._LEVEL_LABEL 同口径；自带一份避免依赖私有名）
+_AUTOSAVE_LEVEL_LABEL = {
+    "none": "未到线", "review": "清点", "dream": "做梦",
+    "escape": "封存", "hard": "硬线", "force": "自救",
+}
+
+
+# ---------------------------------------------------------------- 自动落盘判定（LS3-267 WP-B）
+def _cmd_autosave(args) -> int:
+    """`brain.py autosave`：把 autosave 纯函数的判定结果翻成人话。
+
+    用法：
+      brain.py autosave --pct 65            # 按水位说该做什么（默认只看不写）
+      brain.py autosave --pct 65 --apply    # 达到清点线及以上时，真落一条检查点记忆
+      brain.py autosave --text "上线发布了"  # 判是不是「重大事情」
+      brain.py autosave --json              # 机器可读
+    都不带时自动读当前水位（tokenMeter / _pressure.json）。
+    """
+    import autosave as _as
+
+    cfg = load_config()
+    # 阈值：先取 config 的水位三线，再取 pressure 段的硬线/强制线（别名硬线 hard_at / 强制线 force_at）
+    thresholds = {}
+    for key in ("review_threshold", "dream_threshold", "escape_threshold"):
+        val = cfg.get(key)
+        if val is not None:
+            thresholds[key] = val
+    try:
+        _th = pressure_thresholds(cfg)
+        if _th.get("hard_at") is not None:
+            thresholds["hard_at"] = _th["hard_at"]
+        if _th.get("force_at") is not None:
+            thresholds["force_at"] = _th["force_at"]
+    except Exception:  # noqa: BLE001 —— 阈值取不到不该让判定整体失败
+        pass
+    thresholds = thresholds or None
+
+    result = {"ok": True}
+    lines = []
+    txt = (args.text or "").strip()
+
+    # ---- 1) 水位判定 ----
+    # 规则：传了 --pct 就按传入值判；什么都没传就自动读当前水位（读不到 → 交
+    # should_checkpoint(None) 给出「水位未知」，不报错）；只传 --text 时只看文本。
+    pct = args.pct
+    auto_pct = False
+    if pct is None and not txt:
+        try:
+            _rp = read_pressure(cfg)
+            if _rp and _rp.get("pct") is not None:
+                pct = _rp["pct"]
+                auto_pct = True
+        except Exception:  # noqa: BLE001
+            pct = None
+
+    if pct is not None or not txt:
+        chk = _as.should_checkpoint(pct=pct, thresholds=thresholds)
+        result["pct"] = (round(float(pct), 3)
+                         if isinstance(pct, (int, float)) else pct)
+        result["thresholds_source"] = "config" if thresholds else "default"
+        result["checkpoint"] = chk
+        try:
+            if pct is not None:
+                _f = float(pct)
+                _frac = _f / 100.0 if _f > 1.0 else _f
+                pct_disp = f"{max(0.0, min(1.0, _frac)) * 100:.1f}%"
+            else:
+                pct_disp = "未知"
+        except (TypeError, ValueError):
+            pct_disp = str(pct)
+        if not args.json:
+            if auto_pct:
+                lines.append("（未指定 --pct，用当前水位）")
+            elif pct is None:
+                lines.append("（没读到当前水位，可显式传 --pct 65）")
+            lines.append(f"上下文水位 {pct_disp} → 级别「{_AUTOSAVE_LEVEL_LABEL.get(chk['level'], chk['level'])}」")
+            lines.append(f"  该做什么：{chk['action']}")
+            lines.append(f"  为什么：{chk['reason']}")
+
+        # ---- --apply：到清点线及以上才真落一条检查点记忆 ----
+        if args.apply:
+            applied = {"attempted": True, "written": False}
+            if chk["level"] == "none":
+                applied["reason"] = "未到清点线，不落检查点"
+            elif READONLY:
+                applied["reason"] = "记忆库只读，未落盘"
+            else:
+                try:
+                    _memo_text = (
+                        f"水位检查点：上下文 {pct_disp}（级别「{_AUTOSAVE_LEVEL_LABEL.get(chk['level'], chk['level'])}」）；"
+                        f"建议：{chk['action']}；原因：{chk['reason']}"
+                    )
+                    _rec, _how = remember(
+                        _memo_text, kind="episode", importance=0.5,
+                        tags=["水位检查点", "autosave"], source="ai",
+                    )
+                    applied["written"] = True
+                    applied["how"] = _how
+                    applied["memory_id"] = (_rec or {}).get("id", "")
+                except Exception as _e:  # noqa: BLE001
+                    applied["reason"] = f"落盘失败：{_e}"
+            result["apply"] = applied
+            if not args.json:
+                if applied.get("written"):
+                    lines.append(f"  已自动落一条检查点记忆：{applied.get('memory_id', '')}"
+                                 f"（{applied.get('how', '')}）")
+                else:
+                    lines.append(f"  未落盘：{applied.get('reason', '')}")
+
+    # ---- 2) 重大事情判定 ----
+    if txt:
+        maj = _as.is_major_event(txt)
+        result["major_event"] = maj
+        result["text"] = txt[:200]
+        if not args.json:
+            _short = txt if len(txt) <= 40 else txt[:40] + "…"
+            if maj.get("major"):
+                lines.append(f"「{_short}」像重大事情（{maj.get('reason', '')}）")
+                lines.append("  → 建议立刻 remember 一条（kind=episode/insight，importance 0.7~0.85），"
+                             "以后 recall 得回来")
+            else:
+                lines.append(f"「{_short}」不像重大事情（{maj.get('reason', '')}）")
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("\n".join(lines))
+    return 0
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     argv = _override_home(argv)          # 支持 --home 全局换数据目录
@@ -1748,6 +1878,17 @@ def _main(argv=None) -> int:
     p_ck.add_argument("--dry-run", action="store_true", help="只看会写什么，不写库、不记状态")
     p_ck.add_argument("--force", action="store_true", help="即使和上次一致也写一条")
     p_ck.add_argument("--json", action="store_true")
+
+    # LS3-267 WP-B：自动落盘判定（纯函数 autosave）：水位 → 该做什么；文本 → 是否重大事情
+    p_as = sub.add_parser("autosave",
+                          help="自动落盘判定：按上下文水位/关键文本说该做什么（默认只看不写，--apply 才落盘）")
+    p_as.add_argument("--pct", type=float, default=None,
+                      help="上下文水位（0-1 小数或 0-100 百分数均可，如 65）；省略时自动读当前水位")
+    p_as.add_argument("--text", default="",
+                      help="要判断是不是「重大事情」的一句话/一段话")
+    p_as.add_argument("--apply", action="store_true",
+                      help="水位达到清点线及以上时，真的落一条检查点记忆（默认只提示不写盘）")
+    p_as.add_argument("--json", action="store_true", help="输出 JSON（机器可读）")
 
     # 「垃圾桶」规矩：AI 只移不删，用户自己清
     p_tr = sub.add_parser("trash", help="把文件/目录移进程序目录的「垃圾桶」（不删除，可找回）")
@@ -5595,6 +5736,9 @@ def _main(argv=None) -> int:
             print(f"  {i}. {line}")
         print("管理：user-rules add <规则> 追加 / user-rules clear 清空")
         return 0
+
+    if args.cmd == "autosave":
+        return _cmd_autosave(args)
 
     return 0
 

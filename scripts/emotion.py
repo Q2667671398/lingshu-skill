@@ -611,6 +611,63 @@ def feel(name: str, intensity: float = 0.6, why: str = "",
         rows = read_jsonl(HOME / "emotions.jsonl")
         rows.append(ev)
         write_jsonl(HOME / "emotions.jsonl", rows)
+
+    # —— 情绪大波动自动落一条记忆（LS3-267 WP-B / B2）——
+    # 情绪事件本身已经写进 emotions.jsonl（上面，绝不能因为这里失败而丢）。
+    # 这里只在「波动稍大」时补一条 kind=emotion 的记忆，让情绪高点也能被 recall/注入。
+    # 三重防护，保证「落盘失败绝不影响情绪记录本身」：
+    #   1) config 开关 emotion_autosave_memory（默认开，关掉整段跳过）
+    #   2) 全程 try/except 吞掉一切异常（只记日志）
+    #   3) 防重复：同一情绪流水里「同 why 的高强度事件」5 分钟内已存在 → 不重复落
+    # 快照（snapshot=True）不是新发生的情绪，不触发（否则每天一条快照会刷记忆）。
+    _autosaved = None
+    try:
+        if not snapshot and _cfg("emotion_autosave_memory", True):
+            import autosave as _as
+            _sp = _as.emotion_spike(intensity=eff, prev_intensity=pi)
+            if _sp.get("spike"):
+                # 读最近一段情绪流水判重（同 why 高强度事件 5 分钟内已有 → 不重复落）
+                _now = float(ev.get("ts") or ts_now)
+                _dedup = False
+                try:
+                    _win = 5 * 60  # 5 分钟
+                    for _e in read_jsonl(HOME / "emotions.jsonl"):
+                        if not isinstance(_e, dict) or _e.get("id") == ev.get("id"):
+                            continue
+                        try:
+                            _ets = float(_e.get("ts") or 0)
+                            _eint = float(_e.get("intensity") or 0)
+                        except (TypeError, ValueError):
+                            continue
+                        if abs(_now - _ets) > _win or _eint < 0.6:
+                            continue  # 太远或不够强，不算重复
+                        if _why:
+                            if str(_e.get("why") or "").strip() == _why:
+                                _dedup = True
+                                break
+                        elif str(_e.get("emotion") or "") == name:
+                            _dedup = True
+                            break
+                except Exception:  # noqa: BLE001 —— 判重失败不阻塞落盘
+                    _dedup = False
+                if not _dedup:
+                    # importance 按强度取 0.6~0.8（eff 0.6→0.6，1.0→0.8）
+                    _imp = min(0.8, max(0.6, 0.6 + max(0.0, eff - 0.6) * 0.5))
+                    _body = (f"情绪高点：{name}（强度 {float(ev.get('intensity') or eff):.2f}）"
+                             + (f"——{_why}" if _why else ""))
+                    import memory as _mem
+                    _rec, _how = _mem.remember(
+                        _body, kind="emotion", importance=round(_imp, 3),
+                        tags=["情绪高点", "自动落盘"], source="ai",
+                    )
+                    _autosaved = {"id": (_rec or {}).get("id", ""), "how": _how,
+                                  "importance": round(_imp, 3)}
+    except Exception as _e_as:  # noqa: BLE001 —— 绝不影响已写好的情绪记录
+        try:
+            log_event("emotion", f"情绪自动落记忆失败（不影响情绪记录）：{_e_as}", level="warn")
+        except Exception:  # noqa: BLE001
+            pass
+
     # —— 七情牵动六欲与感情状态机（自动微调）——
     # 情绪大类映射到欲望与独立感情向量（亲和度 A、信任度 T、冲突 C、长期倾向 S）
     grp = emotion_group(name)

@@ -47,6 +47,15 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     # —— 记忆行为 ——
     {"key": "emotion_auto_extract", "group": "记忆行为", "label": "对话后自动评价情绪",
      "kind": "bool", "hint": "封存时顺手写一条情绪事件（强度封顶，不猜）"},
+    # v6.41.77：自动落盘两开关（用户要求「情绪波动大 / 到水位线就落实进记忆」）
+    {"key": "emotion_autosave_memory", "group": "记忆行为", "label": "情绪波动大时自动落记忆",
+     "kind": "bool", "default": True,
+     "hint": "情绪强度 ≥0.6 或 5 分钟内波动 ≥0.4 → 自动 remember 一条情绪记忆（kind=emotion）。"
+             "同 why 的高强度事件 5 分钟内不重复落；只读/快照情绪不触发。关掉就不自动落。"},
+    {"key": "checkpoint_autosave", "group": "记忆行为", "label": "到水位线自动落检查点",
+     "kind": "bool", "default": True,
+     "hint": "check-context 时水位到清点线(60%)及以上 → 自动落一条轻量检查点记忆（kind=episode，"
+             "tags 含「水位检查点」）。同档位 10 分钟内只落一次（换档立即落）；只读不写。"},
     {"key": "session_state_cache", "group": "记忆行为", "label": "会话状态缓存",
      "kind": "bool", "hint": "库没变时复用上次注入文本，跨天首轮更快"},
     # LS3-260（v6.41.28）：下限 30 → 60。代码侧（memory.py 的 _inject_cache_load）

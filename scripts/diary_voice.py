@@ -20,7 +20,7 @@
 
 import re
 
-from core import _num, log_event, now_ts
+from core import _num, log_event, now_ts, read_jsonl, HOME
 from memory import heuristic_gist, display_text
 
 
@@ -295,6 +295,199 @@ def _one_liners(mems: list, exclude_texts: set) -> str:
     return "其余都是零碎：" + "、".join(uniq[:3]) + "，就不展开了。"
 
 
+# ============================================================================
+# v6.41.77：日记「今天发生了啥」段（大事 / 情绪起伏 / 做成的事）
+# ----------------------------------------------------------------------------
+# 用户反馈「日记今天发生了啥之类的你改进下」。cli.py 已有「今天做了哪些事」
+# 自动清单（今日记忆按重要性前 6 条的事实清单），本段不重复它：这里只取三样——
+# 大事（1 条）、情绪起伏（最强的一条真实情绪）、做成的事（重要洞见的摘要），
+# 用短 gist 呈现。素材全空 → 整段缺席；某一行没素材 → 只缺席那一行，不硬凑。
+# 大事判定优先用 autosave.is_major_event；该模块不在/未就绪 → 本地启发式降级。
+# ============================================================================
+
+def _today_start_ts(now=None) -> int:
+    """今天本地 0 点的时间戳。"""
+    ts = int(now if now is not None else now_ts())
+    lt = _t.localtime(ts)
+    return int(_t.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+
+
+def _read_today_emotions(start: int) -> list:
+    """只读今日（ts >= 今日 0 点）的情绪事件；读不到返回 []，绝不抛。"""
+    try:
+        from pathlib import Path
+        rows = read_jsonl(Path(HOME) / "emotions.jsonl")
+    except Exception:
+        return []
+    out = []
+    for r in rows or []:
+        if isinstance(r, dict) and _num(r.get("ts"), 0) >= start:
+            out.append(r)
+    return out
+
+
+def _major_event_fn():
+    """尝试拿 autosave.is_major_event；模块不存在/导入失败/没有该函数 → None（降级）。"""
+    try:
+        import autosave as _as
+        fn = getattr(_as, "is_major_event", None)
+        return fn if callable(fn) else None
+    except Exception:
+        return None
+
+
+def _is_major_event(m: dict, fn=None) -> bool:
+    """一条记忆算不算「大事」。
+
+    两个信号任一命中即算：① 本地重要性启发式（importance >= 0.7，或
+    insight/preference/habit >= 0.65，或带大事/里程碑类标签）；② 外部
+    autosave.is_major_event(text) 的判定。外部函数缺失 / 抛错 / 返回形状
+    不认识时只用本地启发式，绝不抛（autosave.py 可能还在写）。
+    """
+    imp = _num(m.get("importance"), 0.5)
+    kind = str(m.get("kind") or "")
+    tags = m.get("tags") or []
+    try:
+        tags = {str(x) for x in tags} if not isinstance(tags, str) else {tags}
+    except Exception:
+        tags = set()
+    if tags & {"大事", "里程碑", "突破", "重要"}:
+        return True
+    if imp >= 0.7:
+        return True
+    if kind in ("insight", "preference", "habit") and imp >= 0.65:
+        return True
+    if fn is not None:
+        try:
+            res = fn(str(m.get("text") or ""))
+        except Exception:
+            return False
+        if isinstance(res, dict):
+            return bool(res.get("major"))
+        if isinstance(res, bool):
+            return res
+    return False
+
+
+def _event_gist(m: dict, limit: int = 44) -> str:
+    """把一条记忆压成一句能读的事件摘要；纯噪声/残句返回 ""。"""
+    txt = str(m.get("text") or "").strip()
+    if not txt or txt.startswith("最近关于「"):
+        return ""
+    bare = re.sub(r"^(?:user|assistant|system|human|ai)\s*[：:]\s*", "", txt, flags=re.I).strip()
+    if not bare:
+        return ""
+    if re.match(r"^(?:中严重|严重|轻微|一般)[：:]", bare):
+        return ""
+    if re.search(r"Vision Router|semantic summary|attachment id|sha256:|trusted execution", bare, re.I):
+        return ""
+    g = heuristic_gist(bare, limit).strip().strip("。；;")
+    if len(g) < 4:
+        return ""
+    return g
+
+
+def today_events_section(mems: list, emotions_today: list | None = None,
+                         date_seed: int = 0, today_start: int | None = None,
+                         now: int | None = None) -> str:
+    """组装「今天发生了啥」段：大事 / 情绪起伏 / 做成的事。
+
+    参数：
+      mems            今日记忆（cli 传入的 mems 即可；内部再按 created >= 今日 0 点过滤）
+      emotions_today  今日情绪事件列表；None 时自动只读 emotions.jsonl 里 ts >= 今日 0 点
+      date_seed       日期种子（保留与 diary_voice 同签名；当前只作稳定排序/未来轮换）
+      today_start     今日 0 点时间戳；None 时按 now 本地零点算
+      now             当前时间戳；None 时用 now_ts()
+    返回：非空字符串（含 `## 今天发生了啥` 标题）或 ""（素材全空）。
+    """
+    try:
+        start = int(today_start) if today_start is not None else _today_start_ts(now)
+    except Exception:
+        start = 0
+
+    todays = []
+    for m in (mems or []):
+        if not isinstance(m, dict):
+            continue
+        c = m.get("created")
+        if c is None or _num(c, 0) >= start:
+            todays.append(m)
+    todays.sort(key=lambda x: -_num(x.get("importance"), 0.5))
+
+    # —— 大事：一条 ——
+    major_fn = _major_event_fn()
+    major_txt = ""
+    major_m = None
+    for m in todays:
+        if _is_major_event(m, major_fn):
+            g = _event_gist(m, 48)
+            if g:
+                major_txt, major_m = g, m
+                break
+
+    # —— 情绪起伏：最强的一条真实情绪（自动盘点快照不算起伏）——
+    if emotions_today is None:
+        emotions_today = _read_today_emotions(start)
+    best = None
+    for e in (emotions_today or []):
+        if not isinstance(e, dict):
+            continue
+        why = str(e.get("why") or "").strip()
+        emo = str(e.get("emotion") or "").strip()
+        if not emo or not why:
+            continue
+        if e.get("snapshot") or "快照" in why or why.startswith("每日"):
+            continue
+        if _num(e.get("ts"), 0) < start:
+            continue
+        if best is None or _num(e.get("intensity"), 0) > _num(best.get("intensity"), 0):
+            best = e
+    emo_txt = ""
+    if best is not None:
+        why = re.sub(r"^(?:user|assistant|system|human|ai)\s*[：:]\s*", "",
+                     str(best.get("why") or "").strip(), flags=re.I)
+        why = why.rstrip("。；;")
+        if len(why) > 64:
+            why = why[:64] + "……"
+        emo_txt = "「%s」——%s" % (str(best.get("emotion") or "").strip(), why)
+
+    # —— 做成的事：今天有"完成感"的产出，最多 2 条（不含大事那条）——
+    # 优先 insight/preference/habit/fact（洞见本身就是做成的事）；episode 只有带
+    # 明确的完成信号词（已发/上线/修复/跑通/通过…）才算「做成」，避免把闲聊当成就。
+    # 顺序：先高重要性的非 episode，再完成信号的 episode。
+    _DONE_CUE = re.compile(
+        r"(?:已发|发布|上线|投产|交付|完成|做完|修复|修好|跑通|通过|全绿|落地|搞定"
+        r"|部署|合并|写成|做好了|成功了)", re.I)
+    strong, episodes = [], []
+    for m in todays:
+        if m is major_m:
+            continue
+        kind = str(m.get("kind") or "")
+        imp = _num(m.get("importance"), 0.5)
+        g = _event_gist(m, 40)
+        if not g or g in strong or g in episodes:
+            continue
+        if kind in ("insight", "preference", "habit", "fact") and imp >= 0.5:
+            strong.append(g)
+        elif kind == "episode" and _DONE_CUE.search(str(m.get("text") or "")):
+            episodes.append(g)
+    ach = strong[:2]
+    if len(ach) < 2:
+        ach += episodes[:2 - len(ach)]
+
+    if not major_txt and not emo_txt and not ach:
+        return ""
+
+    lines = ["## 今天发生了啥"]
+    if major_txt:
+        lines.append("- 大事：" + major_txt)
+    if emo_txt:
+        lines.append("- 情绪：" + emo_txt)
+    if ach:
+        lines.append("- 做成：" + "；".join(ach))
+    return "\n".join(lines)
+
+
 def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
                 low_desires: list, aff_stage: str, ra_line: str,
                 lookback: list | None = None) -> str:
@@ -361,4 +554,14 @@ def diary_voice(mems: list, arc: dict, mood_label: str, date_seed: int,
         body.append(_pick(_NEUTRAL_CLOSERS, date_seed + 1))
     if ra_line:
         body.append("　　（" + ra_line + "）")
+    # v6.41.77：今天发生了啥（大事/情绪起伏/做成）——结构化附录，接在正文之后；
+    # 素材为空就整段不出现。cli.py 已在正文后追加「今天做了哪些事」事实清单，
+    # 这段放在它之前（由 cli 决定最终拼接顺序时也可再调整），不与清单重复。
+    try:
+        _ev_sec = today_events_section(mems, date_seed=date_seed)
+    except Exception as _e:  # 新段失败绝不拖垮正文
+        log_event("daily", f"今天发生了啥段失败（不影响正文）：{_e}", level="warn")
+        _ev_sec = ""
+    if _ev_sec:
+        body.append(_ev_sec)
     return "\n\n".join(p for p in body if p and p.strip())
