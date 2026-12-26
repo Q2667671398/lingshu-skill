@@ -1,5 +1,17 @@
 # 更新日志
 
+## v6.41.71（2026-12-26）
+
+### FIX-07 静态门禁收尾 + 修 4 个真实的面板 POST 接口 bug
+
+- 新增 `scripts/check_undefined_names.py`（纯标准库 AST，查未定义名；豁免星号导入/动态名；114 文件零误报），已接进 `.github/workflows/ci.yml`（py_compile 之后）与 `release.py`（发布门禁）
+- **静态检查顺带抓出 4 个真实 bug**：`/api/trash`、`/api/self-check`、`/api/persona/snapshots/delete`、`/api/persona/snapshots/trim` 前端全部用 POST 调，但代码只写在 `_route_get` 分支里且引用未定义的 `data` → 一律 404 或 NameError（面板「垃圾桶/自检/删快照/裁快照」四个按钮一直是坏的）
+  - 修法：提为 `_api_trash/_api_self_check/_api_persona_snapshot_delete/_api_persona_snapshot_trim`，注册进 `_POST_ROUTES`；GET 分支改为委托；三个写端点补进 `_WRITE_ENDPOINTS` 只读门控。实测四个端点均 200
+- 修 `/api/diag` 引用未定义 `_IDLE_LIMIT_S`（uptime 永远为 None）→ 改用新增 `_BOOT_TS`
+- 修 `web_research.py` 死分支引用未定义 `_len_hint`
+- 新增 `测试/tests/test_fix07_static_and_routes.py`（5 例）锁住路由注册与检查器零误报
+- 待办文档 `docs/待办-检查修复-2026-12-25.md` 全部勾选并补「处理结果」表（仅 ENV-01/ENV-02 留待做）
+
 ## v6.41.70（2026-12-25）
 
 ### 工作档位 v2：深度推演（借鉴《深度推演提示词 v2》）+ 修待办 FIX-03/04/06/07/09/10

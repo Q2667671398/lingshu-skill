@@ -68,6 +68,11 @@ jobs:
       - name: py_compile
         run: python -m compileall -q scripts
 
+      # v6.41.71（FIX-07）：未定义名静态检查（纯标准库 AST 实现，不依赖 ruff）。
+      # 抓 NameError 类运行时错误——compileall 只查语法，查不出「名字不存在」。
+      - name: undefined-names
+        run: python scripts/check_undefined_names.py
+
       # 隐私与功能单测：逐个直接运行（纯标准库，无 pytest 依赖）
       # 隔离 HOME：BRAIN_MEMORY_HOME/LINGSHU_GLOBAL_SKILLS 指向临时目录，不碰真实记忆库
       # 失败时把「哪一条测试挂了」直接打成 annotation（公开仓库可不带 token 读 annotations，

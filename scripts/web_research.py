@@ -122,7 +122,9 @@ def fetch(url: str, max_chars: int = 20000, timeout: float = 15.0) -> dict:
 
     def _stash(m):
         _code_slots.append(m.group(0))
-        return f"\x00CODE{_len_hint if False else len(_code_slots) - 1}\x00"
+        # v6.41.71：原来写的是 `_len_hint if False else len(_code_slots)-1`，
+        # `_len_hint` 根本没定义（死分支，静态检查会报未定义名）。直接化简。
+        return f"\x00CODE{len(_code_slots) - 1}\x00"
 
     body = re.sub(r"<pre[\s\S]*?</pre>|<code[\s\S]*?</code>", _stash, body, flags=re.I)
     t = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<!--[\s\S]*?-->", " ", body, flags=re.I)

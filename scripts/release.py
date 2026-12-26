@@ -138,6 +138,9 @@ def main(argv=None) -> int:
         ("同步 engine 副本", [sys.executable, "scripts/sync_engine.py"]),
         ("生成发布清单", [sys.executable, "scripts/make_manifest.py"]),
     ]
+    # v6.41.71（FIX-07）：未定义名静态检查进发布门禁——NameError 类问题
+    # （历史崩溃日志里 p_recall/_cfg_num/brain.exc 等）在发布前就拦下。
+    steps.insert(0, ("未定义名检查", [sys.executable, "scripts/check_undefined_names.py"]))
 
     # R5-10：记忆质量回归。有 QA 集与基线才跑，跌幅 >5pp 由 mem_bench 返回 1 拦下。
     # 放在同步/清单之前——质量退化的版本不该继续生成派生产物。

@@ -40,6 +40,9 @@ _WRITE_ENDPOINTS = {
     "/api/persona/suggest",
     "/api/persona/snapshots/rollback",  # 自动快照按 version 回滚（persona_snapshots.jsonl）
     "/api/persona/snapshots/create",
+    # v6.41.71：这三个是写操作（删/裁快照、自检修复），原来漏登只读门控
+    "/api/persona/snapshots/delete", "/api/persona/snapshots/trim",
+    "/api/self-check",
     "/api/persona/self-model",
     "/api/memory", "/api/memory/review", "/api/knowledge",
     "/api/note", "/api/skill",
@@ -85,6 +88,8 @@ _WRITE_ENDPOINTS = {
 # 最后活动时间：任何 HTTP 请求都会刷新它；空闲监控线程据此决定是否自动退出。
 # 用 list 包一层是为了在闭包里改值（模块级 float 改不了）。
 _LAST_ACTIVITY = [time.time()]
+# v6.41.71：进程启动时刻（模块导入时即定），/api/diag 的 uptime_s 用它算。
+_BOOT_TS = time.time()
 
 
 # 正在挂着的长轮询请求数：>0 说明还有标签页连着（哪怕它被节流、一条心跳都没发）。
@@ -1380,6 +1385,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "面板内部错误，详情见运行日志"}, 500)
 
     def _route_get(self):
+        # v6.41.71（FIX-07 静态检查发现）：GET 路由里原本没有 `data`，但
+        # /api/trash、/api/self-check、/api/persona/snapshots/delete、/trim
+        # 里写了 `(data or {}).get(...)` → 走到就是 NameError（这几个页面功能
+        # 一直报"面板内部错误"）。GET 无请求体，这里给个空 dict 兜底。
+        data = {}
         # Host/Origin 校验必须前置：任何 GET 响应都可能含 TOKEN（首页/面板 HTML），
         # 校验放后面就等于先让恶意站点的 DNS rebinding 请求拿到 token 再 403
         if not self._origin_ok():
@@ -1620,8 +1630,10 @@ class Handler(BaseHTTPRequestHandler):
                 "home": str(brain.HOME),
                 "home_writable": _w,
                 "readonly": brain.READONLY,
-                "uptime_s": int(time.time() - _LAST_ACTIVITY[0] + _IDLE_LIMIT_S)
-                    if "_IDLE_LIMIT_S" in dir() else None,
+                # v6.41.71（FIX-07）：原式引用未定义的 _IDLE_LIMIT_S，靠
+                # `"_IDLE_LIMIT_S" in dir()` 兜底恒为 None → 永远不给 uptime。
+                # 这里用进程启动时刻（模块级 _LAST_ACTIVITY[0] 的初值即导入时刻）。
+                "uptime_s": int(time.time() - _BOOT_TS),
             })
             return
         if path == "/api/ping":
@@ -1882,54 +1894,11 @@ class Handler(BaseHTTPRequestHandler):
         # v6.41.49：灵枢自检（用户要的「自检按钮」）
         # v6.41.50：垃圾桶（灵枢自带功能）——列清单 / 打开文件夹
         if path == "/api/trash":
-            try:
-                import trash as _trash_mod
-                _act = str((data or {}).get("action") or "").strip().lower()
-                _root = _trash_mod.trash_root()
-                if _act == "open":
-                    _p = panels.open_folder("trash")
-                    self._json({"ok": True, "path": _p})
-                    return
-                # list_trash() 返回 dict：{dir, exists, items:[{name,is_dir,size,mtime}], count}
-                try:
-                    _info = _trash_mod.list_trash() or {}
-                except Exception:
-                    _info = {}
-                self._json({"ok": True,
-                            "path": str(_info.get("dir") or _root),
-                            "exists": bool(_info.get("exists", _root.exists())),
-                            "count": int(_info.get("count") or 0),
-                            "items": (_info.get("items") or [])[:50]})
-                return
-            except Exception as _e:  # noqa: BLE001
-                self._json({"ok": False, "error": str(_e)[:200]}, 500)
-                return
+            _api_trash(self, path, data)
+            return
         if path == "/api/self-check":
-            try:
-                import self_check as _sc
-                _act = str((data or {}).get("action") or "").strip().lower()
-                if _act == "due":
-                    self._json(_sc.due_for_check())
-                    return
-                if _act == "fix":
-                    _rep = _sc.run_checks()
-                    _only = (data or {}).get("only")
-                    _r = _sc.apply_patches(
-                        _rep.get("checks"),
-                        only=[str(x) for x in _only] if isinstance(_only, list) and _only else None,
-                        dry_run=bool((data or {}).get("dry_run")))
-                    _sc.mark_checked()
-                    self._json({"ok": True, "patches": _r,
-                                "summary": _sc.run_checks().get("summary")})
-                    return
-                _rep = _sc.run_checks()
-                _rep["due"] = _sc.due_for_check()
-                _sc.mark_checked()
-                self._json(_rep)
-                return
-            except Exception as _e:  # noqa: BLE001
-                self._json({"ok": False, "error": str(_e)[:200]}, 500)
-                return
+            _api_self_check(self, path, data)
+            return
         if path == "/api/diagnostics":
             # 自诊断：死链 / 冲突未裁决 / 数据膨胀 / 淡忘可逆状态 / 来源归属完整率
             self._json(brain.diagnose())
@@ -2029,29 +1998,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         # v6.41.52（用户要求）：快照删除 / 裁剪 / 数量上限
         if path == "/api/persona/snapshots/delete":
-            try:
-                _ver = (data or {}).get("version")
-                _r = brain.delete_persona_snapshot(_ver)
-                _r["snapshots"] = brain.list_persona_snapshots(50)
-                _r["keep"] = brain._snapshot_keep() if hasattr(brain, "_snapshot_keep") else 0
-                self._json(_r)
-            except (ValueError, PermissionError) as _e:
-                self._json({"ok": False, "error": str(_e)}, 400)
-            except Exception as _e:  # noqa: BLE001
-                self._json({"ok": False, "error": str(_e)[:200]}, 500)
+            _api_persona_snapshot_delete(self, path, data)
             return
         if path == "/api/persona/snapshots/trim":
-            try:
-                _keep = (data or {}).get("keep")
-                _dry = bool((data or {}).get("dry_run"))
-                _r = brain.trim_persona_snapshots(
-                    int(_keep) if _keep not in (None, "") else None, dry_run=_dry)
-                _r["snapshots"] = brain.list_persona_snapshots(50)
-                self._json(_r)
-            except (ValueError, PermissionError) as _e:
-                self._json({"ok": False, "error": str(_e)}, 400)
-            except Exception as _e:  # noqa: BLE001
-                self._json({"ok": False, "error": str(_e)[:200]}, 500)
+            _api_persona_snapshot_trim(self, path, data)
             return
         if path == "/api/persona/snapshots/diff":
             ver = _int_param(url, "version", 0, 1, 100000)
@@ -2955,6 +2905,85 @@ def _api_persona_snapshot_create(self, path, data):
     ver = brain.save_persona_snapshot(p, action="snapshot", source="手动", why=label)
     brain.log_event("panel", f"手动拍摄人格快照 v{ver}（{label}）")
     self._json({"ok": True, "version": ver, "label": label, "snapshots": brain.list_persona_snapshots(50)})
+
+
+def _api_trash(self, path, data):
+    """垃圾桶：列清单 / 打开文件夹（v6.41.71 从 _route_get 提为正式 POST 接口）。"""
+    try:
+        import trash as _trash_mod
+        _act = str((data or {}).get("action") or "").strip().lower()
+        _root = _trash_mod.trash_root()
+        if _act == "open":
+            _p = panels.open_folder("trash")
+            self._json({"ok": True, "path": _p})
+            return
+        try:
+            _info = _trash_mod.list_trash() or {}
+        except Exception:
+            _info = {}
+        self._json({"ok": True,
+                    "path": str(_info.get("dir") or _root),
+                    "exists": bool(_info.get("exists", _root.exists())),
+                    "count": int(_info.get("count") or 0),
+                    "items": (_info.get("items") or [])[:50]})
+    except Exception as _e:  # noqa: BLE001
+        self._json({"ok": False, "error": str(_e)[:200]}, 500)
+
+
+def _api_self_check(self, path, data):
+    """灵枢自检（action: due / fix / 空=跑检查）。v6.41.71 补 POST 注册。"""
+    try:
+        import self_check as _sc
+        _act = str((data or {}).get("action") or "").strip().lower()
+        if _act == "due":
+            self._json(_sc.due_for_check())
+            return
+        if _act == "fix":
+            _rep = _sc.run_checks()
+            _only = (data or {}).get("only")
+            _r = _sc.apply_patches(
+                _rep.get("checks"),
+                only=[str(x) for x in _only] if isinstance(_only, list) and _only else None,
+                dry_run=bool((data or {}).get("dry_run")))
+            _sc.mark_checked()
+            self._json({"ok": True, "patches": _r,
+                        "summary": _sc.run_checks().get("summary")})
+            return
+        _rep = _sc.run_checks()
+        _rep["due"] = _sc.due_for_check()
+        _sc.mark_checked()
+        self._json(_rep)
+    except Exception as _e:  # noqa: BLE001
+        self._json({"ok": False, "error": str(_e)[:200]}, 500)
+
+
+def _api_persona_snapshot_delete(self, path, data):
+    """删一条人格快照（移垃圾桶）。v6.41.71：原来只在 GET 路由里，POST 404。"""
+    try:
+        _ver = (data or {}).get("version")
+        _r = brain.delete_persona_snapshot(_ver)
+        _r["snapshots"] = brain.list_persona_snapshots(50)
+        _r["keep"] = brain._snapshot_keep() if hasattr(brain, "_snapshot_keep") else 0
+        self._json(_r)
+    except (ValueError, PermissionError) as _e:
+        self._json({"ok": False, "error": str(_e)}, 400)
+    except Exception as _e:  # noqa: BLE001
+        self._json({"ok": False, "error": str(_e)[:200]}, 500)
+
+
+def _api_persona_snapshot_trim(self, path, data):
+    """裁剪人格快照到上限。v6.41.71：原来只在 GET 路由里，POST 404。"""
+    try:
+        _keep = (data or {}).get("keep")
+        _dry = bool((data or {}).get("dry_run"))
+        _r = brain.trim_persona_snapshots(
+            int(_keep) if _keep not in (None, "") else None, dry_run=_dry)
+        _r["snapshots"] = brain.list_persona_snapshots(50)
+        self._json(_r)
+    except (ValueError, PermissionError) as _e:
+        self._json({"ok": False, "error": str(_e)}, 400)
+    except Exception as _e:  # noqa: BLE001
+        self._json({"ok": False, "error": str(_e)[:200]}, 500)
 
 
 def _api_persona_mind(self, path, data):
@@ -4544,6 +4573,11 @@ _POST_ROUTES = {
         "/api/persona/rollback": _api_persona_rollback,
         "/api/persona/snapshots/rollback": _api_persona_snapshot_rollback,
         "/api/persona/snapshots/create": _api_persona_snapshot_create,
+        # v6.41.71：前端一直用 POST 调、但只写在 GET 分支 → 全部 404 / NameError
+        "/api/persona/snapshots/delete": _api_persona_snapshot_delete,
+        "/api/persona/snapshots/trim": _api_persona_snapshot_trim,
+        "/api/trash": _api_trash,
+        "/api/self-check": _api_self_check,
         "/api/persona/self-model": _api_persona_self_model,
         "/api/mind/weigh": _api_mind_weigh,
         "/api/emotion": _api_emotion,

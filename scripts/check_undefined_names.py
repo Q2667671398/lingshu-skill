@@ -209,6 +209,39 @@ class _Checker(ast.NodeVisitor):
                                       "col": node.col_offset})
 
 
+def _precollect_module(tree, scope: _Scope) -> None:
+    """先收集模块顶层的所有名字（def/class/赋值/import/for/with），
+    避免「函数 A 调用后面才定义的函数 B」被前向引用误报。"""
+    def _walk_target(t):
+        if isinstance(t, ast.Name):
+            scope.names.add(t.id)
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for e in t.elts:
+                _walk_target(e)
+        elif isinstance(t, ast.Starred):
+            _walk_target(t.value)
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope.names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                if a.name != "*":
+                    scope.names.add(a.asname or a.name.split(".")[0])
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in tgts:
+                _walk_target(t)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            _walk_target(node.target)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for it in node.items:
+                if it.optional_vars is not None:
+                    _walk_target(it.optional_vars)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            scope.names.add(node.name)
+
+
 def check_file(path: Path) -> list[dict]:
     try:
         src = path.read_text(encoding="utf-8-sig")
@@ -227,6 +260,7 @@ def check_file(path: Path) -> list[dict]:
                 return []
     lines = src.splitlines()
     ck = _Checker(path.name)
+    _precollect_module(tree, ck.module)
     ck.visit(tree)
     out = []
     for p in ck.problems:
