@@ -3459,7 +3459,8 @@ let pollFailCount = 0;   // 后台轮询连续失败计数（离线横幅用）
 
 // 地址栏 #页签 深链：首屏数据到位后再切（renderMemoryList 依赖 S.ov，早切会渲染空列表）
 const PANEL_TAB_IDS = ["overview", "memories", "persona", "knowledge", "notes", "skills",
-                       "emotion", "diary", "graph", "growth", "dream", "logs", "diag", "store", "ext"];
+                       "emotion", "diary", "graph", "growth", "dream", "logs", "diag", "store", "ext",
+                       "settings", "data"];   // v6.41.81：补上缺失的两个页签，否则 #settings 深链被打回概览
 function tabFromHash(){
   const t = (location.hash || "").slice(1);
   return PANEL_TAB_IDS.includes(t) ? t : "overview";
