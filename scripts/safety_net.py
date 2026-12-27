@@ -102,6 +102,18 @@ def _resolve(names) -> list:
     return out
 
 
+def _sha256_of(p) -> str:
+    """文件内容的 sha256（十六进制）；读不了返回空串。"""
+    try:
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
 def snapshot(reason: str = "write", names=None) -> str | None:
     """给受保护文件做 O(1) 硬链接快照，返回快照 id；失败返回 None（不阻断写入）。"""
     if not _enabled():
@@ -109,6 +121,26 @@ def snapshot(reason: str = "write", names=None) -> str | None:
     targets = _resolve(names or PROTECTED)
     if not targets:
         return None
+    # 2026-12-27（待办 #3 连带）：批量写（如一次 review discard 23 条）5 秒内会生成
+    # 20 份内容几乎一样的快照，把 .safety 撑爆。若最新一份快照的 sha256 与当前文件
+    # 完全一致，说明磁盘内容没变过 → 直接复用，不再造新快照。
+    # 只在**同一 reason** 下复用：不同 reason 代表不同操作意图，即使内容碰巧相同
+    # 也各留一份（审计价值不同）。
+    try:
+        _newest = sorted((x for x in snap_root().iterdir()
+                          if x.is_dir() and x.name != ".pruned"), key=lambda x: x.name)
+        if _newest:
+            _meta = _newest[-1] / "meta.json"
+            if _meta.is_file():
+                _md = json.loads(_meta.read_text(encoding="utf-8"))
+                _prev = _md.get("sha256") or {}
+                _same_reason = str(_md.get("reason") or "")[:120] == str(reason)[:120]
+                _same = _same_reason and bool(_prev) and all(
+                    _prev.get(p.name) == _sha256_of(p) for p in targets)
+                if _same:
+                    return _newest[-1].name
+    except Exception:
+        pass
     stamp = time.strftime("%Y%m%d-%H%M%S")
     base = snap_root()
     sid = f"{stamp}_{_slug(reason)}"

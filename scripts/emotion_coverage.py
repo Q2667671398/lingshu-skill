@@ -60,7 +60,12 @@ def _events(days: int = 30) -> list:
         return []
     now = datetime.now().timestamp()
     cut = now - max(1, int(days)) * 86400
-    return [r for r in rows if float(r.get("ts") or 0) >= cut]
+    # 2026-12-27（待办 #5）：**不算 snapshot**。每日自动盘点/每日快照写的「满足/平静」
+    # 是自动基线（每天固定一条，snapshot=True 本来就不参与 mood_now 聚合）；
+    # 把它们算进正负占比，会让「近 30 天 39 条全正面」变成假象——
+    # 实测 39 条里 22 条是每日自动盘点（全是满足）、5 条是每日快照，真实对话才 5 条。
+    return [r for r in rows
+            if float(r.get("ts") or 0) >= cut and not r.get("snapshot")]
 
 
 def coverage(days: int = 30) -> dict:

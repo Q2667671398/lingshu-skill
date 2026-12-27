@@ -4775,6 +4775,23 @@ def _is_browser_error_log(text: str) -> bool:
     return len(rest) < 20
 
 
+def _is_hollow_segment(text: str) -> bool:
+    """判断一段是不是「空壳」：只有说话人前缀 / 只有 Markdown 标记 / 只有标题，没有正文。
+
+    2026-12-27（待办 #2）：实测 102/1185 条碎片里，`user：`(5字)、`## 总览`(5字)、
+    `### 修法`(6字) 这类纯骨架被当成记忆。CAPTURE_MIN_LEN=4 拦不住它们（4 字就够长）。
+    判据：把说话人前缀、Markdown 标记(#/>/-/*)、空白、标点全剔掉后，剩余实质字符不足 4 个。
+    """
+    s = str(text or "").strip()
+    if not s:
+        return True
+    rest = _SPEAKER_RE.sub("", s)                       # 说话人前缀
+    rest = re.sub(r"^[#>*\-\s]+", "", rest)             # 行首 markdown 标记
+    rest = re.sub(r"[#>*`\-\s]", "", rest)              # 残留 markdown 标记
+    rest = re.sub(r"[\s\W_]+", "", rest)                # 标点/空白
+    return len(rest) < 4
+
+
 # 做梦机械聚合条目：`最近关于「X」的一组事情（N 条）：原文；原文；…`
 # 它不是结论，只是把 N 条原文用「；」连起来——对"以前做过吗"没有增量信息
 # （原文各自还在库里，recall 能单独取到），却会占满注入预算。真库实测占 6%。
@@ -4924,19 +4941,38 @@ def _split_segments(text: str) -> list:
     # 分隔线（---、***、===）当成硬边界
     text = re.sub(r"\n\s*(?:-{3,}|\*{3,}|={3,})\s*\n", "\n\n", text)
     segs, cur = [], []
+    # 2026-12-27（待办 #2）：Markdown 标题行不该单独成条。
+    # 实测 102/1185 条是碎片（`## 总览` 5 字、`### 修法` 6 字、`user：` 5 字）——
+    # 多行文档被逐行切，标题成了独立记忆。修法：标题行**不开新段**，挂起等下一行正文，
+    # 与正文合并成一条；若一段里只剩标题/说话人空壳（没有正文），在最后一步丢弃。
+    _pending_head = ""       # 挂起的标题行（等后续正文一起成段）
     for line in text.split("\n"):
         s = line.strip()
         if not s:
             if cur:
                 segs.append(" ".join(cur))
                 cur = []
+            _pending_head = ""
+            continue
+        # Markdown 标题（# ~ ######）：挂起，不单独成段；后面有正文时并进同一段
+        if re.match(r"^#{1,6}\s+\S", s) or re.match(r"^#{1,6}$", s):
+            if cur:
+                segs.append(" ".join(cur))
+                cur = []
+            _pending_head = s
             continue
         # 说话人切换：保留前缀到新段落（speaker attribution）
         if cur and _SPEAKER_RE.match(s):
             segs.append(" ".join(cur))
             cur = [s]
         else:
+            if _pending_head:
+                cur.append(_pending_head)
+                _pending_head = ""
             cur.append(s)
+    if _pending_head and not cur:
+        # 整段只有标题、没有任何正文——不单独存（纯碎片）
+        _pending_head = ""
     if cur:
         segs.append(" ".join(cur))
     out = []
@@ -4947,7 +4983,8 @@ def _split_segments(text: str) -> list:
         # 不经过这里，仍完整保留（可追溯性不受影响）。
         # 待办 #12：浏览器控制台 404/403 报错日志不是对话内容，写入入口直接拒收。
         if (len(s) >= CAPTURE_MIN_LEN and not _is_noise_text(s)
-                and not _is_browser_error_log(s)):
+                and not _is_browser_error_log(s)
+                and not _is_hollow_segment(s)):
             # LS3-150（v6.22.1）：超长段按语义边界再切（默认 800，正常对话不会触发）
             _cap = 800
             try:

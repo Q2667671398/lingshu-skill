@@ -96,7 +96,10 @@ def analyse(rec: dict) -> dict:
 
     issues = []
     # ① 幻觉风险：AI 派生 + 已确认 + 低置信
-    if (not src_user) and confirmed and (not conf_hi):
+    #    2026-12-27（待办 #4）：**episode 不算**——它是对话逐字记录（"user：你名字是什么时候
+    #    给你取得？"），不是"AI 推导出的结论"，谈不上幻觉。实测 6 条误报全是 episode。
+    _kind = str(rec.get("kind") or "")
+    if (not src_user) and confirmed and (not conf_hi) and _kind != "episode":
         issues.append("AI 派生却已确认且低置信（最易沉淀幻觉）")
     # ② 高价值沉底：高置信 + 在淡忘/归档层
     if conf_hi and not hot:

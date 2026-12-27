@@ -1697,6 +1697,8 @@ def _run(argv=None) -> int:
     a.add_argument("id")
     a.add_argument("--note", default="", help="验证方式/来源备注（如：官方文档/实测/引用来源）")
     a.add_argument("--level", choices=EVIDENCE_LEVELS, default=None, help="显式指定等级（默认自动+1）")
+    a = ks.add_parser("suspects", help="合理化检测：找出「证据比结论晚出现」的知识（只读）")
+    a.add_argument("--json", action="store_true")
     a = ks.add_parser("review-due", help="列出久未复盘的知识（只读，不改任何条目）")
     a.add_argument("--days", type=int, default=None,
                    help="超过多少天没动过就算到期（缺省取 config knowledge_review_days，默认 90）")
@@ -1994,6 +1996,20 @@ def _run(argv=None) -> int:
                 print(f"待审核 {len(rows)} 条（AI 整理产出，确认无误后再 knowledge confirm <id>）\n")
                 for r in rows:
                     _print_knowledge(r)
+            return 0
+        if args.act == "suspects":
+            # LS4-007 合理化检测：结论早于证据 → 疑似"先有结论再凑理由"（只报告，不判决）
+            r = rationalization_check()
+            if getattr(args, "json", False):
+                print(json.dumps(r, ensure_ascii=False, indent=2))
+                return 0
+            if not r.get("suspect"):
+                print(f"已检查 {r.get('checked', 0)} 条带证据的知识：没有发现「先有结论再凑理由」的迹象。")
+                return 0
+            print(f"已检查 {r.get('checked', 0)} 条，可疑 {len(r['suspect'])} 条（证据比结论晚出现）：")
+            for s in r["suspect"]:
+                print(f"  · {s['id']}  {s['title']}  （{s['later_evidence']}/{s['total_evidence']} 条证据晚于结论）")
+            print("\n这只是自省线索，不是判决；确认没问题可忽略。")
             return 0
         if args.act in ("confirm", "discard"):
             st = "confirmed" if args.act == "confirm" else "discarded"
@@ -2565,7 +2581,7 @@ def rationalization_check(knowledge_rows: list | None = None) -> dict:
         import memory as _mem
         for m in _mem.load_all():
             if m.get("id"):
-                mem_ts[m["id"]] = _num(m.get("created"), 0)
+                mem_ts[m["id"]] = brain._num(m.get("created"), 0)
     except Exception:
         pass
 
@@ -2578,7 +2594,7 @@ def rationalization_check(knowledge_rows: list | None = None) -> dict:
         src = [s for s in (k.get("source_ids") or []) if isinstance(s, str)]
         if not src:
             continue
-        k_ts = _num(k.get("created"), 0)
+        k_ts = brain._num(k.get("created"), 0)
         if not k_ts:
             continue
         checked += 1
