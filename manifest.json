@@ -1,24 +1,24 @@
 {
-  "version": "6.41.82",
+  "version": "6.41.83",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "75d55dc45d0b52fd39b2977d6eb4ba11cfcc873550d0c1f0d83d4463788dd0fc",
-      "size": 872918
+      "sha256": "96157d16ef231e78725acc1ebc62184f208669922ee6c1f50f2686d2241e80c2",
+      "size": 873534
     },
     "README.md": {
-      "sha256": "d034559938c174507a00fb2f8a0beb7f48ed55c5ead3dc4030d9f7a382bb40d6",
+      "sha256": "ad8a7e1e23edb15c87667df791da69a780dfca78d8c26276ebcdffeb54b60928",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "2d6e17461b07aa674f409420c6711ef121a8ad3a63274a59105c8e19daf7b654",
+      "sha256": "762d01ea0b763929ee1ee2294ba3b761a9c1f43916e98dc319091068d66c2645",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "bf9acf0575551de82c58acd924076e4647564918148fbebbc0f1301f9c036743",
+      "sha256": "f29dc8486816cef5896b03fcadb51f97fa0c2b5c3f26a8250548e39262fc70b8",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "d101a5d7a04ddd024d57336d8995819a5f6b1f4518eb0f00647db2a11dac0540",
+      "sha256": "c1fdf45a90747e5d9330288d72d73dd4e666bee4dbc7588a65ae25118f6152dd",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "f9a7bd6a86472eb1fe9b446c6452b091140de939acddccb3338a3be601225ca0",
+      "sha256": "aa4717172c9249f2e7a746b767fbc98c060d865505840bc02c951685bc288ace",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -246,8 +246,8 @@
       "size": 45586
     },
     "scripts/cli_tools.py": {
-      "sha256": "9c0d569105cba8dda41ffbfc303c6a5baff48a10126079e416a1fccc14650f4d",
-      "size": 81039
+      "sha256": "14b44584bef4dd0aa3cf390a3597df2dafa7d65716d902cc8a34929d95627009",
+      "size": 81523
     },
     "scripts/context_ab.py": {
       "sha256": "93f8cde2d1d53915d8905f201284cd5561b2d8d70a562b7d00f4c2320b96a5ec",

@@ -454,6 +454,14 @@ def _cmd_doctor(args) -> int:
                 except Exception:
                     expected = ""
                 if not zf.exists():
+                    # 老版本轮转只移走 zip、没带走 .sha256 → 12-16 留下 8 个孤儿侧车文件，
+                    # 被这里当「zip 缺失」报 WARN（假警报）。超过 2 天的孤儿按轮转遗留处理。
+                    try:
+                        _side_age = time.time() - sf.stat().st_mtime
+                    except OSError:
+                        _side_age = 0
+                    if _side_age > 2 * 86400:
+                        continue
                     notes.append(f"{zf.name} 缺失")
                     mismatch += 1
                 elif expected and hashlib.sha256(zf.read_bytes()).hexdigest() != expected:
