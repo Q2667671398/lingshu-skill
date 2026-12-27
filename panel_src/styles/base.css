@@ -87,12 +87,14 @@
   .set-row{
     display:flex;align-items:flex-start;gap:14px;padding:11px 0;
     border-bottom:1px solid rgba(255,255,255,.055);
+    /* 2026-12-27：控件始终靠右；窄窗口只换行，不再改成纵向堆叠。 */
+    flex-wrap:wrap;
   }
   .set-row:last-child{border-bottom:none}
-  .set-main{flex:1;min-width:0}
+  .set-main{flex:1 1 220px;min-width:0}
   .set-name{font-size:13.5px;font-weight:600}
   .set-hint{font-size:11.5px;color:var(--muted);opacity:.75;margin-top:3px;line-height:1.5}
-  .set-ctl{flex-shrink:0;display:flex;align-items:center;gap:8px;padding-top:2px}
+  .set-ctl{flex:0 0 auto;margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:2px}
   .set-ctl input[type=number]{width:92px;text-align:right}
   .set-ctl select{min-width:104px}
   .set-def{font-size:10.5px;color:var(--faint)}
@@ -102,9 +104,10 @@
   }
   /* 开关用原生 checkbox 放大一点，避免太小难点 */
   .set-ctl input[type=checkbox]{width:18px;height:18px;accent-color:var(--amber);cursor:pointer}
-  @media(max-width:640px){
-    .set-row{flex-direction:column;gap:8px}
-    .set-ctl{align-self:flex-start}
+  @media(max-width:380px){
+    /* 极窄屏：控件换到下一行，但保持右侧对齐（不再左对齐堆在下面）。 */
+    .set-row{gap:6px}
+    .set-ctl{width:100%;justify-content:flex-end}
   }
 
   /* 技能根目录里"目录不存在"的折叠摘要 */

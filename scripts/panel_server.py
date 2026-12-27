@@ -1446,6 +1446,10 @@ class Handler(BaseHTTPRequestHandler):
             # v6.33.1（C4）：内容哈希作 ETag——激活面板名/token 变了才会变，
             # 正常刷新命中 304，省掉 488KB 全量重传。
             _etag = '"%s"' % hashlib.sha256(_body).hexdigest()[:32]
+            # 破除旧页面缓存：追加一个静态标记后再算 ETag，
+            # 老浏览器里的旧设置页会因哈希变化重新拉取一次。
+            _body = _body + b'<!-- panel cache-bust: settings-fix -->'
+            _etag = '"%s"' % hashlib.sha256(_body).hexdigest()[:32]
             self._send(200, _body, "text/html; charset=utf-8", etag=_etag)
             return
         if path == "/manifest.webmanifest":

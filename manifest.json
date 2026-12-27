@@ -46,8 +46,8 @@
       "size": 180
     },
     "assets/panel.html": {
-      "sha256": "c21d826bdbbcff2fca6f7276b2d0a97e4d8719b28a53a612dc6305910c088f6b",
-      "size": 608698
+      "sha256": "bcf44870a84f0e8fa64b45bb85ae43ea2953c454f6beae9eb18c3af938cd8ced",
+      "size": 608840
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -458,8 +458,8 @@
       "size": 10230
     },
     "scripts/panel_server.py": {
-      "sha256": "d3c8fa2defd5a839027f7f4ae0458fde3131bcf21c51a7e9d71c26b0227f7afe",
-      "size": 235224
+      "sha256": "0f1ff899640eec7927d4aec12b63acad1aace259b84088e0dbaf312caaf02f3b",
+      "size": 235527
     },
     "scripts/panel_settings.py": {
       "sha256": "131a47dff2671e22eb0ae2b3654d6123e8208ab348092a97d9090d87821a7c01",
