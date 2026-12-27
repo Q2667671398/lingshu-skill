@@ -55,8 +55,13 @@ MIRROR_PART = "/astrbot_plugin_lingshu/engine/scripts/"
 TRASH_PART = "/垃圾桶/"
 
 LEVEL_HIGH, LEVEL_MEDIUM, LEVEL_LOW = "high", "medium", "low"
-LEVEL_ICON = {LEVEL_HIGH: "🔴", LEVEL_MEDIUM: "🟡", LEVEL_LOW: "🟢"}
-LEVEL_LABEL = {LEVEL_HIGH: "高", LEVEL_MEDIUM: "中", LEVEL_LOW: "低"}
+# 待办 #13：新增最低档 info——「仅由 brain.py 命名空间合并桥提供」的名字长期被标 🟢 low，
+# 168 条低危噪音把真高危全淹了、报告没人看。这类经 brain.py 入口运行**确实可用**，
+# 只有独立 import 本模块才 NameError；归到 info（不计入门禁、默认不输出），
+# 🔴/🟡 门禁保持（历史真抓到过 bug）。
+LEVEL_INFO = "info"
+LEVEL_ICON = {LEVEL_HIGH: "🔴", LEVEL_MEDIUM: "🟡", LEVEL_LOW: "🟢", LEVEL_INFO: "⚪"}
+LEVEL_LABEL = {LEVEL_HIGH: "高", LEVEL_MEDIUM: "中", LEVEL_LOW: "低", LEVEL_INFO: "提示"}
 
 # 吞异常的 except 类型名（裸 except 的 type 为 None）
 _CATCH_ALL_NAMES = {"Exception", "BaseException", "所有异常"}
@@ -511,7 +516,10 @@ class Resolver(ast.NodeVisitor):
         elif self.nameerror_depth > 0:
             level, reason = LEVEL_LOW, "位于 try 体内且该 try 有 `except NameError`——属于有意容忍的可选引用（需确认是否真有意）"
         elif in_bridge and not (self.unresolved_star or self.dynamic):
-            level, reason = LEVEL_LOW, (
+            # 待办 #13：合并桥提供的名字降为 info（见 LEVEL_INFO 注释）。
+            # 例外：本文件有 __main__ 入口时，独立运行必崩，仍算 low（该修）。
+            level = LEVEL_LOW if self.standalone else LEVEL_INFO
+            reason = (
                 "仅由 brain.py 的命名空间合并桥（globals().update）提供；"
                 "经 brain.py 入口运行可用，但独立运行/直接 import 本模块会 NameError")
             if self.standalone:
@@ -1186,8 +1194,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--md", default=None, help="把 Markdown 报告写到指定文件")
     ap.add_argument("--include-mirror", action="store_true", help="包含 astrbot_plugin_lingshu 镜像目录")
     ap.add_argument("--include-scratch", action="store_true", help="包含 _scratch 目录")
-    ap.add_argument("--min-level", default="low", choices=["high", "medium", "low"],
-                    help="只输出不低于该级别的条目（默认 low=全部）")
+    ap.add_argument("--min-level", default="low", choices=["high", "medium", "low", "info"],
+                    help="只输出不低于该级别的条目（默认 low=🔴🟡🟢；info 才含 ⚪ 合并桥提示）")
     ap.add_argument("--core", default=None, help="额外指定 core 模块路径（用于判定 core 导出名）")
     ap.add_argument("--no-bridge", action="store_true",
                     help="关闭 brain.py 命名空间合并桥识别（把所有经合并桥提供的名字也算未定义）")
@@ -1213,9 +1221,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     results = [analyze_source(f, rel_display(f), core_names, bridge_names, merged_files)
                for f in files]
 
-    # 级别过滤
+    # 级别过滤（待办 #13：默认 low 不再含 info 的合并桥提示，🔴/🟡 门禁不变）
     keep = {"high": {LEVEL_HIGH}, "medium": {LEVEL_HIGH, LEVEL_MEDIUM},
-            "low": {LEVEL_HIGH, LEVEL_MEDIUM, LEVEL_LOW}}[args.min_level]
+            "low": {LEVEL_HIGH, LEVEL_MEDIUM, LEVEL_LOW},
+            "info": {LEVEL_HIGH, LEVEL_MEDIUM, LEVEL_LOW, LEVEL_INFO}}[args.min_level]
     for r in results:
         r.findings = [f for f in r.findings if f.level in keep]
 

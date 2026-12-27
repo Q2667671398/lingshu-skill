@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,25 +31,66 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GIT = ROOT / ".git"
 
-# 远程地址里内嵌了推送凭据。重建 config 时必须带上，否则 push 会要用户名密码。
-DEFAULT_REMOTE = ("https://htmcwy_0:REDACTED_GITEE_TOKEN"
-                  "@gitee.com/htmcwy_0/lingshu-skill.git")
-DEFAULT_USER = ("溅笛", "2667671398@qq.com")
+# 待办 #9（凭据泄露）：**绝不把远程地址/令牌写进源码**——本文件会随 npm 包发到每个
+# 用户机器上。原来这里硬编码了带令牌的 gitee 地址（已脱敏为 REDACTED_GITEE_TOKEN），
+# 但仍属结构性隐患：任何人都能顺着它知道账号并诱导填回令牌。
+# 现在改为运行时从现有 `.git/config`（活的那份）读取；读不到就问环境变量；
+# 都没有就不写 remote（config 只需 core/user 段，git 会沿用已有 remote）。
+DEFAULT_REMOTE_ENV = ("LINGSHU_GIT_REMOTE", "GIT_REMOTE_URL")
 
-CONFIG_TEMPLATE = """[core]
+
+def _existing_remote() -> str:
+    """从现有 .git/config 里读出 remote url（原样，可能含凭据，只在内存里用、不落源码）。"""
+    cfg = GIT / "config"
+    try:
+        if cfg.is_file():
+            txt = cfg.read_text(encoding="utf-8", errors="replace")
+            import re as _re
+            m = _re.search(r'url\s*=\s*(\S+)', txt)
+            if m:
+                return m.group(1)
+    except OSError:
+        pass
+    for name in DEFAULT_REMOTE_ENV:
+        v = (os.environ.get(name) or "").strip()
+        if v:
+            return v
+    return ""
+
+
+def _existing_user() -> tuple[str, str]:
+    """从 .git/config 读 user.name/email；读不到就用占位（不写死真人姓名）。"""
+    cfg = GIT / "config"
+    name, email = "", ""
+    try:
+        if cfg.is_file():
+            txt = cfg.read_text(encoding="utf-8", errors="replace")
+            import re as _re
+            mn = _re.search(r'name\s*=\s*(.+)', txt)
+            me = _re.search(r'email\s*=\s*(\S+)', txt)
+            name = mn.group(1).strip() if mn else ""
+            email = me.group(1).strip() if me else ""
+    except OSError:
+        pass
+    return (name or (os.environ.get("GIT_USER_NAME") or "lingshu"),
+            email or (os.environ.get("GIT_USER_EMAIL") or "lingshu@localhost"))
+
+CONFIG_TEMPLATE_HEAD = """[core]
 \trepositoryformatversion = 0
 \tfilemode = false
 \tbare = false
 \tlogallrefupdates = true
 \tsymlinks = false
 \tignorecase = true
-[remote "gitee"]
+"""
+CONFIG_TEMPLATE_REMOTE = """[remote "gitee"]
 \turl = {remote}
 \tfetch = +refs/heads/*:refs/remotes/gitee/*
 [branch "main"]
 \tremote = gitee
 \tmerge = refs/heads/main
-[user]
+"""
+CONFIG_TEMPLATE_USER = """[user]
 \tname = {uname}
 \temail = {uemail}
 """
@@ -100,11 +142,16 @@ def repair(verbose: bool = True) -> tuple[bool, list[str]]:
         (GIT / "HEAD").write_text(f"ref: {ref}\n", encoding="utf-8")
         acted.append(f"重建 HEAD -> ref: {ref}")
     if "config" in gone:
-        (GIT / "config").write_text(
-            CONFIG_TEMPLATE.format(remote=DEFAULT_REMOTE,
-                                   uname=DEFAULT_USER[0], uemail=DEFAULT_USER[1]),
-            encoding="utf-8")
-        acted.append("重建 config（含 remote 凭据 + user 身份）")
+        # 待办 #9：remote 只在「现有 .git/config 或环境变量里有」时才写，
+        # 绝不把账号/令牌从源码里补回去（本文件会进 npm 包）。
+        _remote = _existing_remote()
+        _uname, _uemail = _existing_user()
+        _cfg = CONFIG_TEMPLATE_HEAD
+        if _remote:
+            _cfg += CONFIG_TEMPLATE_REMOTE.format(remote=_remote)
+        _cfg += CONFIG_TEMPLATE_USER.format(uname=_uname, uemail=_uemail)
+        (GIT / "config").write_text(_cfg, encoding="utf-8")
+        acted.append("重建 config（%s + user 身份）" % ("含 remote" if _remote else "无 remote，需自行补"))
     if "index" in gone:
         # index 不手写：让 git 按 HEAD 自己重建，它才知道每个文件的 blob hash
         rc, _, err = _run("reset", "-q")

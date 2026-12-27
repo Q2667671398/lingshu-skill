@@ -4750,6 +4750,31 @@ def _is_noise_text(text: str) -> bool:
     return len(rest) < 40
 
 
+_BROWSER_LOG_RE = re.compile(
+    r"Failed to load resource|the server responded with a status of \d{3}|dsh-app://[^\s:]+:\d+",
+    re.IGNORECASE,
+)
+
+
+def _is_browser_error_log(text: str) -> bool:
+    """判断一段文本是不是浏览器控制台报错（404/403 日志被当成记忆的真实事故）。
+
+    待办 #12：dsh-app 404 控制台日志（单条 777~793 字、重复 95~100%）曾被 capture 入库。
+    判据：命中控制台报错骨架后，把 URL / 报错句式 / 标点全剔掉——剩余的「真内容」
+    不足 20 字就判为纯报错日志，拒收。
+    """
+    s = str(text or "")
+    if not _BROWSER_LOG_RE.search(s):
+        return False
+    rest = re.sub(r"dsh-app://[^\s:]+:\d+", " ", s)
+    rest = re.sub(r"//app/api/[^\s:]+:\d+", " ", rest)
+    rest = re.sub(r"Failed to load resource", " ", rest, flags=re.IGNORECASE)
+    rest = re.sub(r"the server responded with a status of \d{3} \([^)]*\)", " ", rest,
+                  flags=re.IGNORECASE)
+    rest = re.sub(r"[\s\W_]+", "", rest)
+    return len(rest) < 20
+
+
 # 做梦机械聚合条目：`最近关于「X」的一组事情（N 条）：原文；原文；…`
 # 它不是结论，只是把 N 条原文用「；」连起来——对"以前做过吗"没有增量信息
 # （原文各自还在库里，recall 能单独取到），却会占满注入预算。真库实测占 6%。
@@ -4920,7 +4945,9 @@ def _split_segments(text: str) -> list:
         # P9 #58：跳过宿主注入样板（system-reminder / GUI URL / 审批提示）——
         # 它们不是对话内容，存成记忆只会污染库与审核队列。verbatim 原文归档
         # 不经过这里，仍完整保留（可追溯性不受影响）。
-        if len(s) >= CAPTURE_MIN_LEN and not _is_noise_text(s):
+        # 待办 #12：浏览器控制台 404/403 报错日志不是对话内容，写入入口直接拒收。
+        if (len(s) >= CAPTURE_MIN_LEN and not _is_noise_text(s)
+                and not _is_browser_error_log(s)):
             # LS3-150（v6.22.1）：超长段按语义边界再切（默认 800，正常对话不会触发）
             _cap = 800
             try:

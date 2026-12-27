@@ -58,6 +58,33 @@ def record(kind: str, msg: str, *, level: str = "warn", ctx: dict | None = None,
     except Exception as _e:
         core.log_event("failures", f"静默异常: {_e}", level="warn")  # LS3-OBS
         pass
+    # 待办 #4：真实故障（warn/error）顺手记一笔情绪——否则近 30 天 38 条情绪全正面，
+    # 环模负面象限永远空着，`emotion cool` 等负面机制从不触发（采样偏差，不是真的好）。
+    # 只在 warn/error 记、并按 kind 限频（同类 6 小时最多一次），避免刷屏。
+    if str(level or "").lower() in ("warn", "error", "critical"):
+        try:
+            _feel_on_failure(kind, row.get("msg") or "")
+        except Exception:
+            pass
+
+
+_LAST_FEEL: dict = {}
+
+
+def _feel_on_failure(kind: str, msg: str) -> None:
+    """失败时记一笔负面情绪（限频：同类 kind 6 小时内只记一次）。"""
+    now = time.time()
+    k = str(kind or "other")
+    if now - float(_LAST_FEEL.get(k) or 0) < 6 * 3600:
+        return
+    _LAST_FEEL[k] = now
+    import emotion as _emotion
+    # 按失败性质选情绪：超时/卡住 → 烦躁；其余报错 → 沮丧。强度压低（0.35），
+    # 失败的日常小毛病不该把整个人格拉成灰暗。
+    low = (msg or "").lower()
+    name = "烦躁" if ("timeout" in low or "超时" in low or "卡" in low) else "沮丧"
+    _emotion.feel(name, intensity=0.35,
+                  why=f"失败：{k} — {msg[:80]}", signal=f"{k} 出错")
 
 
 def _norm(msg: str) -> str:

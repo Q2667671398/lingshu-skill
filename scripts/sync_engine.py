@@ -34,7 +34,10 @@ ENGINE = ROOT / "scripts" / "astrbot_plugin_lingshu" / "engine"
 # 以前把它跳过，插件里就只剩一份跑不起来的面板产物。
 # run_tests.py 是开发期跑测入口（v3.54），桥接侧不需要，不进副本。
 SKIP = {"sync_engine.py", "make_manifest.py", "make_checksums.py",
-        "check_version.py", "make_plugin_zip.py", "run_tests.py"}
+        "check_version.py", "make_plugin_zip.py", "run_tests.py",
+        # 待办 #9：git_doctor.py 含 git 远程操作逻辑，只对开发仓库有意义，
+        # 不该进 AstrBot 插件副本、也不进 npm 包（见 package.json files 排除）。
+        "git_doctor.py"}
 
 # 随插件发布的文件副本（路径相对仓库根，保持同名同目录）。
 # assets/panel.html 是 panel_src 的构建产物：`panel_build.py --check` 保证源码↔产物一致，

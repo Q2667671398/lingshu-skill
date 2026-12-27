@@ -24,6 +24,10 @@ from pathlib import Path
 from core import *  # noqa: F401,F403
 
 
+class _SkipCheck(Exception):
+    """在 doctor 检查里「主动跳过」用：已 append 过 PASS 说明，不该被 except Exception 吞成 WARN。"""
+
+
 def _dep_b(name):
     """从 brain 的合并命名空间取业务函数（persona/emotion/mind 等）。"""
     import brain
@@ -526,6 +530,11 @@ def _cmd_doctor(args) -> int:
     try:
         import re as _re
         root = Path(__file__).resolve().parent.parent
+        # 待办 #5：安装副本（~/.trae-cn/skills/lingshu）不带 scripts/astrbot_plugin_lingshu/，
+        # 原来会把缺失的 metadata.yaml 报成 WARN 带用户进假故障。缺目录就跳过。
+        if not (root / "scripts" / "astrbot_plugin_lingshu" / "metadata.yaml").is_file():
+            checks.append(("version-matrix", "PASS", "无插件目录（安装副本），跳过三副本对账"))
+            raise _SkipCheck()
 
         def _ver_of(p: Path, pat: str) -> str:
             try:
@@ -558,6 +567,8 @@ def _cmd_doctor(args) -> int:
             detail += "（metadata.yaml 独立版本线，不参与比较）"
         status = "WARN" if (drift or missing) else "PASS"
         checks.append(("version-matrix", status, detail))
+    except _SkipCheck:
+        pass
     except Exception as e:
         checks.append(("version-matrix", "FAIL", str(e)))
 
@@ -586,6 +597,10 @@ def _cmd_doctor(args) -> int:
     try:
         import subprocess as _sp
         root = Path(__file__).resolve().parent.parent
+        # 待办 #5：无 scripts/astrbot_plugin_lingshu/ 时 sync_engine.py 必报漂移（安装副本），跳过。
+        if not (root / "scripts" / "astrbot_plugin_lingshu").is_dir():
+            checks.append(("engine-sync", "PASS", "无 AstrBot 插件目录（安装副本），跳过 engine 副本校验"))
+            raise _SkipCheck()
         r = _sp.run([sys.executable, str(root / "scripts" / "sync_engine.py"), "--check"],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         if r.returncode == 0:
@@ -594,6 +609,8 @@ def _cmd_doctor(args) -> int:
         else:
             first = next((l for l in (r.stdout or "").splitlines() if "不一致" in l), "副本漂移")
             checks.append(("engine-sync", "FAIL", f"{first}（跑 python scripts/sync_engine.py 修平）"))
+    except _SkipCheck:
+        pass
     except Exception as e:
         checks.append(("engine-sync", "WARN", str(e)))
 
@@ -622,6 +639,13 @@ def _cmd_doctor(args) -> int:
     # 从 134 个文件误变成 190 个（把临时文件全收进去）。根因未查明，
     # 但丢失的三个文件都是可重建的（objects/refs 从未丢），所以给一条能自愈的路。
     try:
+        # 待办 #5：安装副本没有 .git（也没有 objects/refs），git-integrity 会反复
+        # 报「修复后仍缺」并触发无意义重建。无 .git 就报 SKIP 而非 FAIL。
+        # 待办 #9：git_doctor.py 不进 npm 包，所以先判 .git 再 import（否则安装副本会 ImportError）。
+        _root = Path(__file__).resolve().parent.parent
+        if not (_root / ".git").exists():
+            checks.append(("git-integrity", "PASS", "无 .git（安装副本），跳过 git 完整性检查"))
+            raise _SkipCheck()
         import git_doctor
         _gone = git_doctor.missing()
         if not _gone:
@@ -636,6 +660,8 @@ def _cmd_doctor(args) -> int:
             else:
                 checks.append(("git-integrity", "WARN",
                                f"缺失 {'/'.join(_gone)}，已自动重建（{'；'.join(_acted)[:90]}）"))
+    except _SkipCheck:
+        pass
     except Exception as e:
         checks.append(("git-integrity", "WARN", f"自检失败：{e}"))
 

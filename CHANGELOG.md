@@ -1,5 +1,35 @@
 # 更新日志
 
+## v6.41.82（2026-12-27）
+
+### 清理 docs/待办-2026-12-26.md 的 13 条问题（9 条修完 + 1 条转人工）
+
+- **#1 self_check 说假话**：`_brain()` 把 stderr 拼进 stdout，doctor 有 FAIL 时 JSON 尾部混入
+  stderr → `Extra data` → 22 项体检被压成一条「解析失败」。改只返回 stdout，失败时把原文前 200 字写进 detail。
+  另修自检 CLI 把输出硬截断到 4000 字符（导致非合法 JSON），加 `--json` 全量输出。
+- **#2 水位按会话不生效**：插件写 `_pressure-<sid>.json`（下划线），`read_pressure` 只读全局
+  `_pressure.json` → 106 个 per-session 文件谁都不读。改优先读当前会话文件，回退全局。
+- **#3 README 数字**：设置页 58→62 项、CLI 命令 101→103，`check_docs.py` 回 exit=0。
+- **#4 情绪全正面**：`failures.record` 遇 warn/error 自动记一笔负面情绪（烦躁/沮丧，强度 0.35，
+  同类 6 小时限频一次），负面象限不再永远空着。
+- **#5 安装副本误报**：`doctor` 的 engine-sync / version-matrix / git-integrity 三项加前置判断——
+  无 `scripts/astrbot_plugin_lingshu/` 或无 `.git` 时报 PASS（跳过），不再把安装用户带进假故障。
+- **#6 housekeeping 清不到新文件**：glob 补 `_pressure*.json`（106 个只增不减）与
+  `_meta.json.*.tmp`（原子写残片）。
+- **#8 SKILL.md 台账指空气**：`docs/交接笔记-2026-12-16.md` → `docs/待办-<日期>.md`。
+- **#9 凭据泄露（代码侧）**：`git_doctor.py` 不再硬编码 gitee 远程/令牌/真人姓名，改为运行时读
+  现有 `.git/config` 或环境变量；该文件从 npm 包与 engine 副本中排除。
+  **仍需人工去 Gitee 吊销旧令牌**（历史 git 与已发布 npm 包里都还有）。
+- **#10 发版漏算 checksums**：`release.py` 流水线补「同步 SDK _mods」\(+\) 「重算 CHECKSUMS」两步，
+  并在提交前复验二者，任何一步不过就中止发布。
+- **#11 SDK _mods 漂移**：新增 `scripts/sync_sdk_mods.py`（`--check` 进发版门禁），实测修正
+  36 个缺失 + 44 个过时；新增 `测试/tests/test_sync_sdk_mods.py`（7 项断言）。
+- **#13 裸名告警 168 条噪音**：合并桥提供的名字降为新增的 `info` 档（默认不输出），实测
+  🟢 168 → 2（剩 2 条是 `growth.py` 的真未定义名）；🔴/🟡 门禁保持。
+- **#12 dust 4 条退化记忆**：capture 入口新增 `_is_browser_error_log`，拒收 dsh-app 404 控制台日志；
+  存量 4 条冷静期已 6 天，满 7 天后可 purge。
+- **#7 `.pruned` 54MB**：按「只移不删」规矩不动，等用户决定。
+
 ## v6.41.81（2026-12-27）
 
 ### 设置页渲染修复：设置容器脱离 view-settings，导致每个页签底部都重复渲染一遍设置

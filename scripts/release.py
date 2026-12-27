@@ -136,6 +136,10 @@ def main(argv=None) -> int:
     steps: list[tuple[str, list[str]]] = [
         ("版本一致性校验", [sys.executable, "scripts/check_version.py"]),
         ("同步 engine 副本", [sys.executable, "scripts/sync_engine.py"]),
+        # 待办 #10/#11：v6.41.78 发版漏重算 CHECKSUMS（24 个不一致）；SDK _mods
+        # 也长期没人同步。把这两步并进发版流水线，任何一步 --check 不过就中止。
+        ("同步 SDK _mods", [sys.executable, "scripts/sync_sdk_mods.py"]),
+        ("重算插件 CHECKSUMS", [sys.executable, "scripts/astrbot_plugin_lingshu/make_checksums.py"]),
         ("生成发布清单", [sys.executable, "scripts/make_manifest.py"]),
     ]
     # v6.41.71（FIX-07）：未定义名静态检查进发布门禁——NameError 类问题
@@ -249,6 +253,22 @@ def main(argv=None) -> int:
         print("[OK] manifest 已重算并通过复验")
     else:
         print("[OK] manifest 与文件一致")
+    # 待办 #10：提交前再验一次 CHECKSUMS 与 SDK _mods（v6.41.78 就是漏了 checksums）。
+    _rc_c, _out_c, _ = _run([sys.executable, "scripts/sync_sdk_mods.py", "--check"])
+    if _rc_c != 0:
+        print("[失败] SDK _mods 与 scripts/ 不一致，**不发布**：", file=sys.stderr)
+        for _cl in (_out_c or "").strip().splitlines()[-4:]:
+            print("   " + _cl[:110], file=sys.stderr)
+        return 1
+    print("[OK] SDK _mods 与 scripts/ 一致")
+    _rc_ck, _out_ck, _ = _run([sys.executable,
+                               "scripts/astrbot_plugin_lingshu/make_checksums.py", "--check"])
+    if _rc_ck != 0:
+        print("[失败] 插件 CHECKSUMS 与文件不一致，**不发布**：", file=sys.stderr)
+        for _cl in (_out_ck or "").strip().splitlines()[-4:]:
+            print("   " + _cl[:110], file=sys.stderr)
+        return 1
+    print("[OK] 插件 CHECKSUMS 与文件一致")
     _run(["git", "add", "-A"])
     # ⓪d v6.41.48：**隐私闸（用户要求）**——提交/推送前先扫待提交内容，
     # 发现用户姓名/个人路径/凭据/不该入库的文件就**中止发版**（fail-closed）。

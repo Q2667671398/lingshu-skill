@@ -1900,7 +1900,19 @@ def read_pressure(cfg: dict | None = None) -> dict | None:
         # 先读老机制文件：手工 check-context --used 写的值若新鲜，应**优先于**
         # tokenMeter——用户显式给的数就是"我比你准"。平时它陈旧/不存在，才用 token。
         legacy = None
+        # v6.41.82（待办 #2）：插件 `writePressure()` 现在按会话写 `_pressure-<sid>.json`
+        # （下划线，见 cordis-plugin/lingshu-cron/plugin.js:591），而这里原来只读全局
+        # `_pressure.json`（带点）→ 两端文件名对不上，实测 106 个 per-session 文件谁都不读。
+        # 修法：优先读当前会话的 per-session 文件，取不到再回退全局文件（兼容老采集器）。
+        # 选择「补读取端」而不是「删写入端」：per-session 能隔离多窗口水位，是更好的设计。
         path = HOME / _PRESSURE_FILE
+        _sid_env = _session_id_env()
+        if _sid_env:
+            _per = HOME / f"_pressure-{_pressure_sid(_sid_env)}.json"
+            _per_ok = _per.is_file()
+            if _per_ok and (not path.exists()
+                            or _per.stat().st_mtime >= path.stat().st_mtime):
+                path = _per
         if path.exists():
             try:
                 raw = json.loads(path.read_text(encoding="utf-8-sig"))

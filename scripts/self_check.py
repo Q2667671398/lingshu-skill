@@ -40,12 +40,17 @@ REPAIR_LOG = "self_repair.jsonl"
 
 
 def _brain(*args: str, timeout: int = 120) -> tuple[int, str]:
-    """跑 brain.py 子命令，返回 (rc, stdout)。"""
+    """跑 brain.py 子命令，返回 (rc, stdout)。
+
+    v6.41.82（待办 #1）：**只返回 stdout**。原来 rc≠0 时把 stderr 拼到 stdout 后面，
+    而 doctor 只要有 FAIL 就 rc≠0 → 下游 `json.loads` 拿到「JSON + 尾巴」直接抛
+    `Extra data`，doctor 的 20+ 项被压成一条「doctor JSON 解析失败」，自检等于在撒谎。
+    """
     try:
         r = subprocess.run([sys.executable, str(SCRIPTS / "brain.py"), *args],
                            cwd=str(ROOT), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
-        return r.returncode, (r.stdout or "") + (r.returncode and (r.stderr or "") or "")
+        return r.returncode, (r.stdout or "")
     except subprocess.TimeoutExpired:
         return 124, "超时"
     except OSError as exc:
@@ -63,9 +68,11 @@ def _doctor_checks() -> list[dict]:
                  "detail": "doctor 无 JSON 输出（rc=%s）" % rc, "fixable": False}]
     try:
         data = json.loads(item)
-    except ValueError:
+    except ValueError as exc:
+        # 解析失败时把原文前 200 字写进 detail，别再吞成一句话（下次能直接看出坏在哪）
+        snip = txt[:200].replace("\n", " ")
         return [{"id": "doctor", "name": "六合一体检", "level": "warn",
-                 "detail": "doctor JSON 解析失败", "fixable": False}]
+                 "detail": "doctor JSON 解析失败（%s）：%s" % (exc, snip), "fixable": False}]
     rows = data.get("checks") or data.get("items") or []
     res = []
     for x in rows:
@@ -578,4 +585,10 @@ def due_for_check(now: int | None = None) -> dict:
 
 if __name__ == "__main__":
     r = run_checks()
-    print(json.dumps(r, ensure_ascii=False, indent=2)[:4000])
+    # v6.41.82（待办 #1）：原来硬截断到 4000 字符，doctor 20+ 项一多就把 JSON 尾部砍掉，
+    # 任何解析方都会报 "Expecting value/Extra data"。默认仍给人读的缩进输出但不截断；
+    # 需要机器消费时加 `--json` 输出一整行紧凑 JSON。
+    if "--json" in sys.argv[1:]:
+        print(json.dumps(r, ensure_ascii=False))
+    else:
+        print(json.dumps(r, ensure_ascii=False, indent=2))

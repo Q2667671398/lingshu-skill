@@ -3592,8 +3592,17 @@ def _main(argv=None) -> int:
         # pressure 是按 session 命名的，旧会话的不会自己消失（实测 13 个）；
         # .bak 是历史手改/清理留下的（config/cortex/notes/persona），统一归档。
         _pr_cut = now_ts() - 7 * 86400
-        _pr_files = [p for p in HOME.glob(".context-pressure*.json")
+        # v6.41.82（待办 #6）：插件写的是 `_pressure-<agentId>.json`（下划线），
+        # 旧 glob 只带点 `.context-pressure*.json` 清不到它 → 106 个文件只增不减。
+        # 两种命名都收（7 天前移走），别只认一种。
+        _pr_files = [p for p in list(HOME.glob(".context-pressure*.json"))
+                     + list(HOME.glob("_pressure*.json"))
                      if p.is_file() and p.stat().st_mtime < _pr_cut]
+        # 原子写残片（_meta.json.<pid>.<ts>.tmp）：超过 1 天没人回收，一并收走
+        _tmp_cut = now_ts() - 86400
+        _tmp_files = [p for p in HOME.glob("_meta.json.*.tmp")
+                      if p.is_file() and p.stat().st_mtime < _tmp_cut]
+        _pr_files = _pr_files + _tmp_files
         _bak_cut = now_ts() - 30 * 86400
         _bak_files = [p for p in HOME.glob("*.bak*")
                       if p.is_file() and p.stat().st_mtime < _bak_cut]
