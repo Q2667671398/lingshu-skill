@@ -6127,6 +6127,14 @@ def stats() -> dict:
     n_active = len(active) or 1
     never_recalled = sum(1 for m in active if int(_num(m.get("access_count"), 0)) == 0)
     never_used = sum(1 for m in active if int(_num(m.get("used_count"), 0)) == 0)
+    # 2026-12-28（待办 #6）：capture 封存的对话原文（tag 含「封存」）**本来就不该被频繁召回**——
+    # 它们是"保命原文"，只在原话检索时用。把它们算进"从未命中率"会让 87% 变成假警报
+    # （实测 1052 条未命中里 997 条是封存原文）。单独统计，主口径只算"可召回内容"。
+    _sealed = sum(1 for m in active if "封存" in (m.get("tags") or []))
+    _recallable = n_active - _sealed
+    _never_recallable = sum(1 for m in active
+                            if "封存" not in (m.get("tags") or [])
+                            and int(_num(m.get("access_count"), 0)) == 0)
     old_never = sum(1 for m in active
                     if int(_num(m.get("access_count"), 0)) == 0
                     and not m.get("pinned")
@@ -6157,6 +6165,11 @@ def stats() -> dict:
         "never_recalled": never_recalled,
         "never_recalled_pct": round(never_recalled / n_active, 3),
         "never_used_pct": round(never_used / n_active, 3),
+        # 更诚实的口径：排除封存原文后的「可召回内容」未命中率
+        "sealed_count": _sealed,
+        "recallable_count": _recallable,
+        "never_recallable": _never_recallable,
+        "never_recallable_pct": round(_never_recallable / _recallable, 3) if _recallable else 0.0,
         "archive_hint": old_never,
         "home": str(HOME),
         # IDEA-02: 记忆衰减分布热力图数据源

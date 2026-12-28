@@ -5202,7 +5202,13 @@ def _main(argv=None) -> int:
                       f"{u['events']} 次核对）")
             else:
                 print("  回忆使用率：还没有核对数据（回复里用过找回的记忆后跑 `usage --reply \"...\"`）")
-            print(f"  从没被命中过 {s['never_recalled_pct']:.0%}（{s['never_recalled']} 条）；"
+            _nr = s.get("never_recallable_pct")
+            if _nr is not None:
+                # 2026-12-28（待办 #6）：排除封存原文的主口径——原文是"保命"不是"要被召回"，
+                # 混进分母会让未命中率虚高（实测 1052 条里 997 条是封存原文）。
+                print(f"  从没被命中过 {_nr:.0%}（可召回内容 {s.get('never_recallable', 0)}/{s.get('recallable_count', 0)} 条；"
+                      f"另封存原文 {s.get('sealed_count', 0)} 条不计入）")
+            print(f"  含封存原文口径：{s['never_recalled_pct']:.0%}（{s['never_recalled']} 条）；"
                   f"满月且从未命中 {s['archive_hint']} 条，可考虑 archive")
             if s["last_dream"]:
                 print(f"  上次做梦：{fmt_time(s['last_dream'])}")
