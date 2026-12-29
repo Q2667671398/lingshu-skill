@@ -145,10 +145,17 @@ def _memory_pollution() -> list[dict]:
                         "level": "warn",
                         "detail": "淡忘 %d / 活跃 %d（超过一半）" % (dust, act),
                         "fixable": False})
-        if st.get("avg_retention") is not None and (st.get("avg_retention") or 1) < 0.25:
+        # 2026-12-29：改用 **retention_mature**（成熟人群：访问过且≥1天）当主指标。
+        # 旧 `avg_retention` 是算术平均，含 834 条从未访问的封存原文（R 只按 created 衰减），
+        # 必然系统性偏低（实测 0.20 vs 成熟人群 0.7+）——memory.stats 注释里早写明这个坑。
+        _main = st.get("retention_mature")
+        if _main is None:
+            _main = st.get("retention_seen")
+        if _main is not None and _main < 0.25:
             out.append({"id": "mem:retention-low", "name": "平均保留率偏低",
                         "level": "warn",
-                        "detail": "avg_retention=%.2f（<0.25 说明衰减过快）" % st["avg_retention"],
+                        "detail": "成熟人群保留率 %.2f（<0.25 说明衰减过快；样本 %s 条）"
+                                  % (_main, (st.get("retention_samples") or {}).get("mature", "?")),
                         "fixable": False})
     except Exception:
         pass
