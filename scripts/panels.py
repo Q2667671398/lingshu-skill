@@ -909,7 +909,11 @@ def _install_npm_extension(spec: dict, dst: Path) -> dict:
             data = r.read()
         tgz.write_bytes(data)
     except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"npm 包下载失败：{exc}") from exc
+        # 2026-12-30：urllib 直连被重置（WinError 10054）时改走 `npm pack` CLI 兜底。
+        _packed = _npm_cli_pack(pkg, tmp_dir)
+        if not _packed:
+            raise ValueError(f"npm 包下载失败：{exc}") from exc
+        tgz = _packed
     try:
         # 解包到临时目录，成功后再原子搬到 dst（避免半装）
         stage = tmp_dir / f"stage-{pkg.replace('/', '_')}-{meta['version']}"
@@ -959,7 +963,56 @@ def _npm_pkg_meta(pkg: str) -> dict:
                 time.sleep(2)
                 continue
             return {"ok": False, "error": last}
+    # 2026-12-30（健壮性）：urllib 直连 registry 在某些网络环境会被反复重置
+    # （WinError 10054），但本机 `npm` 命令行可能走代理是通的。失败时用 `npm view`
+    # 兜底取版本号（tarball 沿用标准 registry 地址）。
+    try:
+        ver = _npm_cli_view(pkg)
+        if ver:
+            return {"ok": True, "version": ver,
+                    "tarball": "https://registry.npmjs.org/%s/-/%s-%s.tgz"
+                               % (pkg, pkg.split("/")[-1], ver)}
+    except Exception:
+        pass
     return {"ok": False, "error": last or "未知错误"}
+
+
+def _npm_cli_view(pkg: str) -> str:
+    """用 `npm view <pkg> version` 取最新版本号（urllib 直连被重置时的兜底）。"""
+    import subprocess
+    import shutil as _sh
+    exe = _sh.which("npm") or _sh.which("npm.cmd")
+    if not exe:
+        return ""
+    r = subprocess.run([exe, "view", pkg, "version"], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=60)
+    if r.returncode != 0:
+        return ""
+    return (r.stdout or "").strip().splitlines()[-1].strip() if r.stdout else ""
+
+
+def _npm_cli_pack(pkg: str, dest_dir: Path) -> Path | None:
+    """用 `npm pack <pkg>` 把 tarball 下到 dest_dir（urllib 下载被重置时的兜底）。
+
+    回归真实场景：用户装 dsh-fish-soul 时若直连 registry 被重置，npm CLI 常能走通。
+    返回下载到的 .tgz 路径；失败返回 None。
+    """
+    import subprocess
+    import shutil as _sh
+    exe = _sh.which("npm") or _sh.which("npm.cmd")
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "pack", pkg, "--pack-destination", str(dest_dir)],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=180, cwd=str(dest_dir))
+        if r.returncode != 0:
+            return None
+        name = (r.stdout or "").strip().splitlines()[-1].strip()
+        p = dest_dir / name
+        return p if p.is_file() else None
+    except Exception:
+        return None
 
 
 def open_folder(which: str) -> str:

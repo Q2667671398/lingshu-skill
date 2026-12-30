@@ -911,6 +911,30 @@ def auto_dream(trigger: str = "auto", dry_run: bool = False) -> dict:
     apply_doc["memories"] = memories
     if dry_run:
         return {"applied": False, "report": report, "preview": apply_doc}
+    # 2026-12-30（隐患修复）：并发做梦竞态。实测 12-29 08:15:33 的 `daily` 与 `dream --auto`
+    # 两个进程在同一秒各自跑了 dream()：一个先写 pending、另一个（拿的是自己生成的旧 task_id）
+    # 进 apply 时 pending 已换成对方的 → `apply_dream` 抛「没有待应用的任务 / 任务对不上」，
+    # 日志里留下一条 CLI 出错 error。这不是数据损坏（先写的那个成功），但报错噪音误导排障。
+    # 修法：apply 前先核对盘上 pending 的 task_id 是否就是本场 report 的；不一致说明被并发
+    # 抢先了 → 跳过本次 apply（对方的 pending 还在，稍后由它/下一轮消费），不报错。
+    try:
+        _pend_p = HOME / "dreams" / "pending.json"
+        _on_disk = None
+        if _pend_p.is_file():
+            _on_disk = (json.loads(_pend_p.read_text("utf-8")) or {}).get("task_id")
+        if _on_disk is None:
+            log_event("dream", "并发做梦：pending.json 已被另一进程消费，跳过本次 apply（不报错）",
+                      level="warn")
+            return {"applied": False, "report": report, "memories": 0,
+                    "skipped_concurrent": True}
+        if _on_disk != apply_doc.get("task_id"):
+            log_event("dream",
+                      f"并发做梦：本场 task_id={apply_doc.get('task_id')} 已被 {_on_disk} 抢先，"
+                      "跳过本次 apply（不报错，对方 pending 仍有效）", level="warn")
+            return {"applied": False, "report": report, "memories": 0,
+                    "skipped_concurrent": True}
+    except Exception as _ce:
+        log_event("dream", f"apply 前核对 pending 失败（继续尝试）：{_ce}", level="warn")
     _ids_before = {m.get("id") for m in load_all()}
     result = apply_dream(apply_doc)
     # 审核闭环：daily / dream --auto 是 AI 自动整理的写入路径，产出的记忆默认进待审池。

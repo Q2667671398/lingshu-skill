@@ -1,5 +1,19 @@
 # 更新日志
 
+## v6.41.87（2026-12-30）
+
+### 并发做梦竞态 + npm 安装回退 + 空间清理
+
+- **并发做梦假报错**：12-29 08:15 `daily` 与 `dream --auto` 同一秒各跑一次 dream()，后者进
+  `apply_dream` 时 pending 已被前者换成自己的 task_id → 抛「没有待应用的任务」留下 error 日志
+  （数据没坏，但误导排障）。修：`auto_dream` 在 apply 前核对盘上 pending 的 task_id，不一致
+  或有并发抢先则跳过本次 apply 并记 warn，不再抛错。
+- **npm 安装健壮性**：某些网络下 urllib 直连 registry 反复被重置（WinError 10054）但 `npm`
+  CLI 走代理正常。`_install_npm_extension` 增 `npm pack` 兜底、`_npm_pkg_meta` 增 `npm view`
+  兜底——用户装扩展不再因直连抖动失败。
+- **空间**：`.safety/.pruned` 与备份 `.pruned` 共约 65MB 移入垃圾桶（只移不删）。
+- 另：清 1 条待审知识、同步各副本。
+
 ## v6.41.86（2026-12-29）
 
 ### 自检口径修正 + 存量清理
