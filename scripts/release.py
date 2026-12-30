@@ -145,6 +145,10 @@ def main(argv=None) -> int:
     # v6.41.71（FIX-07）：未定义名静态检查进发布门禁——NameError 类问题
     # （历史崩溃日志里 p_recall/_cfg_num/brain.exc 等）在发布前就拦下。
     steps.insert(0, ("未定义名检查", [sys.executable, "scripts/check_undefined_names.py"]))
+    # 2026-12-31：文档数字一致性进发布门禁。实测 v6.41.93 加了设置项/CLI 命令，
+    # README 的「设置页 N 项 / N 个 CLI 命令」没跟着变，因为 release 不跑 check_docs，
+    # 一直漏到发布后才被发现。这里纳入，任何数字对不上直接中止。
+    steps.insert(0, ("文档数字一致性", [sys.executable, "scripts/check_docs.py"]))
 
     # R5-10：记忆质量回归。有 QA 集与基线才跑，跌幅 >5pp 由 mem_bench 返回 1 拦下。
     # 放在同步/清单之前——质量退化的版本不该继续生成派生产物。
