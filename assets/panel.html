@@ -499,7 +499,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-30 15:58";</script>
+<script>window.__LS_BUILD__ = "12-30 17:07";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -9760,10 +9760,68 @@ async function renderOwnersCard(){
   }));
 }
 
+// ── 鱼插件（dsh-fish-soul）互通卡片：灵枢人格/记忆 ↔ 肥鱼记忆，双向对齐 ──
+function renderFishCard(){
+  const host = $("fish-card");
+  if (!host) return;
+  host.innerHTML = `<div class="card set-group">
+      <h2 style="margin-bottom:2px">鱼插件互通（dsh-fish-soul）</h2>
+      <div class="set-hint" style="margin-bottom:8px">
+        两边是独立记忆库：灵枢管「记住/判断」，肥鱼管「在 QQ/B站/抖音怎么说话」。
+        这里让它们对齐——把灵枢的人格和记忆导给肥鱼，它就像"认得你"的那个自己。
+      </div>
+      <div class="set-row">
+        <div class="set-main">
+          <div class="set-name">导出灵枢 → 肥鱼</div>
+          <div class="set-hint">生成人格卡 persona.json + 记忆文件，导出到
+            ~/.brain-memory/exports/fish-soul/。再进肥鱼设置页「人格→导入角色卡」「记忆→导入（记忆文件）」选这两个文件。</div>
+        </div>
+        <label class="set-ctl"><button class="btn" id="fish-export">导出</button></label>
+      </div>
+      <div class="set-row">
+        <div class="set-main">
+          <div class="set-name">导入肥鱼 → 灵枢</div>
+          <div class="set-hint">把肥鱼聊天里攒下的记忆导回灵枢（正文相同自动去重）。默认只预览计数，点「确认导入」才真写。</div>
+        </div>
+        <label class="set-ctl" style="display:flex;gap:8px">
+          <button class="btn" id="fish-import-preview">预览</button>
+          <button class="btn" id="fish-import-apply">确认导入</button>
+        </label>
+      </div>
+      <div class="sub" id="fish-msg" style="margin-top:4px"></div>
+    </div>`;
+  const msg = $("fish-msg");
+  const bexp = $("fish-export"), bprev = $("fish-import-preview"), bapp = $("fish-import-apply");
+  if (bexp) bexp.addEventListener("click", async () => {
+    bexp.disabled = true;
+    try {
+      const r = await post("/api/extensions", {action: "fish-soul-export"});
+      msg.textContent = "已导出人格卡 + " + r.memory_count + " 条记忆 → " + r.memories_file;
+      toast("已导出，去肥鱼设置页导入");
+    } catch (e) { msg.textContent = "导出失败：" + (e.message || e); }
+    finally { bexp.disabled = false; }
+  });
+  if (bprev) bprev.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/extensions", {action: "fish-soul-import", dry_run: true});
+      msg.textContent = "肥鱼活跃记忆 " + r.found + " 条，其中 " + r.new + " 条灵枢还没有。";
+    } catch (e) { msg.textContent = "预览失败：" + (e.message || e); }
+  });
+  if (bapp) bapp.addEventListener("click", async () => {
+    bapp.disabled = true;
+    try {
+      const r = await post("/api/extensions", {action: "fish-soul-import", dry_run: false});
+      msg.textContent = "已从肥鱼导入 " + r.written + " 条记忆进灵枢。";
+      toast("已导入 " + r.written + " 条");
+    } catch (e) { msg.textContent = "导入失败：" + (e.message || e); }
+    finally { bapp.disabled = false; }
+  });
+}
+
 async function renderSettings(force){
   const box = $("settings-body");
   if (!box) return;
-  if (_settingsLoaded && !force) { renderOwnersCard(); return; }
+  if (_settingsLoaded && !force) { renderOwnersCard(); renderFishCard(); return; }
   box.innerHTML = '<div class="empty">加载中…</div>';
   let data;
   try {
@@ -9796,8 +9854,10 @@ async function renderSettings(force){
     </div>`).join("") + '<div class="sub" style="margin-top:6px">改完即生效；标「需重启」的要重启面板。'
     + '更细的配置项用 <code>brain.py config show</code> 查看。</div>'
     + '<div class="empty" id="settings-q-empty" style="display:none">没有匹配的设置项。</div>'
-    + '<div id="owners-card" style="margin-top:14px"></div>';
+    + '<div id="owners-card" style="margin-top:14px"></div>'
+    + '<div id="fish-card" style="margin-top:14px"></div>';
   renderOwnersCard();
+  renderFishCard();
 
   // 过滤逻辑：按 data-key 找到行，按组名/label/hint/key 文本匹配
   const q = $("settings-q");

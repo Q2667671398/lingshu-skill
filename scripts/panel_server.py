@@ -3807,6 +3807,40 @@ def _api_panels(self, path, data):
 
 
 
+def _fish_soul_import(dry_run: bool = True) -> dict:
+    """把肥鱼 soul.db 的活跃记忆导回灵枢（面板按钮用）。dry_run 只统计不写。"""
+    import fish_soul_bridge as _fsb
+    rep = _fsb.import_from_fish_soul(limit=500, dry_run=dry_run)
+    cands = rep.get("candidates") or []
+    try:
+        have = {str(m.get("text") or "").strip() for m in brain.load_all()}
+    except Exception:
+        have = set()
+    new = [c for c in cands if c["content"] not in have]
+    written = 0
+    if not dry_run:
+        alias = {"feeling": "emotion", "event": "episode", "diary": "episode"}
+        for c in new:
+            k = alias.get(c.get("kind") or "", c.get("kind") or "fact")
+            if k not in brain.KINDS:
+                k = "fact"
+            try:
+                imp = min(1.0, max(0.3, (float(c.get("importance")) / 5.0)
+                                   if c.get("importance") is not None else 0.5))
+            except (TypeError, ValueError):
+                imp = 0.5
+            try:
+                brain.remember(c["content"], kind=k, importance=imp,
+                               tags=["肥鱼", "导入"], source="ai")
+                written += 1
+            except Exception:
+                pass
+    return {"ok": True, "found": len(cands), "new": len(new), "written": written,
+            "dry_run": dry_run,
+            "hint": "已把肥鱼聊天里的记忆导回灵枢" if not dry_run
+                    else "预览：加动作 --apply（面板点「导入」）才真写"}
+
+
 def _api_extensions(self, path, data):
     # 拓展商店操作：install=导出内置适配插件到 extensions/installed/
     act = str(data.get("action") or "")
@@ -3826,7 +3860,24 @@ def _api_extensions(self, path, data):
             brain.log_event("panel", f"云端下载拓展 {r.get('id')}")
             self._json(r)
             return
-        self._json({"error": "action 只能是 install / cloud-download / open-folder"}, 400)
+        if act == "fish-soul-export":
+            # 把灵枢人格+记忆导出成 dsh-fish-soul 能导入的格式（人格卡 + 记忆文件）
+            import fish_soul_bridge as _fsb
+            _per = brain.load_persona()
+            try:
+                _mems = brain.load_all()
+            except Exception:
+                _mems = []
+            r = _fsb.export_for_fish_soul(_per, _mems, limit=int(data.get("limit") or 500))
+            brain.log_event("panel", f"导出给肥鱼：人格卡+{r.get('memory_count')}条记忆")
+            self._json(r)
+            return
+        if act == "fish-soul-import":
+            _dry = bool(data.get("dry_run", True))
+            r = _fish_soul_import(_dry)
+            self._json(r)
+            return
+        self._json({"error": "action 只能是 install / cloud-download / open-folder / fish-soul-export / fish-soul-import"}, 400)
     except FileExistsError as exc:
         self._json({"error": str(exc)}, 409)
     except ValueError as exc:

@@ -2732,6 +2732,19 @@ def _main(argv=None) -> int:
     p_sync.add_argument("--force", action="store_true", help="覆盖今日已存在的同步块")
     p_sync.add_argument("--dry-run", action="store_true", help="只预览，不写入")
 
+    # ---- 导出给 dsh-fish-soul（肥鱼）：人格卡 + 记忆文件，进肥鱼面板一键导入 ----
+    p_fse = sub.add_parser(
+        "fish-soul-export",
+        help="把灵枢人格与记忆导出成 dsh-fish-soul 能导入的格式（人格卡 + 记忆文件）")
+    p_fse.add_argument("--owner", default="user:master",
+                       help="肥鱼侧挂到哪个 owner（默认 user:master 主人）")
+    p_fse.add_argument("--limit", type=int, default=500, help="最多导多少条记忆（默认 500）")
+    p_fsi = sub.add_parser(
+        "fish-soul-import",
+        help="把肥鱼（dsh-fish-soul）攒下的记忆导回灵枢（默认只预览，加 --apply 才写）")
+    p_fsi.add_argument("--limit", type=int, default=500, help="最多读肥鱼多少条活跃记忆")
+    p_fsi.add_argument("--apply", action="store_true", help="真写进灵枢（默认 dry-run 只预览）")
+
     # ---- 聊天平台通道适配：QQ/微信/钉钉宿主把 (channel, group_id, user_id) 喂进来 ----
     p_ch = sub.add_parser("channel", help="聊天平台通道：带三元组写入/召回、跨群用户画像、owner 白名单管理")
     ch_sub = p_ch.add_subparsers(dest="channel_cmd", parser_class=_BrainParser)
@@ -5726,6 +5739,61 @@ def _main(argv=None) -> int:
 
     if args.cmd == "sync":
         return cmd_sync_dsh(args.days, args.dry_run, args.force, args.dir)
+
+    if args.cmd == "fish-soul-export":
+        import fish_soul_bridge as _fsb
+        _fsp = load_persona()
+        try:
+            _fsm = load_all()
+        except Exception:
+            _fsm = []
+        _r = _fsb.export_for_fish_soul(_fsp, _fsm, want_owner_id=args.owner, limit=args.limit)
+        print("已导出给肥鱼（dsh-fish-soul）：")
+        print(f"  人格卡：{_r['persona_card']}（角色名：{_r['persona_name']}）")
+        print(f"  记忆文件：{_r['memories_file']}（{_r['memory_count']} 条）")
+        print("导入方法：" + _r["hint"])
+        return 0
+
+    if args.cmd == "fish-soul-import":
+        import fish_soul_bridge as _fsb
+        _rep = _fsb.import_from_fish_soul(limit=args.limit, dry_run=not args.apply)
+        _cands = _rep.get("candidates") or []
+        if not _cands:
+            print("肥鱼库里没有可导回的活跃记忆（或还没装/没聊过）。")
+            return 0
+        # 去重：正文完全相同的跳过
+        try:
+            _have = {str(m.get("text") or "").strip() for m in load_all()}
+        except Exception:
+            _have = set()
+        _new = [c for c in _cands if c["content"] not in _have]
+        print(f"肥鱼活跃记忆 {len(_cands)} 条，其中 {len(_new)} 条灵枢还没有。")
+        for c in _new[:10]:
+            print(f"  · [{c.get('kind') or '?'}] {c['content'][:80]}")
+        if len(_new) > 10:
+            print(f"  …… 还有 {len(_new) - 10} 条")
+        if not args.apply:
+            print("（dry-run：加 --apply 才写进灵枢）")
+            return 0
+        _kind_alias = {"feeling": "emotion", "event": "episode", "diary": "episode"}
+        _n = 0
+        for c in _new:
+            _k = _kind_alias.get(c.get("kind") or "", c.get("kind") or "fact")
+            if _k not in KINDS:
+                _k = "fact"
+            try:
+                _imp_raw = c.get("importance")
+                _imp = min(1.0, max(0.3, (float(_imp_raw) / 5.0) if _imp_raw is not None else 0.5))
+            except (TypeError, ValueError):
+                _imp = 0.5
+            try:
+                remember(c["content"], kind=_k, importance=_imp,
+                         tags=["肥鱼", "导入"], source="ai")
+                _n += 1
+            except Exception as _e:
+                print(f"  跳过一条：{_e}", file=sys.stderr)
+        print(f"已写入灵枢 {_n} 条（来自肥鱼）。")
+        return 0
 
     # 用户附加规则：数据结构目录里的一块自由区，AI 遵守、更新技能不碰
     if args.cmd == "user-rules":

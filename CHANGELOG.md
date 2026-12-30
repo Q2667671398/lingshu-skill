@@ -1,5 +1,22 @@
 # 更新日志
 
+## v6.41.90（2026-12-30）
+
+### 灵枢 ↔ 肥鱼（dsh-fish-soul）双向互通
+
+两边原本是独立记忆库（灵枢 `~/.brain-memory`，肥鱼 `~/.dsh/fish-soul/soul.db`），装好后
+各记各的——"灵枢认识我，但 QQ 里的鱼不认识我"。新增两条对齐通路：
+
+- **导出灵枢 → 肥鱼**：`brain.py fish-soul-export`（或面板「设置 → 鱼插件互通 → 导出」）
+  生成肥鱼能读的 SillyTavern V2 人格卡 `persona.json`（name/description/personality/
+  system_prompt，含灵枢性格数值与 self_model）+ 记忆文件（肥鱼 `import/memories` items 格式，
+  跳过封存原文、importance 0-1→1-5）。导出到 `~/.brain-memory/exports/fish-soul/`，
+  用户进肥鱼面板「人格→导入角色卡」「记忆→导入（记忆文件）」一键吃下。
+- **导入肥鱼 → 灵枢**：`brain.py fish-soul-import [--apply]`（或面板「确认导入」）只读肥鱼
+  `soul.db`（mode=ro，不碰它的库），正文去重后写进灵枢（kind 做 feeling→emotion 等映射）。
+- 新增 `scripts/fish_soul_bridge.py`（纯函数，易测）；面板设置页加「鱼插件互通」卡片；
+  API `/api/extensions` 增 `fish-soul-export` / `fish-soul-import` 两个 action。
+
 ## v6.41.89（2026-12-30）
 
 ### 修 #88 的护栏缺口：单测把真 profile 写坏

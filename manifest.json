@@ -1,24 +1,24 @@
 {
-  "version": "6.41.89",
+  "version": "6.41.90",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "0787ab4a96cd4d7a42476e146b89ca107474ac8078ed36f020b88353394388c7",
-      "size": 879564
+      "sha256": "054ea6191c44ae66c9a5b88212a090420f4d42350d06dc4977043c65dcf64076",
+      "size": 880822
     },
     "README.md": {
-      "sha256": "5d2b1a58aecf1db6663b9a8c1451f27c77ab755a2b09c35621d0b30773f4327e",
+      "sha256": "5c73f6a2dd8d0a5ba106373859fb3ac55a7fe912f0d4c7fc22222c6a6217ba4c",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "64058c11dcfac8a0935abd51e107db9b1d343d918b20247bdce7ec1482ed1772",
+      "sha256": "d0d005c2ee6014b49de6890c6072abc78fc8591da97f4c8905ef26e56d9c0824",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "a0546fb15c77bc70707e937e51604ea7f5ebc0d5839e5998d31f524e18512a68",
+      "sha256": "640273a9b79f1633a898a3a131a872f403f9d26f98e01876796488602caf016d",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "b8da5f33a84e21599946ead28e2360603a60e584eb28036aba7777a9d4f81842",
+      "sha256": "10bb5372833347e8ec4151272a98932c82171b083432c03b30364b36faf243dd",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -46,8 +46,8 @@
       "size": 180
     },
     "assets/panel.html": {
-      "sha256": "38e0e2cb7d1db6ad50ae7251448c0c5f9bdcac053c76104cd6a3a5e9c0ac7b62",
-      "size": 609634
+      "sha256": "05aa44fb65c3150084b9c1286aa7bb631226f717e0c8875fefc10466fbd2c8b4",
+      "size": 612842
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "49e7e94796b068629fe00b5bb6af38f0701d62764fae34609a0c821faef42b59",
+      "sha256": "c61d177d6a05ea8b4447440318b14b0d441924712cf38de1120ac6b09b07b2eb",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -230,8 +230,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "b3fc98c83896ef070144508e488e503f65b0561138287e15d2a168aaa91be5a2",
-      "size": 322895
+      "sha256": "a1fc950ee4d7b1040fe565bb451ce924fccecaa2f8007e0528d47d71b8193f32",
+      "size": 326250
     },
     "scripts/cli_backup.py": {
       "sha256": "1029c6077c74876231a2c4c5733394f057a92a7b75713a99e33876e33f3fcba7",
@@ -296,6 +296,10 @@
     "scripts/fallback_embed.py": {
       "sha256": "11339a9f5040aea8952fdd45f4183cdfb0f00266ff61e200f3b4e8a62778f6e0",
       "size": 4363
+    },
+    "scripts/fish_soul_bridge.py": {
+      "sha256": "1f7ae4851bdada1af69c012c2f8bef1e4659e11fbbcfe8206af55e438ea03338",
+      "size": 10577
     },
     "scripts/gap_memory.py": {
       "sha256": "cb4b46479cf77b706205bf2e2e2c806d6b1952a7924ee9517425e026f53df577",
@@ -458,8 +462,8 @@
       "size": 10230
     },
     "scripts/panel_server.py": {
-      "sha256": "0f1ff899640eec7927d4aec12b63acad1aace259b84088e0dbaf312caaf02f3b",
-      "size": 235527
+      "sha256": "be01092db5e885f630aae0ed669a3ba957a4593f13cff3c078e356847546e8df",
+      "size": 237849
     },
     "scripts/panel_settings.py": {
       "sha256": "131a47dff2671e22eb0ae2b3654d6123e8208ab348092a97d9090d87821a7c01",
