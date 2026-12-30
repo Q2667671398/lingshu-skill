@@ -68,6 +68,29 @@
     "persona"
   ],
   "dsh": {
+    "dataDirsVersion": 2,
+    "dataDirs": [
+      {
+        "id": "brain-memory-home",
+        "root": "osHome",
+        "path": ".brain-memory",
+        "env": [
+          "BRAIN_MEMORY_HOME"
+        ],
+        "allowOutsideHome": true,
+        "role": "config",
+        "label": {
+          "zh": "灵枢记忆库",
+          "en": "Lingshu brain memory"
+        },
+        "exclude": [
+          "*.lock",
+          "*.tmp",
+          "backups/.pruned",
+          ".safety/.pruned"
+        ]
+      }
+    ],
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
