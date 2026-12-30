@@ -1993,6 +1993,22 @@ def make_record(text: str, kind: str = "fact", importance: float | None = None,
     for tag in re.findall(r"#([\w\u4e00-\u9fff]{1,16})", text):
         if tag not in tags:
             tags.append(tag)
+    # 2026-12-30（数据审查）：正文里的 `#1#2#3`、`#121218`（CSS 色值）、纯 hex 会被
+    # 上面的 `#词` 提取当成标签 —— 实测库里 81 个纯数字标签（"1"…"13"、"121218"）。
+    # 标签是检索/图谱的维度，纯数字/hex 只会制造噪声，这里统一剔掉。
+    def _is_junk_tag(t: str) -> bool:
+        s = str(t).strip()
+        if not s:
+            return True
+        if s.isdigit():                       # 纯数字（#1 / #121218）
+            return True
+        if re.fullmatch(r"[0-9a-fA-F]{3,8}", s) and not s.isalpha():
+            # 纯 hex（含数字）——颜色值/十六进制 id；全字母的如 "deadbeef" 极罕见，放过
+            return True
+        return False
+    tags = [t for t in tags if not _is_junk_tag(t)]
+    if len(tags) > 12:                        # 单条记忆标签过多（实测有 29 个）也是噪声
+        tags = tags[:12]
     # importance 可能是模型产出的字符串（如 "0.8"）或 NaN——统一走 _num 强转，坏值回落启发式
     imp = heuristic_importance(text, kind) if importance is None else _num(importance, heuristic_importance(text, kind))
     if imp > 1.0:  # 允许 0-10 分制
@@ -4780,16 +4796,21 @@ def _is_hollow_segment(text: str) -> bool:
 
     2026-12-27（待办 #2）：实测 102/1185 条碎片里，`user：`(5字)、`## 总览`(5字)、
     `### 修法`(6字) 这类纯骨架被当成记忆。CAPTURE_MIN_LEN=4 拦不住它们（4 字就够长）。
-    判据：把说话人前缀、Markdown 标记(#/>/-/*)、空白、标点全剔掉后，剩余实质字符不足 4 个。
+    2026-12-30（代码审查）：旧判据「剔完剩 <4 字」会**误杀真实短回复**——
+    `user：我同意！`、`user：不要删` 都被当空壳丢掉（实测 capture 后只剩 assistant 那句）。
+    现在改判：① 只有说话人前缀 → 空壳；② 去掉标点/装饰后什么都不剩 → 空壳。
+    **有正文（哪怕很短）一律保留**。
+    说明：纯标题行（`## 总览`）在 `_split_segments` 里靠"挂起标题、无正文就丢弃"处理，
+    不靠这里——否则合并后的 `## 标题 正文…` 会被误杀。
     """
     s = str(text or "").strip()
     if not s:
         return True
-    rest = _SPEAKER_RE.sub("", s)                       # 说话人前缀
-    rest = re.sub(r"^[#>*\-\s]+", "", rest)             # 行首 markdown 标记
-    rest = re.sub(r"[#>*`\-\s]", "", rest)              # 残留 markdown 标记
-    rest = re.sub(r"[\s\W_]+", "", rest)                # 标点/空白
-    return len(rest) < 4
+    rest = _SPEAKER_RE.sub("", s).strip()               # 说话人前缀
+    if not rest:
+        return True                                     # 只有前缀：user：
+    core = re.sub(r"[#>*`\s\W_]+", "", rest)            # 去掉标点/装饰/空白
+    return len(core) == 0                               # 什么都不剩才叫空壳
 
 
 # 做梦机械聚合条目：`最近关于「X」的一组事情（N 条）：原文；原文；…`
@@ -4945,34 +4966,34 @@ def _split_segments(text: str) -> list:
     # 实测 102/1185 条是碎片（`## 总览` 5 字、`### 修法` 6 字、`user：` 5 字）——
     # 多行文档被逐行切，标题成了独立记忆。修法：标题行**不开新段**，挂起等下一行正文，
     # 与正文合并成一条；若一段里只剩标题/说话人空壳（没有正文），在最后一步丢弃。
-    _pending_head = ""       # 挂起的标题行（等后续正文一起成段）
+    _pending_heads = []      # 挂起的标题行（可连续多个，全部等后续正文一起成段）
     for line in text.split("\n"):
         s = line.strip()
         if not s:
             if cur:
                 segs.append(" ".join(cur))
                 cur = []
-            _pending_head = ""
+                _pending_heads = []
+            # 空行不清空挂起标题：标题后跟空行、下一行才是正文的情况很常见
+            # （`## 总览\n\n正文…`）——旧实现这里清空就丢了标题。
             continue
         # Markdown 标题（# ~ ######）：挂起，不单独成段；后面有正文时并进同一段
         if re.match(r"^#{1,6}\s+\S", s) or re.match(r"^#{1,6}$", s):
             if cur:
                 segs.append(" ".join(cur))
                 cur = []
-            _pending_head = s
+            _pending_heads.append(s)      # 连续标题全部累积，不互相覆盖
             continue
         # 说话人切换：保留前缀到新段落（speaker attribution）
         if cur and _SPEAKER_RE.match(s):
             segs.append(" ".join(cur))
             cur = [s]
         else:
-            if _pending_head:
-                cur.append(_pending_head)
-                _pending_head = ""
+            if _pending_heads:
+                cur.extend(_pending_heads)
+                _pending_heads = []
             cur.append(s)
-    if _pending_head and not cur:
-        # 整段只有标题、没有任何正文——不单独存（纯碎片）
-        _pending_head = ""
+    # 整段只有标题、没有任何正文 → 不单独存（纯碎片），_pending_heads 直接丢弃
     if cur:
         segs.append(" ".join(cur))
     out = []

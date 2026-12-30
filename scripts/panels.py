@@ -536,10 +536,10 @@ _BUILTIN_EXTENSIONS = [
      "title": "肥鱼 · 社交身体层（QQ/B站/抖音/语音/表情包）",
      "desc": "给灵枢配一个「会过日子的身体」：QQ（SnowLuma/OneBot 11）私聊群聊、B站/抖音私信、"
              "语音收发、表情包与群梗。灵枢管记忆与判断，肥鱼管在社交软件里怎么说话、怎么主动找你。",
-     "usage": "① 点「安装」→ 插件内容下载到 ~/.brain-memory/extensions/installed/dsh-fish-soul/；"
-              "② 在 DSH 里执行 `dsh plugin --profile desktop add dsh-fish-soul` 并重启 DSH；"
-              "③ 设置页「平台」按需开 QQ/B站/抖音，群默认拒绝需加白名单；"
-              "④ 语音在「模型→语音」配 STT/TTS。社交渠道有平台风控风险，凭据只存本机。"},
+        "usage": "① 点「安装」→ 自动下载并**接入 DSH profile**（dsh plugin add），重启 DSH 后左侧栏/设置页出现「鱼」面板；"
+                  "② 想让它认得你：设置页「鱼插件互通」→「导出」，再进肥鱼面板「人格→导入角色卡」「记忆→导入（记忆文件）」；"
+                  "③ 面板「平台」按需开 QQ/B站/抖音，群默认拒绝需加白名单；"
+                  "④ 语音在「模型→语音」配 STT/TTS。社交渠道有平台风控风险，凭据只存本机。"},
     {"id": "dsh-im", "host": "DSH（IM 桥接）", "npm_pkg": "dsh-im",
      "title": "DSH IM Bridge（让灵枢跑在 QQ/微信群里）",
      "desc": "把 DSH 会话桥接到 IM：群消息驱动灵枢干活、回复回群。灵枢 lingshu-im 插件依赖它做"
@@ -1002,7 +1002,16 @@ def _link_extension_to_dsh(spec: dict, dst: Path) -> dict:
         # 严格判据：pnpm 真正跑完（打印 "Done in"）且包已落到 profile/node_modules。
         # 不靠 rc——dsh 可能因**其它无关插件的版本告警**返回 1，但本次 add 其实成功了
         # （实测 +dsh-fish-soul 成功、rc=1 只来自 dsh-pnpm-build-control 的旧版本告警）。
-        pkg_name = str(spec.get("npm_pkg") or spec.get("id") or "dsh-fish-soul").split("@")[0]
+        # scoped 包（@scope/name）不能用 split("@")[0]——会得到空串，使 nm 退化成
+        # node_modules 目录本身、exists() 恒 True → 假成功。正确做法：去掉 spec 里的
+        # 版本尾巴（@ver），但对 @scope/name 保留 "scope/name"。
+        _raw_spec = str(spec.get("npm_pkg") or spec.get("id") or "dsh-fish-soul").strip()
+        if _raw_spec.startswith("@"):
+            # @scope/name@ver → 只在最后一个 @（非首位）处切
+            _cut = _raw_spec.rfind("@")
+            pkg_name = _raw_spec[:_cut] if _cut > 0 else _raw_spec
+        else:
+            pkg_name = _raw_spec.split("@")[0]
         nm = _dsh_profile_dir(profile) / "node_modules" / pkg_name
         installed = nm.exists()
         if "done in" in low and installed:
@@ -1048,13 +1057,13 @@ def _npm_pkg_meta(pkg: str) -> dict:
             if exc.code in (403, 429, 502, 503) and attempt == 0:
                 time.sleep(2)
                 continue
-            return {"ok": False, "error": last}
+            break   # 不直接 return——让下面的 npm view 兜底有机会跑
         except Exception as exc:  # noqa: BLE001
             last = "%s: %s" % (type(exc).__name__, exc)
             if attempt == 0:
                 time.sleep(2)
                 continue
-            return {"ok": False, "error": last}
+            break   # 同上：落到 npm view 兜底，别把兜底变死代码
     # 2026-12-30（健壮性）：urllib 直连 registry 在某些网络环境会被反复重置
     # （WinError 10054），但本机 `npm` 命令行可能走代理是通的。失败时用 `npm view`
     # 兜底取版本号（tarball 沿用标准 registry 地址）。
