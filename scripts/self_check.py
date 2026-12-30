@@ -325,12 +325,19 @@ def _emotion_checks() -> list[dict]:
                         "level": "error", "detail": "%d 行无法解析" % bad, "fixable": True})
         if rows:
             from collections import Counter as _C
-            c = _C(str(r.get("emotion")) for r in rows[-40:])
+            # 2026-12-31：排除 snapshot（每日自动盘点/每日快照写的「满足/平静」基线）——
+            # 与 emotion_coverage._events 的口径一致。snapshot 是每天固定一条的自动盘点，
+            # 不算真实事件；之前这里没排除，实测最近 40 条里 24 条是 snapshot 的「满足」，
+            # 于是误报「情绪长期单一」（真实对话事件其实只有 13 条，7/13 满足 < 30 阈值）。
+            _ev_rows = [r for r in rows if not r.get("snapshot")]
+            c = _C(str(r.get("emotion")) for r in _ev_rows[-40:])
             if c and c.most_common(1)[0][1] >= 30:
                 out.append({"id": "emo:monotone", "name": "情绪长期单一",
                             "level": "warn",
-                            "detail": "最近 40 条里 %s 占 %d 条（情绪系统可能未被真实事件驱动）"
-                                      % (c.most_common(1)[0][0], c.most_common(1)[0][1]),
+                            "detail": "最近 40 条真实情绪里 %s 占 %d 条（排除 %d 条 snapshot 盘点；"
+                                      "情绪系统可能未被真实事件驱动）"
+                                      % (c.most_common(1)[0][0], c.most_common(1)[0][1],
+                                         len(rows) - len(_ev_rows)),
                             "fixable": False})
     except Exception as exc:
         out.append({"id": "emo:read", "name": "情绪数据", "level": "warn",
