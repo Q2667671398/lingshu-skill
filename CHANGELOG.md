@@ -1,5 +1,17 @@
 # 更新日志
 
+## v6.41.89（2026-12-30）
+
+### 修 #88 的护栏缺口：单测把真 profile 写坏
+
+- v6.41.88 加了"安装后自动接进 DSH"，但**单测用临时 HOME 跑安装流程时也会调 dsh plugin add**，
+  把 `~/.dsh/profiles/desktop/package.json` 的 `dsh-fish-soul` 依赖写成临时目录路径
+  （`AppData/Local/Temp/...`）——临时目录一删，真 profile 的依赖就指向不存在的路径。
+- 加护栏：`_link_extension_to_dsh` 只在「真实 HOME」（brain.HOME 位于用户主目录、非 temp）时
+  才自动接入；测试/临时环境直接跳过（linked=False，reason 说明）。已实测：跑完 fish_soul 测试
+  profile 仍是真实路径。
+- 顺手修正被测试写错的 profile 依赖为真实安装目录。
+
 ## v6.41.88（2026-12-30）
 
 ### DSH 插件安装后自动接入宿主（面板一键可用）

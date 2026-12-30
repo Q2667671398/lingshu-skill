@@ -978,6 +978,18 @@ def _link_extension_to_dsh(spec: dict, dst: Path) -> dict:
     cli = _dsh_cli()
     if not cli:
         return {"linked": False, "reason": "找不到 DSH 命令行入口（可设 DSH_CLI 环境变量）"}
+    # 🔒 护栏（2026-12-30 踩到的坑）：单测用临时 HOME 跑安装流程时，会把 profile/package.json
+    # 的依赖写成**临时目录**路径（AppData\Local\Temp\...），临时目录一删真 profile 就坏。
+    # 只在「真实 HOME」（brain.HOME 位于用户主目录下、且不是 temp）时才自动接入；否则跳过。
+    try:
+        _bh = Path(brain.HOME).resolve()
+        _uh = Path.home().resolve()
+        _low = str(_bh).lower()
+        _is_temp = ("\\temp\\" in _low or _low.endswith("\\temp") or "/tmp/" in _low)
+        if _is_temp or (_uh not in _bh.parents and _bh != _uh):
+            return {"linked": False, "reason": "测试/临时环境（HOME 不在用户主目录），跳过接入 DSH"}
+    except Exception:
+        pass
     profile = _dsh_profile_name()
     spec_str = "file:" + str(dst).replace("\\", "/")
     try:
