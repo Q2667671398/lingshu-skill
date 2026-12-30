@@ -437,6 +437,12 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         rec = retention(m, now)
         imp = _num(m.get("importance"), 0.5)
         score = w["relevance"] * rel + w["recency"] * rec + w["importance"] * imp
+        # 2026-12-30（数据审查）：封存原文（verbatim）是"保命"的对话原文，不是结论——
+        # 它占活跃池 ~85%，同等相关时会把真正的 fact/insight 挤掉（实测 6/20 查询的
+        # top-8 含封存原文，11/160 槽位）。给个乘性降权：强相关时仍能排前（查原话），
+        # 一般相关时让位给结论型记忆。
+        if m.get("verbatim"):
+            score *= 0.65
         if _aff_on and _ptraits:
             try:
                 _hit = {str(t) for t in (m.get("tags") or [])} | {str(e) for e in (m.get("entities") or [])}
@@ -1685,4 +1691,3 @@ def assoc_graph(limit: int = 300, generic_ratio: float | None = None,
             "orphan_count": len(orphan),
         },
     }
-

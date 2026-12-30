@@ -4229,7 +4229,11 @@ def usage_metrics() -> dict:
     except Exception:
         bad = 0
     return {"events": len(rows), "recalled": recalled, "used": used,
-            "rate": round(used / recalled, 3) if recalled else 0.0, "bad": bad}
+            "rate": round(used / recalled, 3) if recalled else 0.0, "bad": bad,
+            # 2026-12-30（数据审查）：样本太少（实测 events=3、recalled=14、used=1）
+            # 时这个 rate 没有统计意义（7%）。标出来，别让使用者把它当准数。
+            "low_sample": len(rows) < 10,
+            "min_events": 10}
 
 
 # ---------------------------------------------------------------- 工作记忆

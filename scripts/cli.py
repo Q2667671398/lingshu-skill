@@ -5235,8 +5235,9 @@ def _main(argv=None) -> int:
             print(f"  保留率 {(_rm_main or 0):.0%}（已访问且≥1天 · {_rsamp.get('mature', _rsamp.get('seen', '?'))} 条；全量均值 {s['avg_retention']:.0%}），人格：{s['persona_name']}，情绪：{s['mood']}")
             u = s.get("recall_usage") or {}
             if u.get("events"):
+                _low = u.get("low_sample")
                 print(f"  回忆使用率 {u['rate']:.0%}（{u['used']}/{u['recalled']} 条被用上，"
-                      f"{u['events']} 次核对）")
+                      f"{u['events']} 次核对）" + ("  ⚠ 样本太少，仅供参考" if _low else ""))
             else:
                 print("  回忆使用率：还没有核对数据（回复里用过找回的记忆后跑 `usage --reply \"...\"`）")
             _nr = s.get("never_recallable_pct")

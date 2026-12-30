@@ -239,7 +239,22 @@ def heuristic_importance(text: str, kind: str, entities=None,
            "名字", "答应", "承诺", "第一次", "决定")
     if any(w in text for w in hot):
         base += 0.15
-    if len(text) >= 60:
+    # 2026-12-30（数据审查）：episode 基线 0.40 太扁（76% 记忆挤在 0.40/0.45 两值，
+    # 排序/降权形同虚设）。episode 是"对话流水"，但流水里也有真干货——按内容质量拉开梯度：
+    #   · 长度：短问答(≤40字) 不加，正常(41-150) +0.05，长且有料(>150) +0.12
+    #   · 高价值信号（决定/根因/修复/结论/教训/方案/风险/bug…）：有就 +0.12
+    # 只对 episode 生效（其它 kind 基线本就高，不需要）。
+    _tl = len(text or "")
+    if kind == "episode":
+        if _tl > 150:
+            base += 0.12
+        elif _tl > 40:
+            base += 0.05
+        if any(w in (text or "") for w in
+               ("决定", "根因", "修复", "结论", "教训", "方案", "改进",
+                "注意", "风险", "bug", "BUG", "为什么", "原因")):
+            base += 0.12
+    elif _tl >= 60:
         base += 0.05
     # 实体维度：涉及的人/物越多，关系网络价值越高（上限 +0.10）
     n_ent = len(entities or [])
