@@ -1,5 +1,19 @@
 # 更新日志
 
+## v6.41.88（2026-12-30）
+
+### DSH 插件安装后自动接入宿主（面板一键可用）
+
+- 之前「插件商店」装 DSH 插件只把包下到 `extensions/installed/`，**不进 DSH profile**——
+  于是 dsh-fish-soul 装了但左侧栏/设置页永远没有它的面板（用户实测"看不到窗口"就是这个）。
+- 新增 `_link_extension_to_dsh()`：安装完自动调用官方 `dsh plugin --profile <p> add file:<dir>`，
+  同时写好 dependencies 与 `dsh.profile.bundles`（手改 package.json 常漏 bundles 这半）。
+  失败不抛错，只把原因写进返回的 `dsh_link`，前端如实提示"未接入"而不是假装成功。
+- 定位 DSH CLI：`DSH_CLI` 环境变量 → `D:\DSH\resources\runtime\cli\bin\dsh.cmd`；
+  profile 名 `DSH_PROFILE`（默认 desktop）。严格判据：pnpm 打印 Done in 且包已在
+  profile/node_modules（不依赖 rc，因无关插件版本告警也会让 dsh 返回 1）。
+- 前端安装提示按真实结果区分：已接入→"重启 DSH 看面板"；未接入→说明原因。
+
 ## v6.41.87（2026-12-30）
 
 ### 并发做梦竞态 + npm 安装回退 + 空间清理

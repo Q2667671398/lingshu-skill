@@ -928,9 +928,89 @@ def _install_npm_extension(spec: dict, dst: Path) -> dict:
             tgz.unlink(missing_ok=True)
         except OSError:
             pass
+    # 2026-12-30（用户要求）：dsh 插件的意义就是它的 UI 面板——只下载到 extensions/installed/
+    # 而不接进 DSH，等于装了个"看着有装、实际面板永不出现"的壳（实测 dsh-fish-soul 就是这样）。
+    # 装完直接接进 desktop profile（走官方 `dsh plugin add`，等价 pnpm add + bundle 注册）。
+    link = _link_extension_to_dsh(spec, dst)
+    note = ("已下载并接入 DSH（重启 DSH 后左侧栏/设置页出现该插件面板）。"
+            if link.get("linked") else
+            "内容已下载到本地；接入 DSH 未成功：%s（可手动 dsh plugin --profile desktop add %s）"
+            % (link.get("reason") or "未知", pkg))
     return {"ok": True, "id": spec["id"], "host": spec["host"],
             "installed_dir": str(dst), "version": meta.get("version", ""),
-            "note": "内容已下载到本地；接入 DSH 请在 DSH 里执行 dsh plugin add %s" % pkg}
+            "dsh_link": link, "note": note}
+
+
+def _dsh_cli() -> str:
+    """定位 DSH 的命令行入口（cli/bin/dsh.cmd）；找不到返回空串。"""
+    import os as _os
+    cands = [
+        _os.environ.get("DSH_CLI") or "",
+        r"D:\DSH\resources\runtime\cli\bin\dsh.cmd",
+    ]
+    # 从常见安装位置推断：<DSH>/resources/runtime/cli/bin/dsh.cmd
+    for base in (_os.environ.get("DSH_HOME_DIR") or "", r"D:\DSH", r"C:\DSH"):
+        if base:
+            cands.append(str(Path(base) / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"))
+    for c in cands:
+        try:
+            if c and Path(c).is_file():
+                return c
+        except OSError:
+            continue
+    return ""
+
+
+def _dsh_profile_name() -> str:
+    """当前 DSH profile 名（默认 desktop；可用 DSH_PROFILE 覆盖）。"""
+    import os as _os
+    return (_os.environ.get("DSH_PROFILE") or "desktop").strip() or "desktop"
+
+
+def _link_extension_to_dsh(spec: dict, dst: Path) -> dict:
+    """把已下载的 dsh 插件接进 DSH profile（dsh plugin --profile <p> add file:<dst>）。
+
+    为什么要走官方 CLI 而不是手改 package.json + pnpm：官方命令会同时写好
+    dependencies 和 `dsh.profile.bundles`，并且处理 peer/权限提示——手改容易漏 bundles
+    这一半（漏了就等于装进 node_modules 但宿主不加载，面板照样不出现）。
+    失败返回 {linked:False, reason}，不抛异常（下载已成功，接入失败不该让整次安装报错）。
+    """
+    cli = _dsh_cli()
+    if not cli:
+        return {"linked": False, "reason": "找不到 DSH 命令行入口（可设 DSH_CLI 环境变量）"}
+    profile = _dsh_profile_name()
+    spec_str = "file:" + str(dst).replace("\\", "/")
+    try:
+        import subprocess as _sp
+        r = _sp.run([cli, "plugin", "--profile", profile, "add", spec_str],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=600)
+        out = ((r.stdout or "") + "\n" + (r.stderr or ""))
+        low = out.lower()
+        # 严格判据：pnpm 真正跑完（打印 "Done in"）且包已落到 profile/node_modules。
+        # 不靠 rc——dsh 可能因**其它无关插件的版本告警**返回 1，但本次 add 其实成功了
+        # （实测 +dsh-fish-soul 成功、rc=1 只来自 dsh-pnpm-build-control 的旧版本告警）。
+        pkg_name = str(spec.get("npm_pkg") or spec.get("id") or "dsh-fish-soul").split("@")[0]
+        nm = _dsh_profile_dir(profile) / "node_modules" / pkg_name
+        installed = nm.exists()
+        if "done in" in low and installed:
+            return {"linked": True, "profile": profile,
+                    "tail": out.strip().splitlines()[-1][:160]}
+        return {"linked": False, "profile": profile,
+                "reason": "dsh plugin add 未确认成功（rc=%s, installed=%s）：%s"
+                          % (r.returncode, installed, out.strip()[-200:])}
+    except Exception as exc:  # noqa: BLE001
+        return {"linked": False, "reason": "调用 dsh 失败：%s" % exc}
+
+
+def _dsh_profile_dir(profile: str) -> Path:
+    """DSH profile 目录（~/.dsh/profiles/<name>）；可用 DSH_PROFILE_DIR 覆盖。"""
+    import os as _os
+    env = (_os.environ.get("DSH_PROFILE_DIR") or "").strip()
+    if env:
+        return Path(env)
+    home = (_os.environ.get("DSH_HOME") or (Path.home() / ".dsh"))
+    return Path(home) / "profiles" / profile
 
 
 def _npm_pkg_meta(pkg: str) -> dict:

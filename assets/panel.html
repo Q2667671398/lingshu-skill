@@ -499,7 +499,7 @@
   main{overflow-y:auto;height:100vh;overscroll-behavior:contain}
 }
 </style>
-<script>window.__LS_BUILD__ = "12-27 13:35";</script>
+<script>window.__LS_BUILD__ = "12-30 15:58";</script>
 </head>
 <body>
 <!-- v6.33.0（面板建议 A3）：连接中断属于需要立刻知晓的状态 → role=alert
@@ -5616,8 +5616,19 @@ $("store-list").addEventListener("click", async e => {
   if (ins) {
     ins.disabled = true; ins.classList.add("loading");
     try {
-      await post("/api/extensions", {action: "install", id: ins.dataset.stinstall});
-      toast("已安装，见下方「已安装」区展开安装/使用教程"); renderStore();
+      const r = await post("/api/extensions", {action: "install", id: ins.dataset.stinstall});
+      // 2026-12-30：dsh 型插件装完会自动接进 DSH profile（后端 _link_extension_to_dsh），
+      // 按真实结果给提示——接上了就叫用户重启 DSH 看面板，没接上要说清原因别假装成功。
+      const link = r && r.dsh_link;
+      if (link && link.linked) {
+        toast("已安装并接入 DSH —— 重启 DSH 后左侧栏/设置页会出现该插件面板");
+      } else if (link && link.linked === false) {
+        toast("已下载到本地，但接入 DSH 未成功：" + (link.reason || "未知") +
+              "（可手动 dsh plugin --profile desktop add）", true);
+      } else {
+        toast("已安装，见下方「已安装」区展开安装/使用教程");
+      }
+      renderStore();
     } catch (err) { toast(err.message, true); ins.disabled = false; ins.classList.remove("loading"); }
     return;
   }

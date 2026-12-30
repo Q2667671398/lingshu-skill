@@ -1,24 +1,24 @@
 {
-  "version": "6.41.87",
+  "version": "6.41.88",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "c4547435ec83c12e8a5ccd9f6ca9c5f5f29fa715adcabbf08e6473191a44a75a",
-      "size": 877745
+      "sha256": "fe7b8b47802469b91db80f45a675564d18c1b710657c6216396cbefcfc1f8dac",
+      "size": 878804
     },
     "README.md": {
-      "sha256": "63a7e3102640d30a06509bb90034bf89b93bd591daec55618e9bcf467c0674c2",
+      "sha256": "cb367a293a84709c60928c378b5d662cf9e4d2aa82df58ce4b3152e23648effe",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "452b91cbcb7cc771e5e3ef4c2b2566c563401c98a3dbea3960eb07f3fe229512",
+      "sha256": "3055b2cab6ed1003df533cafc5220339f9450d015246db5724dd522bb845b92a",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "9f4515cedf349a6dea206c854cd20e5b3d56188f84f7b1a877af713f680d7c35",
+      "sha256": "2916991e619d4af05928d597d8bd875a980ae7f32253019932f1025f0ab95177",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "eb7a88accf39d258141e169dbba74dd9901b5ff3076927a3736d5508cd54906a",
+      "sha256": "bac08515b542fdd685fe6ba2f6f50e146229085577ee196359dc2399b9714e32",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -46,8 +46,8 @@
       "size": 180
     },
     "assets/panel.html": {
-      "sha256": "c33cd46e083755edab47999140c024d552a42843b0e0742b5a484c66aa0b8457",
-      "size": 608968
+      "sha256": "38e0e2cb7d1db6ad50ae7251448c0c5f9bdcac053c76104cd6a3a5e9c0ac7b62",
+      "size": 609634
     },
     "cordis-plugin/lingshu-cron/cordis.patch.yml": {
       "sha256": "74fb1b914774754a985c15d01f60b64fa0c4dcbf24760de55b8bae76a015c2f7",
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "1b67c6130721ffc23f3c1c5595d822e13f8815c29d98f2d5b042e672340406a4",
+      "sha256": "c303139d2765ee8e20d390a40e6efdbb96947178bb261fdb1e44fa5f1c782091",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -478,8 +478,8 @@
       "size": 5438
     },
     "scripts/panels.py": {
-      "sha256": "447f55bc03a2e22ab6fae8855c1f2776e3069687bc038e1f67cdbab09c34f533",
-      "size": 54918
+      "sha256": "34e0d9b89703d4ee13a788b99f9f63341508c083bbd972ce28dacc4507aa8015",
+      "size": 59000
     },
     "scripts/persona.py": {
       "sha256": "f38f0d3b75226d68394490966f7a5151b482ca5493e0e0129eef424a1a1ae4af",
