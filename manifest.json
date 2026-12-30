@@ -1,24 +1,24 @@
 {
-  "version": "6.41.92",
+  "version": "6.41.93",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "5e3bef03c5ba995712099afde823dcf96c751ad332d4800e7e6ecb0afe7e09ed",
-      "size": 883301
+      "sha256": "d4887b3113ceb4e1906f7cbd5dbb0a7439bcacf5fa58ae74b3742e5c7fdb91b8",
+      "size": 884736
     },
     "README.md": {
-      "sha256": "a5332fc9b5875928d06c1fa5ba103ef725aa2afb647c590835bc6887182dcdd2",
+      "sha256": "42f95d8c004e1f009a78b9d772e2d49b6f029e756afc9f02bf21b68f0c1d5ebf",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "47504c23d14ffcc85a3e26241bc6140aa1f73c25b6c323b1f2be8a4f3f1f2d07",
+      "sha256": "6ba3615ee80a4fb5fc5f6f581115c1f2a2dc731dc8de0b9b00b9d4b26ca0ef60",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "a622b670495c544613212a652a42f30eb3fe6c3a3f4be95c09f253c4c1405dae",
+      "sha256": "4fa1aa3897c67ebd2f8ea33cfea1fb030336a9167be73f2dd010a1dc88fffe5e",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "f3cd1f54b832da0fcb9e64270f087042da47693129edeac422b41c83292f87f4",
+      "sha256": "5b36bcc98e87a504bebee469dac6bef63a443fba229d79d97e72068cdfcb36a9",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "4f77c0352f42460bcd14aafff139a0dd643d28b35e8406c5edc46045bf14d1a8",
+      "sha256": "70f9f7af3a5174a5c88652d42d412716a060d6ba7aac56e1c433483dbdbd6709",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -230,8 +230,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "94719017e3082aade994cb5b845a5c642294b9f90b50f8784dad30c0ca9b6a7a",
-      "size": 326349
+      "sha256": "4599699759207ac955e0e087d3c3930ed6e2d96dcd18878b13b28b26b4c12fea",
+      "size": 327645
     },
     "scripts/cli_backup.py": {
       "sha256": "1029c6077c74876231a2c4c5733394f057a92a7b75713a99e33876e33f3fcba7",
@@ -300,6 +300,14 @@
     "scripts/fish_soul_bridge.py": {
       "sha256": "1f7ae4851bdada1af69c012c2f8bef1e4659e11fbbcfe8206af55e438ea03338",
       "size": 10577
+    },
+    "scripts/fish_soul_sync.py": {
+      "sha256": "5a20097ffbbd8b91421084037dc50429c15d6d3334709cfa1b72484dcbfb7620",
+      "size": 10789
+    },
+    "scripts/fish_soul_tokenize.mjs": {
+      "sha256": "91fe0248e3b8cc44851cc7856aff1be36c66bccbcc26874928893c904eae1ea5",
+      "size": 809
     },
     "scripts/gap_memory.py": {
       "sha256": "cb4b46479cf77b706205bf2e2e2c806d6b1952a7924ee9517425e026f53df577",
@@ -462,12 +470,12 @@
       "size": 10230
     },
     "scripts/panel_server.py": {
-      "sha256": "be01092db5e885f630aae0ed669a3ba957a4593f13cff3c078e356847546e8df",
-      "size": 237849
+      "sha256": "9615c1586959ff0995855dfa02fb3c0f9c4026bbf54a177a3fa63cf0685a68f1",
+      "size": 239517
     },
     "scripts/panel_settings.py": {
-      "sha256": "131a47dff2671e22eb0ae2b3654d6123e8208ab348092a97d9090d87821a7c01",
-      "size": 25784
+      "sha256": "496a9ddbf797568bda79db2a1ba32feee90fda9754a903acaaac0f77f6039e2b",
+      "size": 26585
     },
     "scripts/panel_shortcut.py": {
       "sha256": "9bfdfeeffb63783ff851bcde8ceb48d92d674d2db2ba824fa985173f1c7a3da1",

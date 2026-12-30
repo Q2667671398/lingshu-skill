@@ -1,5 +1,24 @@
 # 更新日志
 
+## v6.41.93（2026-12-31）
+
+### 灵枢 ↔ 肥鱼（dsh-fish-soul）实时双向同步
+
+之前是手动「导出→去肥鱼面板导入」的一次性搬运，不是实时。现在做成常驻实时同步：
+
+- 新增 `scripts/fish_soul_sync.py`：**增量双向**同步。
+  · **推**：灵枢新记忆写进肥鱼 `memory` 表，`owner_id='self'` + `channel_id=''`——
+    肥鱼召回条件里这一支**不受会话 channel 限制**，等于「鱼的共享灵魂」，任何 QQ/B站/抖音
+    会话都能召回灵枢的长期记忆。跳过封存原文（保命层不往社交侧灌）。
+  · **拉**：肥鱼聊天攒下的 `user:*` 记忆回流灵枢（正文去重）。
+  · keywords 用**肥鱼自己的 Intl.Segmenter 分词**（新增 `fish_soul_tokenize.mjs`），
+    否则 BM25 词面对不上、写进去也召回不到。
+  · 幂等：`exports/fish-soul/sync-ledger.json` 记已同步 id+内容哈希，重复跑不产生重复行；
+    写前自动备份肥鱼库（保留最近 5 份）。
+- **面板后台线程**：`panel_server.serve()` 起 `fish-soul-sync` 守护线程，每 30 秒跑一轮
+  （配置 `fish_soul_sync` / `fish_soul_sync_interval`，设置页「鱼插件互通」组可视化开关）。
+- CLI：`brain.py fish-soul-sync [--watch --interval N]`。首次实测推送 151 条、pull 路径
+  验证通过（肥鱼新增一条→回流灵枢成功），二次同步 0 条（幂等）。
 ## v6.41.92（2026-12-30）
 
 ### 清理三条算法口径（T6 深查遗留）

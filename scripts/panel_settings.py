@@ -247,6 +247,15 @@ CONFIG_SCHEMA: list[dict[str, Any]] = [
     {"key": "backup_dir", "group": "自动更新与备份", "label": "备份位置",
      "kind": "path", "default": "",
      "hint": "备份 zip 的存放目录（留空=自动选跨卷目录）。改了以后旧目录会在数据页显示为旧路径，可一键移入垃圾桶"},
+    # 2026-12-31：灵枢 ↔ 肥鱼（dsh-fish-soul）实时同步（面板服务后台线程）。
+    {"key": "fish_soul_sync", "group": "鱼插件互通", "label": "实时同步（灵枢 ↔ 肥鱼）",
+     "kind": "bool", "default": True,
+     "hint": "面板后台每 30 秒跑一轮增量同步：灵枢新记忆推进肥鱼的共享灵魂层"
+             "（owner=self，任何 QQ/B站/抖音会话都能召回）；肥鱼聊天攒下的记忆回流灵枢。"
+             "关掉则只能手动 fish-soul-sync。"},
+    {"key": "fish_soul_sync_interval", "group": "鱼插件互通", "label": "同步间隔（秒）",
+     "kind": "int", "min": 10, "max": 600, "step": 5, "default": 30,
+     "hint": "每多少秒同步一轮（10-600 秒，默认 30）。改动要重启面板生效。"},
 ]
 
 _BY_KEY = {x["key"]: x for x in CONFIG_SCHEMA}

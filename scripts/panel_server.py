@@ -4824,6 +4824,42 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
                 return
 
     threading.Thread(target=_idle_watch, name="panel-idle", daemon=True).start()
+    # 2026-12-31：灵枢 ↔ 肥鱼（dsh-fish-soul）实时同步线程。默认开（配置项
+    # fish_soul_sync=0/false 可关）。每 fish_soul_sync_interval 秒跑一轮双向增量同步，
+    # 让灵枢的长期记忆实时进入肥鱼的共享灵魂层、肥鱼聊出的记忆实时回流灵枢。
+    def _fish_soul_sync_loop():
+        try:
+            cfg = brain.load_config()
+            on = cfg.get("fish_soul_sync", True)
+            if str(on).lower() in ("0", "false", "no", "off"):
+                return
+            try:
+                interval = float(cfg.get("fish_soul_sync_interval", 30) or 30)
+            except (TypeError, ValueError):
+                interval = 30.0
+            interval = max(10.0, min(600.0, interval))
+        except Exception:
+            interval = 30.0
+        import fish_soul_sync as _fss
+        time.sleep(5)   # 等面板起来
+        while True:
+            try:
+                r = _fss.sync_once()
+                _p = (r.get("push") or {}).get("pushed", 0)
+                _l = (r.get("pull") or {}).get("pulled", 0)
+                if _p or _l:
+                    try:
+                        brain.log_event("fish-soul-sync", f"实时同步：推 {_p} / 拉 {_l}")
+                    except Exception:
+                        pass
+            except Exception as _e:  # noqa: BLE001
+                try:
+                    brain.log_event("fish-soul-sync", f"同步异常（继续）：{_e}", level="warn")
+                except Exception:
+                    pass
+            time.sleep(interval)
+
+    threading.Thread(target=_fish_soul_sync_loop, name="fish-soul-sync", daemon=True).start()
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

@@ -2744,6 +2744,13 @@ def _main(argv=None) -> int:
         help="把肥鱼（dsh-fish-soul）攒下的记忆导回灵枢（默认只预览，加 --apply 才写）")
     p_fsi.add_argument("--limit", type=int, default=500, help="最多读肥鱼多少条活跃记忆")
     p_fsi.add_argument("--apply", action="store_true", help="真写进灵枢（默认 dry-run 只预览）")
+    p_fsy = sub.add_parser(
+        "fish-soul-sync",
+        help="灵枢 ↔ 肥鱼 实时双向同步（增量：推新记忆进肥鱼、拉肥鱼聊天记忆回灵枢）")
+    p_fsy.add_argument("--watch", action="store_true",
+                       help="常驻循环（每 --interval 秒一趟），Ctrl+C 停")
+    p_fsy.add_argument("--interval", type=float, default=30.0,
+                       help="--watch 时的间隔秒数（默认 30）")
 
     # ---- 聊天平台通道适配：QQ/微信/钉钉宿主把 (channel, group_id, user_id) 喂进来 ----
     p_ch = sub.add_parser("channel", help="聊天平台通道：带三元组写入/召回、跨群用户画像、owner 白名单管理")
@@ -5794,6 +5801,24 @@ def _main(argv=None) -> int:
             except Exception as _e:
                 print(f"  跳过一条：{_e}", file=sys.stderr)
         print(f"已写入灵枢 {_n} 条（来自肥鱼）。")
+        return 0
+
+    if args.cmd == "fish-soul-sync":
+        import fish_soul_sync as _fss
+        if args.watch:
+            print(f"灵枢 ↔ 肥鱼 实时同步（每 {args.interval:.0f} 秒一趟），Ctrl+C 停止")
+            try:
+                _fss.watch(interval=args.interval)
+            except KeyboardInterrupt:
+                print("\n已停止")
+            return 0
+        _r = _fss.sync_once()
+        _p, _l = _r.get("push") or {}, _r.get("pull") or {}
+        print(f"同步完成：推 {_p.get('pushed', 0)} 条进肥鱼 / 拉 {_l.get('pulled', 0)} 条回灵枢")
+        if _p.get("skip") or _l.get("skip"):
+            print("  提示：", _p.get("skip") or _l.get("skip"))
+        if _p.get("error") or _l.get("error"):
+            print("  部分失败：", _p.get("error") or _l.get("error"), file=sys.stderr)
         return 0
 
     # 用户附加规则：数据结构目录里的一块自由区，AI 遵守、更新技能不碰
