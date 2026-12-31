@@ -3885,7 +3885,12 @@ def _api_extensions(self, path, data):
                 brain.log_event("panel", "角色同步给肥鱼：" + ",".join(r["changed"]))
             self._json(r)
             return
-        self._json({"error": "action 只能是 install / cloud-download / open-folder / fish-soul-export / fish-soul-import / fish-soul-character"}, 400)
+        if act == "fish-soul-status":
+            # 鱼外设总览：让鱼成为灵枢的附属——在灵枢面板一眼看清它的状态
+            import fish_soul_sync as _fss
+            self._json(_fss.peripheral_status())
+            return
+        self._json({"error": "action 只能是 install / cloud-download / open-folder / fish-soul-export / fish-soul-import / fish-soul-character / fish-soul-status"}, 400)
     except FileExistsError as exc:
         self._json({"error": str(exc)}, 409)
     except ValueError as exc:

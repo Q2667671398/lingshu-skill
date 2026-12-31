@@ -78,6 +78,50 @@ def _h(text: str) -> str:
     return hashlib.sha1(str(text or "").encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def peripheral_status() -> dict:
+    """灵枢视角的「鱼外设」总览：让鱼成为灵枢的附属，一眼看清它的状态。
+
+    2026-12-31（用户要求「让鱼成为灵枢的附属」）：灵枢是大脑（记忆/人格/判断），
+    鱼只是它的社交身体。这里在灵枢面板上汇总鱼的身体状态——装了没、活着没、记忆同步了多少、
+    角色同步了没、各平台连没连——用户不用切到鱼的界面就知道这副身体现在什么样。
+    """
+    db = fish_soul_db_path()
+    st = {"installed": db.is_file(), "db_path": str(db), "attached": False}
+    if not db.is_file():
+        return st
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=8)
+        try:
+            st["memory_active"] = con.execute(
+                "SELECT count(*) FROM memory WHERE status='active'").fetchone()[0]
+            st["memory_self"] = con.execute(
+                "SELECT count(*) FROM memory WHERE owner_id='self' AND status='active'").fetchone()[0]
+            st["memory_user"] = con.execute(
+                "SELECT count(*) FROM memory WHERE owner_id LIKE 'user:%' AND status='active'").fetchone()[0]
+            st["persons"] = con.execute("SELECT count(*) FROM person").fetchone()[0]
+            st["has_persona"] = bool(con.execute(
+                "SELECT 1 FROM kv WHERE key='growth'").fetchone()) or (
+                (Path(db).parent / "persona.json").is_file())
+            # 最近活动时间（记忆最后更新）
+            row = con.execute("SELECT max(updated_at) FROM memory").fetchone()
+            st["last_activity"] = int(float(row[0]) / 1000) if row and row[0] else 0
+        finally:
+            con.close()
+    except Exception as e:
+        st["error"] = str(e)
+    # 同步 ledger 里的状态
+    led = _load_ledger()
+    st["pushed_count"] = len(led.get("pushed") or {})
+    st["pulled_count"] = len(led.get("pulled") or {})
+    ch = led.get("character") or {}
+    st["character_synced"] = sorted(ch.get("changed") or []) or (
+        ["persona", "growth", "worldinfo"] if ch.get("persona_hash") else [])
+    # 存活判定：最近 10 分钟内有写入活动 = 活着（面板同步也在写）
+    st["alive"] = bool(st.get("last_activity") and (time.time() - st["last_activity"] < 600))
+    st["attached"] = True
+    return st
+
+
 def _tokenize_batch(items: list) -> dict:
     """用肥鱼自己的 Intl.Segmenter 分词（node 调 fish_soul_tokenize.mjs）。返回 id→keywords。"""
     if not items:

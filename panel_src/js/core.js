@@ -1702,6 +1702,11 @@ function renderFishCard(){
         两边是独立记忆库：灵枢管「记住/判断」，肥鱼管「在 QQ/B站/抖音怎么说话」。
         这里让它们对齐——把灵枢的人格和记忆导给肥鱼，它就像"认得你"的那个自己。
       </div>
+      <div class="set-row" id="fish-status-row">
+        <div class="set-main"><div class="set-name">鱼外设状态</div>
+          <div class="set-hint" id="fish-status">读取中…</div></div>
+        <label class="set-ctl"><button class="btn" id="fish-status-refresh">刷新</button></label>
+      </div>
       <div class="set-row">
         <div class="set-main">
           <div class="set-name">导出灵枢 → 肥鱼</div>
@@ -1746,6 +1751,22 @@ function renderFishCard(){
     } catch (e) { msg.textContent = "同步失败：" + (e.message || e); }
     finally { bchar.disabled = false; }
   });
+  // 鱼外设状态（灵枢视角）：让鱼是「附属」——一眼看到它的身体状态
+  const fst = $("fish-status");
+  async function loadFishStatus(){
+    if (!fst) return;
+    try {
+      const r = await post("/api/extensions", {action: "fish-soul-status"});
+      if (!r || !r.installed) { fst.textContent = "未安装（还没把鱼装进 DSH）"; return; }
+      const mark = r.alive ? "在线" : "离线/无近期活动";
+      fst.textContent = `${mark} · 活跃记忆 ${r.memory_active || 0}（同步层 ${r.memory_self || 0} · 鱼自己攒 ${r.memory_user || 0}）`
+        + ` · 角色同步：${(r.character_synced || []).join("/") || "未同步"}`
+        + ` · 已推 ${r.pushed_count || 0} 条 / 拉回 ${r.pulled_count || 0} 条`;
+    } catch (e) { fst.textContent = "读取失败：" + (e.message || e); }
+  }
+  const bsr = $("fish-status-refresh");
+  if (bsr) bsr.addEventListener("click", loadFishStatus);
+  loadFishStatus();
   if (bexp) bexp.addEventListener("click", async () => {
     bexp.disabled = true;
     try {

@@ -29,6 +29,66 @@ from core import *  # noqa: F401,F403
 _VERBATIM_PENALTY = 0.85
 
 
+def explain_exclusions(query: str, k: int = 8) -> list:
+    """借鉴 fish-soul 的 excludedMemories：告诉用户「这句话为什么想不起来某条记忆」。
+
+    返回最多 20 条**与 query 词面沾边、但没进 recall 结果**的记忆，各带一个原因：
+    封存未命中/已失效/被取代/冻结/淡忘层/纯聚合条目/低于阈值。给「记忆调试器」用。
+    纯只读，不改任何状态。
+    """
+    try:
+        got = {m.get("id") for m, _, _ in recall(query, k=k, strengthen=False)}
+    except Exception:
+        got = set()
+    out = []
+    try:
+        all_recs = _dep("load_all")()
+    except Exception:
+        return []
+    try:
+        q_terms = _dep("terms")(query)
+    except Exception:
+        q_terms = []
+    try:
+        now = _dep("now_ts")()
+    except Exception:
+        now = 0
+    for m in all_recs:
+        if not isinstance(m, dict) or m.get("id") in got:
+            continue
+        text = str(m.get("text") or "")
+        hay = (text + " " + " ".join(str(x) for x in (m.get("tags") or []))).lower()
+        if q_terms and not any(t in hay for t in q_terms):
+            continue
+        why = None
+        if m.get("layer") == "dust":
+            why = "在淡忘层（细节已模糊，recall 默认不查，用 --include-dust）"
+        elif m.get("frozen"):
+            why = "被冻结了（不参与召回）"
+        elif m.get("superseded_by"):
+            why = "被新的说法取代了（想翻旧账用 --history）"
+        elif m.get("valid_to"):
+            try:
+                if float(m.get("valid_to")) <= now:
+                    why = "已失效（valid_to 已过；查旧事实用 --history）"
+            except (TypeError, ValueError):
+                pass
+        if why is None:
+            try:
+                if _dep("_is_dream_aggregate")(text):
+                    why = "机械聚合条目（派生视图，不参与召回）"
+            except Exception:
+                pass
+        if why is None:
+            why = "词面沾边但相关度低于阈值（排在 top-k 之外）"
+        out.append({"id": m.get("id"), "kind": m.get("kind"),
+                    "layer": m.get("layer"), "why": why,
+                    "text": text[:80]})
+        if len(out) >= 20:
+            break
+    return out
+
+
 def _dep(name):
     """调用期取名字：先 memory，再 brain（拆分后全量名字在 brain 上）。
 

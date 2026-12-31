@@ -2,7 +2,7 @@
 
 > 名字取自《黄帝内经》：**算力给思考，人格给灵魂，记忆给生命。**
 
-> 当前版本 **v6.41.99**（变更见 [CHANGELOG.md](CHANGELOG.md)）
+> 当前版本 **v6.42.0**（变更见 [CHANGELOG.md](CHANGELOG.md)）
 
 > 🔁 **双仓库镜像**：GitHub（主）与 Gitee（镜像）保持同步——[gitee.com/htmcwy_0/lingshu-skill](https://gitee.com/htmcwy_0/lingshu-skill)。灵枢的更新检查会探测两边最新提交，**谁更新就自动从谁拉取**；任一边不可达（Gitee 匿名风控 / GitHub 限额）时走另一边兜底。
 
@@ -224,7 +224,7 @@
 | **主人鉴权** | `owners/admins` 白名单，非主人只能用只读工具 |
 | **DeepSeek 生态兼容** | AGENTS.md 常驻区块、SKILL.md 技能约定 |
 | **自动更新** | 面板开关；顺序固定：先查 → **先备份记忆库** → 原子替换（可回滚）→ 审计日志 |
-| **106 个 CLI 命令** | 见 [命令速查](#命令速查) |
+| **107 个 CLI 命令** | 见 [命令速查](#命令速查) |
 
 ## 核心机制
 

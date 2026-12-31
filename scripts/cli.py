@@ -1823,6 +1823,8 @@ def _main(argv=None) -> int:
                             '做梦是有损压缩，用它追溯 AI 有没有改错原文。')
     p_rec.add_argument("--agent-id", default="",
                        help="只召回该 agent 的记忆 + 全局记忆（agentId 维度隔离）")
+    p_rec.add_argument("--explain", action="store_true",
+                       help="诊断：列出词面沾边但没被召回的记忆及原因（借鉴 fish-soul 记忆调试器）")
 
     p_rec.add_argument("--since", default=None,
                             help="LS3-149：时间窗起点（7d/24h/2026-12-01），只召回此后的记忆")
@@ -2751,6 +2753,9 @@ def _main(argv=None) -> int:
                        help="常驻循环（每 --interval 秒一趟），Ctrl+C 停")
     p_fsy.add_argument("--interval", type=float, default=30.0,
                        help="--watch 时的间隔秒数（默认 30）")
+    p_fst = sub.add_parser(
+        "fish-soul-status",
+        help="鱼外设总览：鱼装没装/活没活/记忆同步多少/角色同步了没（灵枢视角）")
 
     # ---- 聊天平台通道适配：QQ/微信/钉钉宿主把 (channel, group_id, user_id) 喂进来 ----
     p_ch = sub.add_parser("channel", help="聊天平台通道：带三元组写入/召回、跨群用户画像、owner 白名单管理")
@@ -3339,6 +3344,20 @@ def _main(argv=None) -> int:
                 print(f"  🔎 过滤条件：{'；'.join(_fparts)}\n")
             for m, s, parts in results:
                 _print_mem(m, s, parts)
+        if getattr(args, "explain", False):
+            # 2026-12-31（借鉴 fish-soul 记忆调试器）：词面沾边、却被过滤掉的记忆，
+            # 逐条给出原因——别让用户以为"记过却想不起来"就丢了。
+            try:
+                import mem_recall as _mr_ex
+                _ex = _mr_ex.explain_exclusions(query, k=args.k)
+                if args.json:
+                    print(json.dumps({"explain": _ex}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"\n【为什么没想起】词面沾边但未命中的 {len(_ex)} 条：")
+                    for _e in _ex:
+                        print(f"  · [{_e.get('why')}] {str(_e.get('text') or '')[:50]}")
+            except Exception as _e:
+                print(f"[explain] 诊断失败：{_e}", file=sys.stderr)
         return 0
 
     if args.cmd == "deref":
@@ -5829,6 +5848,23 @@ def _main(argv=None) -> int:
         if _p.get("error") or _l.get("error") or _c.get("error"):
             print("  部分失败：", _p.get("error") or _l.get("error") or _c.get("error"),
                   file=sys.stderr)
+        return 0
+
+    if args.cmd == "fish-soul-status":
+        import fish_soul_sync as _fss
+        st = _fss.peripheral_status()
+        if not st.get("installed"):
+            print("鱼外设：未安装（%s 不存在）" % st.get("db_path"))
+            return 0
+        print("鱼外设（灵枢的社交身体）：已接入")
+        print(f"  数据库：{st.get('db_path')}")
+        print(f"  存活：{'在线' if st.get('alive') else '离线/无近期活动'}"
+              f"（最后活动 {time.strftime('%m-%d %H:%M', time.localtime(st['last_activity'])) if st.get('last_activity') else '无'}）")
+        print(f"  记忆：活跃 {st.get('memory_active')}（灵枢同步层 self {st.get('memory_self')} / "
+              f"鱼自己攒的 user:* {st.get('memory_user')}）")
+        print(f"  同步账本：已推 {st.get('pushed_count')} 条 / 拉回 {st.get('pulled_count')} 条")
+        print(f"  角色同步：{', '.join(st.get('character_synced') or []) or '未同步'}")
+        print(f"  人物档案：{st.get('persons')} 个")
         return 0
 
     # 用户附加规则：数据结构目录里的一块自由区，AI 遵守、更新技能不碰
