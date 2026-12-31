@@ -109,10 +109,22 @@ def _tokenize_batch(items: list) -> dict:
 
 
 def _backup_fish_db(db: Path) -> str:
-    """写前备份（只留最近 5 份）。"""
+    """写前备份（只留最近 5 份；同一天内最多每小时一份，避免 30s 轮询把库副本塞满）。"""
     try:
         bdir = db.parent / "backups"
         bdir.mkdir(parents=True, exist_ok=True)
+        # 2026-12-31：之前每次有变更就备份，30 秒轮询下实测累积了 5 份 532KB 副本。
+        # 改成距上次备份不足 1 小时就跳过（库本身已有 WAL，短时间重复备份无意义）。
+        _newest = None
+        for o in bdir.glob("before-sync-*.db"):
+            try:
+                mt = o.stat().st_mtime
+                if _newest is None or mt > _newest:
+                    _newest = mt
+            except OSError:
+                pass
+        if _newest is not None and (time.time() - _newest) < 3600:
+            return ""
         stamp = time.strftime("%Y%m%d-%H%M%S")
         dst = bdir / f"before-sync-{stamp}.db"
         src = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)

@@ -177,6 +177,15 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         records = [m for m in records if _still_valid(m)]
     # #28 冻结的记忆不参与召回（面板/CLI 解冻后立即恢复），show 仍可单条查
     records = [m for m in records if not m.get("frozen")]
+    # 2026-12-31：做梦机械聚合条目（`最近关于「X」的一组事情（N 条）：原文；原文…`）
+    # 是派生视图，不是结论——注入层（mem_inject）早已排除，但 recall 一直没排除，
+    # 实测「封存 即记」k=5 里 4 条是这种垃圾。它们既占槽位又压掉真正的结论型记忆。
+    # 与 _is_dream_aggregate 的语义一致：不进常规召回；show/deref 单条仍可取。
+    try:
+        _is_agg = _dep("_is_dream_aggregate")
+        records = [m for m in records if not _is_agg(m.get("text", ""))]
+    except Exception:
+        pass
     # LS3-149（v6.20.1）：时间窗过滤——--since/--until 精确范围检索。
     # 用 created 优先，缺失时退回 ts/last_access，都没有就不参与窗口内（保守）。
     if since is not None or until is not None:

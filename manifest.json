@@ -1,24 +1,24 @@
 {
-  "version": "6.41.95",
+  "version": "6.41.96",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "54ac8db8704d4aa3f074404b08158480cac5fe6b72c10791de7d09fbb5933736",
-      "size": 885834
+      "sha256": "53585e0d5d02f247973d304ce5097f362a59142d72efde16485d60f0bf9ba2d7",
+      "size": 887429
     },
     "README.md": {
-      "sha256": "dea5cfe99012601a38eb31f7ab4db652079b1d8d590b3015dc174a3ac04ce713",
+      "sha256": "751c5d8ff84e4d67238b12d28e0f4fa4ea41de94563e9e31ebe862665fca54f8",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "f9976a8d1343bfd032c3e2c049f68935ccb1542f84e9f2cb52cf77fe5e8681a8",
+      "sha256": "0bb534b58ebeb3faa1c9ee4a829407b7e2c6c2a706af5abd20be95a8be50b75c",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "7e28791757a0d29346639a540afc3c17b7913b8a71a82366599132a1382ad83d",
+      "sha256": "e9c011a84561414704b675c9a74bf2cb3214d71a37b840a4c9a5eba492ab2f63",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "126efc8665cea0314026ba0cf5d3920289b5247ae9b5ec8c3d2a400d841f06d3",
+      "sha256": "ad2d88539e6934263c6bf6c74972f7b134ba5f9f1f704ecc616e4a706203f24d",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "4e3755d1362f290a68d43326d4af4024ef4be4440ba28a3772f2b1f7a1f0ec81",
+      "sha256": "e7af584a00f5bc713bf1cc9f77d80ebebff26c97f3f60cdca2ec98ca2ea47553",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -230,8 +230,8 @@
       "size": 10977
     },
     "scripts/cli.py": {
-      "sha256": "4599699759207ac955e0e087d3c3930ed6e2d96dcd18878b13b28b26b4c12fea",
-      "size": 327645
+      "sha256": "0f8f707bee7994e6e876976e2b890df25719826d0ce0db888531cb451c20a19c",
+      "size": 328029
     },
     "scripts/cli_backup.py": {
       "sha256": "1029c6077c74876231a2c4c5733394f057a92a7b75713a99e33876e33f3fcba7",
@@ -302,8 +302,8 @@
       "size": 10577
     },
     "scripts/fish_soul_sync.py": {
-      "sha256": "5a20097ffbbd8b91421084037dc50429c15d6d3334709cfa1b72484dcbfb7620",
-      "size": 10789
+      "sha256": "cb34dad18499555b4c1d8fca2f20afbb82c1d9c4882164683107928a3cafa99a",
+      "size": 11439
     },
     "scripts/fish_soul_tokenize.mjs": {
       "sha256": "91fe0248e3b8cc44851cc7856aff1be36c66bccbcc26874928893c904eae1ea5",
@@ -402,8 +402,8 @@
       "size": 15022
     },
     "scripts/mem_recall.py": {
-      "sha256": "f1acedfb4ae90abb45aef0de86b6944f8720a76920d867951d46fe959885c4d1",
-      "size": 88945
+      "sha256": "100b76f16b70ea55f1f6b515676fe69ae8be0017d53c8189421518a66c51a821",
+      "size": 89554
     },
     "scripts/mem_score.py": {
       "sha256": "43a4f4f828c918eaf8ed3eea1aac9e501cea3807e9a02c1776467951388f61a2",

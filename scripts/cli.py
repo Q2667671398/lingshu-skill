@@ -3605,7 +3605,12 @@ def _main(argv=None) -> int:
         assume_yes = bool(args.yes)
         safety_pruned = HOME / ".safety" / ".pruned"
         backup_pruned = _default_backup_dir() / ".pruned"
-        targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned)]
+        # 2026-12-31：补上 dream-snapshots/.pruned —— 做梦快照修剪区。之前只清
+        # .safety/.pruned 与备份 .pruned，这里实测堆了 135 个旧快照（40MB）没人管，
+        # 是「磁盘占用越清越大」的真正大头。
+        dream_pruned = HOME / "dream-snapshots" / ".pruned"
+        targets = [("快照归档区", safety_pruned), ("备份归档区", backup_pruned),
+                   ("做梦快照归档区", dream_pruned)]
         hk_stats = []
         # LS2-077（v5.88）：历史 crash-*.log 排查残留纳入管家清理
         # （超 14 天的崩溃堆栈不再有排查价值；只移不删进垃圾桶，与其他归档同规矩）
