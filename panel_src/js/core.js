@@ -1720,10 +1720,32 @@ function renderFishCard(){
           <button class="btn" id="fish-import-apply">确认导入</button>
         </label>
       </div>
+      <div class="set-row">
+        <div class="set-main">
+          <div class="set-name">同步角色 → 肥鱼（人格卡 · 成长 · 世界书）</div>
+          <div class="set-hint">把灵枢的「砚」同步进肥鱼「角色」页：人格卡（persona.json）、成长（
+            evolved→成长）、世界书（确认知识库→「灵枢知识库」）。只改这三项，不动鱼自己的记忆、
+            也不动它的其它设置。人格卡要重启 DSH 才生效（鱼启动时读）；成长/世界书即时生效。</div>
+        </div>
+        <label class="set-ctl"><button class="btn" id="fish-char-sync">同步角色</button></label>
+      </div>
       <div class="sub" id="fish-msg" style="margin-top:4px"></div>
     </div>`;
   const msg = $("fish-msg");
   const bexp = $("fish-export"), bprev = $("fish-import-preview"), bapp = $("fish-import-apply");
+  const bchar = $("fish-char-sync");
+  if (bchar) bchar.addEventListener("click", async () => {
+    bchar.disabled = true;
+    try {
+      const r = await post("/api/extensions", {action: "fish-soul-character"});
+      const ch = (r && r.changed) || [];
+      msg.textContent = ch.length
+        ? ("已同步角色：" + ch.join(" / ") + "（人格卡需重启 DSH 才生效）")
+        : "角色已是最新，无需同步";
+      toast(ch.length ? "角色已同步" : "已是最新");
+    } catch (e) { msg.textContent = "同步失败：" + (e.message || e); }
+    finally { bchar.disabled = false; }
+  });
   if (bexp) bexp.addEventListener("click", async () => {
     bexp.disabled = true;
     try {

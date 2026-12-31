@@ -5819,11 +5819,16 @@ def _main(argv=None) -> int:
             return 0
         _r = _fss.sync_once()
         _p, _l = _r.get("push") or {}, _r.get("pull") or {}
+        _c = _r.get("character") or {}
         print(f"同步完成：推 {_p.get('pushed', 0)} 条进肥鱼 / 拉 {_l.get('pulled', 0)} 条回灵枢")
+        _chg = _c.get("changed") or []
+        if _chg:
+            print(f"  角色同步：{', '.join(_chg)}（人格卡需重启 DSH 生效）")
         if _p.get("skip") or _l.get("skip"):
             print("  提示：", _p.get("skip") or _l.get("skip"))
-        if _p.get("error") or _l.get("error"):
-            print("  部分失败：", _p.get("error") or _l.get("error"), file=sys.stderr)
+        if _p.get("error") or _l.get("error") or _c.get("error"):
+            print("  部分失败：", _p.get("error") or _l.get("error") or _c.get("error"),
+                  file=sys.stderr)
         return 0
 
     # 用户附加规则：数据结构目录里的一块自由区，AI 遵守、更新技能不碰

@@ -1,5 +1,24 @@
 # 更新日志
 
+## v6.41.99（2026-12-31）
+
+### 「角色」页三项同步到肥鱼
+
+用户反馈：肥鱼「角色」页（人格卡/人格模板/成长/世界书/提示词/说话习惯/群设定/聊天模型）
+一直是内置 feiyu，灵枢的「砚」完全没同步过去。新增 `fish_soul_sync.push_character`：
+
+- **人格卡** `persona.json` ← 灵枢 persona（identity/traits/evolved/self_model）——
+  写前备份到 `persona-backups/`。⚠ 只改启动时加载，需重启 DSH 或面板点「重新加载」才生效。
+- **成长** `kv['growth']` ← 灵枢 `evolved.habits/learned_likes/learned_dislikes/insights`；
+  只替换 `by='lingshu'` 的条目（用户手动加的 `by='user'` 保留），清旧再加防堆积。
+  每轮懒读，即时生效。
+- **世界书** `kv['worldinfo.books']` ← 灵枢 `knowledge`（confirmed、有 tags、过隐私过滤）；
+  写成一本「灵枢知识库」（58 条）。只替换 `id='lingshu-kb'` 那本，用户自己导入的书保留。
+- 只同步这三项能确定性映射的；其余（人格模板/提示词/说话习惯/群设定/聊天模型）是鱼自己的
+  运行配置，灵枢没有对应数据。**不改鱼的记忆、不动它的其它 kv**。
+- 内容哈希幂等（persona/growth/worldinfo 各自的 hash 进 ledger），不变就不重写。
+- 入口：`brain.py fish-soul-sync` 自动带（含在 sync_once 里）；面板「鱼插件互通」新增
+  「同步角色」按钮；`/api/extensions` 增 `fish-soul-character` action。
 ## v6.41.98（2026-12-31）
 
 ### 推送侧隐私过滤（灵枢→肥鱼）

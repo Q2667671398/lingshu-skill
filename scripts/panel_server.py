@@ -3877,7 +3877,15 @@ def _api_extensions(self, path, data):
             r = _fish_soul_import(_dry)
             self._json(r)
             return
-        self._json({"error": "action 只能是 install / cloud-download / open-folder / fish-soul-export / fish-soul-import"}, 400)
+        if act == "fish-soul-character":
+            # 把灵枢人格（人格卡/成长/世界书）同步到肥鱼「角色」页
+            import fish_soul_sync as _fss
+            r = _fss.push_character()
+            if r.get("changed"):
+                brain.log_event("panel", "角色同步给肥鱼：" + ",".join(r["changed"]))
+            self._json(r)
+            return
+        self._json({"error": "action 只能是 install / cloud-download / open-folder / fish-soul-export / fish-soul-import / fish-soul-character"}, 400)
     except FileExistsError as exc:
         self._json({"error": str(exc)}, 409)
     except ValueError as exc:

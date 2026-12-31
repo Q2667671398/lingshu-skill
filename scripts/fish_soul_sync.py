@@ -310,6 +310,200 @@ def pull_from_fish(limit: int = 2000) -> dict:
     return {"pulled": n}
 
 
+def _fish_dir() -> Path:
+    return fish_soul_db_path().parent
+
+
+def push_character() -> dict:
+    """把灵枢的人格 → 肥鱼「角色」页（人格卡 / 成长 / 世界书）。
+
+    2026-12-31（用户要求）：鱼装好后它的「角色」页（人格卡/人格模板/成长/世界书/
+    提示词/说话习惯/群设定/聊天模型）一直是内置 feiyu，灵枢这边的「砚」完全没同步过去。
+    这里只同步**能确定性映射**的三项（其余是鱼自己的运行配置，灵枢没有对应数据）：
+      · 人格卡 persona.json  ← 灵枢 persona（identity/traits/style/evolved）
+      · 成长 kv['growth']    ← 灵枢 evolved.habits/learned_likes/learned_dislikes/insights
+      · 世界书 kv['worldinfo.books'] ← 灵枢 knowledge（confirmed、有 tags、过隐私过滤）
+    **不改鱼的其它 kv、不动它的记忆**；人格卡写前备份到 persona-backups（鱼自己也会）。
+
+    注意：人格卡只在插件启动时读（reloadPersona 由面板换卡触发）——写文件后需重启 DSH
+    或面板里点一次「重新加载」才生效；成长/世界书是 kv，鱼每轮/懒加载读取，立即生效。
+    """
+    dirp = _fish_dir()
+    db = fish_soul_db_path()
+    if not db.is_file():
+        return {"ok": False, "skip": "肥鱼库不存在"}
+    import json as _json
+    try:
+        import persona as _per
+        import fish_soul_bridge as _br
+        per = _per.load_persona()
+    except Exception as e:
+        return {"ok": False, "error": "读灵枢人格失败：%s" % e}
+
+    led = _load_ledger().get("character") or {}
+    res = {"ok": True, "changed": []}
+
+    # ① 人格卡：内容哈希变了才写（避免每 30 秒重写 + 触发鱼的备份轮换）
+    try:
+        card = _br.build_persona_card(per)
+        raw = _json.dumps(card, ensure_ascii=False, sort_keys=True)
+        h = _h(raw)
+        pj = dirp / "persona.json"
+        if led.get("persona_hash") != h or not pj.is_file():
+            bak = ""
+            if pj.is_file():
+                bdir = dirp / "persona-backups"
+                bdir.mkdir(parents=True, exist_ok=True)
+                bak = str(bdir / ("persona-%s.json" % time.strftime("%Y%m%d-%H%M%S")))
+                shutil.copy2(pj, bak)
+            tmp = pj.with_suffix(".json.tmp")
+            tmp.write_text(_json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, pj)
+            led["persona_hash"] = h
+            res["changed"].append("persona")
+    except Exception as e:
+        res["persona_error"] = str(e)
+
+    # ② 成长：evolved → growth.items（by='lingshu' 标记来源；清掉旧的 lingshu 条目再加，避免堆积）
+    try:
+        ev = per.get("evolved") or {}
+        want = []
+        for hb in (ev.get("habits") or []):
+            nm = hb.get("name") if isinstance(hb, dict) else hb
+            if nm:
+                want.append(("character", str(nm)[:60]))
+        for x in (ev.get("learned_likes") or [])[:6]:
+            want.append(("perspective", ("喜欢" + str(x))[:60]))
+        for x in (ev.get("learned_dislikes") or [])[:6]:
+            want.append(("perspective", ("不喜欢" + str(x))[:60]))
+        for x in (ev.get("insights") or [])[:6]:
+            want.append(("perspective", str(x)[:60]))
+        want = [(t, s) for t, s in want if s.strip()]
+        h = _h(_json.dumps(want, ensure_ascii=False))
+        if led.get("growth_hash") != h:
+            _fish_upsert_growth(db, want)
+            led["growth_hash"] = h
+            res["changed"].append("growth")
+            res["growth_items"] = len(want)
+    except Exception as e:
+        res["growth_error"] = str(e)
+
+    # ③ 世界书：灵枢 knowledge(confirmed、有 tags、过隐私过滤) → 一本「灵枢知识库」书
+    try:
+        books = _build_lore_books()
+        h = _h(_json.dumps(books, ensure_ascii=False, sort_keys=True))
+        if led.get("worldinfo_hash") != h:
+            _fish_upsert_worldinfo(db, books)
+            led["worldinfo_hash"] = h
+            res["changed"].append("worldinfo")
+            res["lore_books"] = len(books)
+    except Exception as e:
+        res["worldinfo_error"] = str(e)
+
+    _patch_ledger("character", led)
+    return res
+
+
+def _patch_ledger(key: str, val: dict) -> None:
+    led = _load_ledger()
+    led[key] = val
+    _save_ledger(led)
+
+
+def _fish_upsert_growth(db: Path, want: list) -> None:
+    """把灵枢成长写进鱼 kv['growth']，只替换 by='lingshu' 的条目（用户手动加的 by='user' 保留）。"""
+    con = sqlite3.connect(str(db), timeout=10)
+    try:
+        row = con.execute("SELECT value FROM kv WHERE key='growth'").fetchone()
+        state = {"seq": 0, "items": []}
+        if row:
+            try:
+                state = json.loads(row[0])
+            except Exception:
+                state = {"seq": 0, "items": []}
+        items = [i for i in (state.get("items") or []) if i.get("by") != "lingshu"]
+        seq = int(state.get("seq") or 0)
+        now = int(time.time() * 1000)
+        for target, text in want:
+            seq += 1
+            items.append({"id": seq, "target": target, "text": text,
+                          "status": "active", "by": "lingshu", "evidence": [],
+                          "createdAt": now, "updatedAt": now, "activatedAt": now})
+        state["seq"] = seq
+        state["items"] = items
+        con.execute("INSERT INTO kv(key,value) VALUES('growth',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(state, ensure_ascii=False),))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _build_lore_books() -> list:
+    """灵枢 knowledge(confirmed、有 tags、非隐私) → 世界书 books 数组（一本）。"""
+    import memory as _mem  # noqa: F401  (保证 core 已加载)
+    from pathlib import Path as _P
+    kp = _P(_ling_shu_home()) / "knowledge.jsonl"
+    if not kp.is_file():
+        return []
+    entries = []
+    try:
+        for ln in kp.read_text(encoding="utf-8", errors="replace").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                k = json.loads(ln)
+            except ValueError:
+                continue
+            if k.get("status") != "confirmed":
+                continue
+            body = str(k.get("body") or "").strip()
+            title = str(k.get("title") or "").strip()
+            tags = [str(t) for t in (k.get("tags") or []) if str(t).strip()]
+            if not body or not tags:
+                continue
+            if _should_not_push({}, body):
+                continue
+            entries.append({
+                "keys": tags[:10],
+                "content": (title + "：" if title else "") + body[:1500],
+                "comment": title[:60] or "灵枢知识",
+                "constant": False,
+                "enabled": True,
+            })
+    except Exception:
+        return []
+    if not entries:
+        return []
+    return [{"id": "lingshu-kb", "name": "灵枢知识库", "enabled": True,
+             # importedAt 用固定值：哈希要稳定，否则每轮都判"变了"、反复重写世界书
+             "importedAt": 0, "entries": entries}]
+
+
+def _fish_upsert_worldinfo(db: Path, books: list) -> None:
+    """写鱼 kv['worldinfo.books']：只替换 id='lingshu-kb' 那本，保留用户自己导入的书。"""
+    con = sqlite3.connect(str(db), timeout=10)
+    try:
+        row = con.execute("SELECT value FROM kv WHERE key='worldinfo.books'").fetchone()
+        cur = []
+        if row:
+            try:
+                cur = json.loads(row[0]) or []
+            except Exception:
+                cur = []
+        if not isinstance(cur, list):
+            cur = []
+        cur = [b for b in cur if b.get("id") != "lingshu-kb"]
+        cur.extend(books)
+        con.execute("INSERT INTO kv(key,value) VALUES('worldinfo.books',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(cur, ensure_ascii=False),))
+        con.commit()
+    finally:
+        con.close()
+
+
 def sync_once() -> dict:
     """跑一轮双向同步（推 + 拉），返回统计。失败各自兜住、互不影响。"""
     out = {}
@@ -321,6 +515,10 @@ def sync_once() -> dict:
         out["pull"] = pull_from_fish()
     except Exception as e:
         out["pull"] = {"error": str(e)}
+    try:
+        out["character"] = push_character()
+    except Exception as e:
+        out["character"] = {"error": str(e)}
     out["ok"] = True
     out["at"] = int(time.time())
     return out
