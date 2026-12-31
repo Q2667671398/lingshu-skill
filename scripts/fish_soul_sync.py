@@ -108,6 +108,40 @@ def _tokenize_batch(items: list) -> dict:
             pass
 
 
+def _should_not_push(m: dict, text: str) -> bool:
+    """决定一条灵枢记忆是否**不**推送到肥鱼的共享社交层（owner_id='self'）。
+
+    2026-12-31（用户确认）：鱼库里 155 条全是 owner='self' 共享灵魂层，任何会话都能
+    召回 —— 等于把灵枢的记忆共享给 QQ/B站/抖音 里所有人。里面含用户姓名/盘符路径。
+    三道过滤只挡"往外推"，不删任何已有记忆（鱼库已推的由用户手动或下次清理处理）。
+    """
+    import re
+    # ① 机械聚合条目：派生视图、低信息量（和 recall / 注入同一口径）
+    try:
+        import memory as _mem
+        if _mem._is_dream_aggregate(text):
+            return True
+    except Exception:
+        pass
+    # ② 隐私：用户姓名 / 盘符路径（本机绝对路径）
+    if "丁厚同" in text:
+        return True
+    if re.search(r"[A-Za-z]:[\\/]", text):
+        return True
+    if "C:\\Users" in text or "/Users/" in text or "AppData" in text:
+        return True
+    # ③ 凭据/密钥：像 token / 密码 / api key 的值
+    # 只抓"看起来有真实值"的，别把"密码/令牌"当成普通技术词误伤安全审计类记忆：
+    #   · 出现 `xxx: <长串>` / `xxx=<长串>` 这种键值形式（≥16 个非空字符）
+    #   · 或明文的 Bearer <token> / sk-xxx 这类形态
+    if re.search(r"(?i)(api[_-]?key|access[_-]?token|secret|password|passwd|令牌|密码)"
+                 r"\s*[:=]\s*\S{8,}", text):
+        return True
+    if re.search(r"(?i)\b(bearer\s+[A-Za-z0-9._\-]{12,}|sk-[A-Za-z0-9]{16,})", text):
+        return True
+    return False
+
+
 def _backup_fish_db(db: Path) -> str:
     """写前备份（只留最近 5 份；同一天内最多每小时一份，避免 30s 轮询把库副本塞满）。"""
     try:
@@ -165,6 +199,8 @@ def push_to_fish(limit: int = 2000) -> dict:
             continue
         if "封存" in (m.get("tags") or []) or m.get("verbatim"):
             continue                      # 封存原文是"保命"，不往社交侧灌
+        if _should_not_push(m, text):
+            continue                      # 聚合垃圾/隐私/凭据 → 不推到共享社交层
         mid = str(m.get("id") or "")
         if not mid:
             continue
