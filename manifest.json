@@ -1,24 +1,24 @@
 {
-  "version": "6.41.96",
+  "version": "6.41.97",
   "files": {
     "CHANGELOG.md": {
-      "sha256": "53585e0d5d02f247973d304ce5097f362a59142d72efde16485d60f0bf9ba2d7",
-      "size": 887429
+      "sha256": "64577c9201fc29b08e49606c0dfc2ff906ca5ebf06e9038309bf8c21138e0380",
+      "size": 888525
     },
     "README.md": {
-      "sha256": "751c5d8ff84e4d67238b12d28e0f4fa4ea41de94563e9e31ebe862665fca54f8",
+      "sha256": "2e370403b655d8348b77a3c0286c3a24cb67189eb499cd777461e700b72268d7",
       "size": 125258
     },
     "SKILL-lite.md": {
-      "sha256": "0bb534b58ebeb3faa1c9ee4a829407b7e2c6c2a706af5abd20be95a8be50b75c",
+      "sha256": "f3e3240377f32e48d9d09532617ea27fad1d94e642bd61141337c55612a958f4",
       "size": 5085
     },
     "SKILL-tiny.md": {
-      "sha256": "e9c011a84561414704b675c9a74bf2cb3214d71a37b840a4c9a5eba492ab2f63",
+      "sha256": "20d9ea036d5e7dc0cb3b86a210afe1e267212263cc1656fdf1a00cc939a28551",
       "size": 2654
     },
     "SKILL.md": {
-      "sha256": "ad2d88539e6934263c6bf6c74972f7b134ba5f9f1f704ecc616e4a706203f24d",
+      "sha256": "37cf1c6b89d2fb47d2a8ce0a00df20f8c68b1a7ea94ebdfe41ab29613b2adef3",
       "size": 34647
     },
     "assets/lingshu-icon-192.png": {
@@ -154,7 +154,7 @@
       "size": 6007
     },
     "package.json": {
-      "sha256": "e7af584a00f5bc713bf1cc9f77d80ebebff26c97f3f60cdca2ec98ca2ea47553",
+      "sha256": "af9c39906494b3e4bc78aa065831f2ac7bb7534616816d4de43e316866df7239",
       "size": 2159
     },
     "scripts/activation.py": {
@@ -374,8 +374,8 @@
       "size": 4682
     },
     "scripts/mem_bench.py": {
-      "sha256": "8b4c0cd356fbacf61e5102a98d43e43aa3c76a7fad82802a1bb722b4dc730ebf",
-      "size": 9303
+      "sha256": "e18b1b747c041ac18b25b559dd5515595e9ff40e1c6ffbdc813761576c1fbdbd",
+      "size": 9851
     },
     "scripts/mem_dialogue.py": {
       "sha256": "1214804149594437843f8a72526aaeb78d6a3e63ece6a18762bfdbe5d5a7c916",
@@ -402,8 +402,8 @@
       "size": 15022
     },
     "scripts/mem_recall.py": {
-      "sha256": "100b76f16b70ea55f1f6b515676fe69ae8be0017d53c8189421518a66c51a821",
-      "size": 89554
+      "sha256": "ffa5094478d8529c25877ed11e13caf467255a4f7624711fa9d23492c8326c00",
+      "size": 89992
     },
     "scripts/mem_score.py": {
       "sha256": "43a4f4f828c918eaf8ed3eea1aac9e501cea3807e9a02c1776467951388f61a2",

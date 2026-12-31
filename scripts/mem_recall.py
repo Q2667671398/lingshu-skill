@@ -22,6 +22,13 @@ from pathlib import Path
 from core import *  # noqa: F401,F403
 
 
+# 2026-12-31：封存原文（verbatim）在召回里的乘性降权系数。v6.41.92 引入时是 0.65，
+# 但实测 QA 回归（expect 是原文片段、源 15/16 是 verbatim）从 10% 掉到 3.6%——
+# 说明 0.65 压太狠，把"用户问原话/细节"这类正当召回也压没了。调成 0.85：
+# 仍让结论型记忆在同等相关时略微优先，但原文不再被踢出结果。
+_VERBATIM_PENALTY = 0.85
+
+
 def _dep(name):
     """调用期取名字：先 memory，再 brain（拆分后全量名字在 brain 上）。
 
@@ -451,7 +458,7 @@ def recall(query: str, k: int = 8, layers: tuple = ("cortex", "hippo"),
         # top-8 含封存原文，11/160 槽位）。给个乘性降权：强相关时仍能排前（查原话），
         # 一般相关时让位给结论型记忆。
         if m.get("verbatim"):
-            score *= 0.65
+            score *= _VERBATIM_PENALTY
         if _aff_on and _ptraits:
             try:
                 _hit = {str(t) for t in (m.get("tags") or [])} | {str(e) for e in (m.get("entities") or [])}

@@ -56,6 +56,12 @@ def _load_qa(path: Path) -> list[dict]:
         if r.get("q") and r.get("expect"):
             if isinstance(r["expect"], str):
                 r["expect"] = [r["expect"]]
+            # 2026-12-31：草稿题里有 3 条把「机械聚合条目」当期望答案
+            # （`最近关于「X」的一组事情（N 条）：原文；原文…`）。这类派生视图现在已
+            # 被 recall 主动排除（低信息量、不该被召回），拿它当 ground truth 会
+            # 反过来把「正确排除」判成失败——bench 分数虚降 3.3pp。跳过这类题。
+            if any("最近关于「" in str(e) and "的一组事情" in str(e) for e in r["expect"]):
+                continue
             rows.append(r)
     return rows
 
