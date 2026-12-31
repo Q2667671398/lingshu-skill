@@ -1745,6 +1745,39 @@ AUTO_EXTRACT_MIN_CHARS = 10
 AUTO_EXTRACT_MIN_HITS = 2          # 单词命中太容易把随口一句当成情绪
 AUTO_EXTRACT_MAX_INTENSITY = 0.35  # 自动事件强度上限
 
+# 2026-12-31（用户反馈「情绪面板一直显示平静、没有正在起作用的情绪」）：
+# 根因是口语情绪词表（开心/气死…）在**技术工作对话里长期零命中**——实测真实情绪
+# 事件最后一条停在 12-11，20 天没有一条，面板自然恒为「无活跃情绪」。
+# 补一层「工作情绪倾向」：从**成功/受阻**的工作信号里读出低强度情绪（不是瞎猜，是
+# 基于事实的倾向），强度压低（≤0.22），避免污染。与口语词表互斥（口语命中优先）。
+_WORK_POS = ("全部通过", "测试通过", "全绿", "跑通了", "修好了", "修复成功", "搞定",
+             "已完成", "已发布", "上线成功", "没问题了", "解决了", "验证通过", "清零")
+# 否定式优先：先判否定短语，避免"没通过"里的"通过"被当成正面
+_WORK_NEG = ("还是失败", "又失败", "又挂了", "没通过", "没跑通", "跑不通", "报错", "崩了",
+             "卡住", "不生效", "回退", "退回", "反复", "搞不定", "白干", "又出问题", "失败")
+
+
+def work_mood_hint(text: str) -> dict | None:
+    """从工作对话里读情绪倾向（成功→欣慰/满足，受阻→烦躁/焦虑）。低强度、可解释。"""
+    t = str(text or "")
+    if len(t) < AUTO_EXTRACT_MIN_CHARS:
+        return None
+    pos = sum(1 for w in _WORK_POS if w in t)
+    neg = sum(1 for w in _WORK_NEG if w in t)
+    # 2026-12-31：负面优先——"没通过/还是失败"里常夹着"通过/失败"的正面残影，
+    # 先判否定短语；只有确实没有负面信号时才看正面。两者都有时也偏向"受阻"（宁可低强度记烦躁）。
+    if neg >= 1:
+        inten = min(0.22, 0.12 + 0.03 * neg)
+        emo = "焦虑" if any(w in t for w in ("卡住", "搞不定", "反复")) else "烦躁"
+        return {"emotion": emo, "intensity": inten, "polarity": "negative",
+                "hits": [w for w in _WORK_NEG if w in t][:3], "kind": "work"}
+    if pos >= 1:
+        inten = min(0.22, 0.12 + 0.04 * pos)
+        emo = "欣慰" if any(w in t for w in ("修好", "解决", "搞定", "修复成功")) else "满足"
+        return {"emotion": emo, "intensity": inten, "polarity": "positive",
+                "hits": [w for w in _WORK_POS if w in t][:3], "kind": "work"}
+    return None
+
 
 def auto_appraise(text: str, config: dict | None = None) -> dict | None:
     """extract 封存对话后顺手写一条轻量情绪事件；不写时返回 None。
@@ -1765,7 +1798,16 @@ def auto_appraise(text: str, config: dict | None = None) -> dict | None:
     if pos_hits and neg_hits:      # 正负混着说（"烦死了不过还是谢谢"）不猜
         return None
     hits = pos_hits or neg_hits
+    # 2026-12-31：口语情绪词零命中时，退回「工作情绪倾向」兜底（成功/受阻信号）。
+    # 只补低强度、可解释的倾向，避免技术对话永远无情绪。强度比口语词更低。
     if len(hits) < AUTO_EXTRACT_MIN_HITS:
+        wh = work_mood_hint(t)
+        if wh:
+            # 走同一套 feel 落盘，强度封顶 0.22
+            feel(wh["emotion"], intensity=wh["intensity"],
+                 why=("工作情绪倾向：" + "、".join(wh["hits"][:3])),
+                 about="对话", genesis=True)
+            return wh
         return None
     intensity = min(0.35 if len(hits) >= 3 else 0.25, AUTO_EXTRACT_MAX_INTENSITY)
     if neg_hits:

@@ -151,8 +151,60 @@ def render_search(d: dict) -> list:
     return lines
 
 
+def answer(query: str, n: int = 3, max_chars: int = 600,
+           timeout: float = 12.0) -> dict:
+    """2026-12-31（用户要求「内置联网查询」）：搜 → 抓正文 → 抽摘要，给带来源的答案素材。
+
+    纯 stdlib、零依赖、不走任何云 API。返回 {"ok", "query", "sources":[
+    {"title","url","excerpt"}], "note"}；不编造——每条 excerpt 都是抓到的原文片段，
+    调用方据此写「检索到的事实」再自己下结论并标来源。
+    """
+    s = search(query, n=max(n * 2, 6), timeout=timeout)
+    if not s.get("ok"):
+        return {"ok": False, "query": query, "error": s.get("error"),
+                "sources": [], "note": "公开检索未找到可靠来源（不编造）"}
+    out = []
+    for r in (s.get("results") or []):
+        if len(out) >= n:
+            break
+        url = r.get("url") or ""
+        title = r.get("title") or url
+        if not url.startswith("http"):
+            continue
+        f = fetch(url, max_chars=max(2000, max_chars * 4), timeout=timeout)
+        if not f.get("ok"):
+            continue
+        text = " ".join(str(f.get("text") or "").split())
+        if len(text) < 40:
+            continue
+        # 从正文里挑和查询词沾边的句段，没有就取开头
+        terms = [w for w in str(query).split() if len(w) >= 2]
+        sents = [x.strip() for x in text.replace("。", "。\n").split("\n") if x.strip()]
+        hit = [x for x in sents if any(t in x for t in terms)]
+        excerpt = " ".join(hit[:2]) if hit else text[:max_chars]
+        out.append({"title": title[:120], "url": url,
+                    "excerpt": excerpt[:max_chars]})
+    return {"ok": bool(out), "query": query, "sources": out,
+            "note": ("以下为检索到的原文片段（每条带来源），结论请另行给出并标注来源；"
+                     "若检索结果彼此冲突，注明冲突并取最新/权威") if out
+                    else "公开检索未找到可靠来源（不编造）"}
+
+
 def run(args) -> int:
     action = getattr(args, "web_action", None) or "search"
+    if action == "answer":
+        d = answer(args.query, n=int(getattr(args, "limit", 3) or 3))
+        if getattr(args, "json", False):
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        else:
+            if not d.get("ok"):
+                print(f"未找到可靠来源：{d.get('error') or d.get('note')}")
+            else:
+                print(f"检索「{d['query']}」→ {len(d['sources'])} 个来源：\n")
+                for i, s in enumerate(d["sources"], 1):
+                    print(f"[{i}] {s['title']}\n    {s['url']}\n    {s['excerpt'][:300]}\n")
+                print(d.get("note", ""))
+        return 0 if d.get("ok") else 1
     if action == "fetch":
         d = fetch(args.url, max_chars=int(getattr(args, "max_chars", 20000) or 20000))
         if getattr(args, "json", False):

@@ -135,6 +135,39 @@ _DEEP_DEEPER_T6_COMPACT = (
     "跨包连锁影响、置信度+「哪步错会推翻结论」、风险矩阵（概率×影响）排优先级。")
 
 
+# 2026-12-31（用户要求「加模糊/发散思考」）：与「深度推演」正交——
+# 深度是**收敛**（越问越窄、逼近唯一解）；发散是**先扩后收**（先想宽，再挑值得验证的）。
+# 触发：需求模糊/多解、或用户要"头脑风暴/有没有别的可能"。全档可挂，风险高时自动收敛。
+_DIVERGENT = [
+    "## 模糊/发散思考（先扩后收，别一上来就锁死一个方案）",
+    "- **先重述**：把真正要解决的问题用一句话重写，标出哪些是模糊/多解之处。",
+    "- **故意想宽**：列 6–8 个**反常识**角度——①类比（别的领域怎么解）②反向（如果反过来做）"
+    "③极端（放大/缩小 10 倍）④换视角（用户/维护者/攻击者/三年后的自己）⑤跨领域借用"
+    "⑥拆解重组（把问题拆成零件重拼）⑦忽略约束（先假设没有限制）⑧最笨的办法。",
+    "- **每个角度一句话**：这可能改变什么？值不值得深挖。",
+    "- **收敛**：从上面挑 2–3 个最值得验证的，给最小验证动作（怎么花最少代价试一下）。",
+    "- **标清楚**：哪些是已验证、哪些还是猜测；发散不是拍脑袋，是提出可验证的假设。",
+]
+_DIVERGENT_COMPACT = (
+    "- 发散：先重述→列 6-8 个反常识角度→挑 2-3 个给最小验证→标猜测。")
+
+# 2026-12-31（用户要求「深度思考加一条：先调研再答」）：遇到时效/具体事实/数字/版本/API/
+# 「最新」或用户要来源时，先检索再答，而不是凭记忆猜。方案来自 Anthropic think-tool + RAG 检索纪律。
+_RESEARCH_FIRST = [
+    "## 先调研再答（涉及时效/事实/数字/版本/API/「最新」或用户要来源时）",
+    "- **何时先查**：具体事实、数字、版本号、API 用法、「最新/现在/多少钱/支持吗」、用户明确要来源"
+    "——先检索；纯推理/主观/已有上下文能答的，不查（别为查而查）。",
+    "- **查什么**：把问题拆成 2–4 个独立子查询（实体+属性、英文原名、官方术语），先广后窄。"
+    "本机可用 `brain.py web search \"词\"`（Bing，零依赖）。",
+    "- **怎么综合**：先列「检索到的关键事实（带来源）」→ 交叉比对是否冲突 → 冲突时取最新/权威并注明"
+    "→ 再给结论；把**检索事实**和**我的推断**分开写。",
+    "- **标来源**：结论后附 来源标题 + URL。",
+    "- **查不到就明说**：「公开检索未找到可靠来源」，不编造；标为未知或请用户补充。",
+]
+_RESEARCH_FIRST_COMPACT = (
+    "- 先调研再答：涉时效/事实/数字/版本/API/最新→先 `brain.py web search`(2-4 子查询)"
+    "→列带来源事实→再结论；查不到明说不编。")
+
 def tier_enabled(cfg: dict | None = None) -> bool:
     """档位功能总开关（config `tier_enabled`，默认开）。
 
@@ -285,6 +318,12 @@ def auto_tier_from_query(query: str) -> dict:
     # v6.41.70：judge 信号需搭配确凿工程词，否则「周末去哪对比一下」也会抬档
     if re.search(_SIGNALS[5][0], q) and re.search(_JUDGE_HARD_RE, q, re.I):
         f["F6"] = min(2, f["F6"] + 1)
+    # 2026-12-31：明确要"发散/头脑风暴/别的可能/还有没有别的方案"→ 需求模糊多解（F1），
+    # 至少提到 T3，让发散思考提示词能挂上。这类请求本来就是"别锁死一个方案"。
+    if re.search(r"(头脑风暴|发散|别的可能|其他可能|还有没有别|换个思路|多个方案|多种思路|"
+                 r"有啥思路|有哪些方案|想想还有什么|跳出|脑洞)", q):
+        # F1=3（明确多解探索）→ 加 F7 基底 1 = 4 → T3，发散提示词才挂得上
+        f["F1"] = max(f["F1"], 3)
     r = calc_tier(f, extra)
     raise_signal = bool(re.search(_RAISE_RE, q))
     low_signal = bool(re.search(_LOWER_RE, q))
@@ -421,4 +460,36 @@ def tier_brief(query: str = "", compact: bool = False) -> str:
             lines.append(_DEEP_DEEPER_T6_COMPACT)
         else:
             lines.extend(_DEEP_DEEPER_T6)
+    # 2026-12-31：先调研再答（全档可用，独立开关 research_first_enabled，默认开）。
+    # 触发是"条件性"的——提示词告诉模型什么时候该查，而不是强迫每次都查。
+    try:
+        import core as _c2
+        _cfg2 = _c2.load_config() or {}
+        _rf = _cfg2.get("research_first_enabled")
+        _rf_on = True if _rf is None else (
+            _rf if isinstance(_rf, bool)
+            else str(_rf).strip().lower() not in ("0", "false", "no", "off", ""))
+    except Exception:
+        _rf_on = True
+    if _rf_on and _idx(t) >= _idx("T2"):
+        lines.append("")
+        lines.append(_RESEARCH_FIRST_COMPACT if compact else "\n".join(_RESEARCH_FIRST))
+    # 2026-12-31：模糊/发散思考（独立开关 divergent_enabled，默认开）。
+    # 只在"需求模糊/多解"或 T3+ 时挂，轻档默认不挂（避免简单任务也发散）。
+    try:
+        import core as _c3
+        _cfg3 = _c3.load_config() or {}
+        _dv = _cfg3.get("divergent_enabled")
+        _dv_on = True if _dv is None else (
+            _dv if isinstance(_dv, bool)
+            else str(_dv).strip().lower() not in ("0", "false", "no", "off", ""))
+    except Exception:
+        _dv_on = True
+    if _dv_on and _idx(t) >= _idx("T3"):
+        lines.append("")
+        if compact:
+            lines.append("## 模糊/发散思考")
+            lines.append(_DIVERGENT_COMPACT)
+        else:
+            lines.extend(_DIVERGENT)
     return "\n".join(lines)

@@ -224,7 +224,9 @@ def main(argv=None) -> int:
     for name, cmd in steps:
         # v6.41.76：单测步骤耗时随测试数增长（177 例 ≈ 280s，已贴近旧 300s 上限，
         # 机器一忙就超时把发版拦下）。给测试步骤独立放宽到 1200s，其余保持 300s。
-        _step_to = 1200 if ("单测" in name or "测试" in name) else 300
+        # 2026-12-31：记忆质量回归同样要逐条 recall（30 题 × 多次召回），机器忙时也会超 300s
+        # → 那一刻报的是 Command timeout 而非"跌幅超标"，误当代码问题。一并放宽。
+        _step_to = 1200 if ("单测" in name or "测试" in name or "记忆质量" in name) else 300
         rc, out, err = _run(cmd, timeout=_step_to)
         tail = (out or err).strip().splitlines()
         print("[%s] %s %s" % ("OK" if rc == 0 else "失败", name,

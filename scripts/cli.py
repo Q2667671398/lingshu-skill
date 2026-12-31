@@ -2151,6 +2151,10 @@ def _main(argv=None) -> int:
     _w_f.add_argument("url")
     _w_f.add_argument("--max-chars", type=int, default=20000)
     _w_f.add_argument("--json", action="store_true")
+    _w_a = _ws.add_parser("answer", help="搜→抓正文→抽带来源的摘要（本地联网，零依赖）")
+    _w_a.add_argument("query")
+    _w_a.add_argument("--limit", type=int, default=3, help="抓几个来源（默认 3）")
+    _w_a.add_argument("--json", action="store_true")
 
     # #51 缺口记忆：存"当时卡住的思维支线"，成熟度够了自己浮出来
     p_gap = sub.add_parser("gap", help="缺口记忆：记下当时没想通的地方，成熟了自动浮出")
@@ -3030,6 +3034,16 @@ def _main(argv=None) -> int:
         if getattr(args, "correction", False) and how != "merged":
             print("  #41 改口记录：已打 correction 标，永不自动合并/淡忘/归档（教训提炼优先读它）")
         print(f"{'已合并' if how == 'merged' else '已写入'}：{rec['id']} ({rec['layer']}, 重要性 {rec['importance']})")
+        # 2026-12-31（用户反馈情绪面板恒为「无活跃情绪」）：auto_appraise 原本只在
+        # extract（封存对话）和 daily 里调用，而日常多走 remember → 情绪事件 20 天没再产生。
+        # 这里补上：remember 后也顺手判一次（口语词表命中 → 原逻辑；零命中 → 工作情绪倾向兜底）。
+        try:
+            import emotion as _emo_r
+            _ev_r = _emo_r.auto_appraise(_src_text)
+            if _ev_r and _ev_r.get("polarity"):
+                print(f"  情绪：{_ev_r.get('emotion')}（{_ev_r.get('intensity', 0):.0%}）")
+        except Exception:
+            pass
         # --pin：写入后立即置顶。复用面板同一条置顶实现（bulk_memory_action），
         # 不另写一套置顶字段——pin 的存法只有 pinned + pinned_mode 两态。
         _pin_choice = getattr(args, "pin", None)
